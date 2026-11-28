@@ -5,14 +5,14 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 : "${TRANSCRIBER_TOKEN:?Set TRANSCRIBER_TOKEN}"
 umask 077
 scratch=$(mktemp -d)
-project="fitbaus-nas-test-${FITBAUS_CI_RUN_ID:-$}"
+project="fitbaus-nas-test-${FITBAUS_CI_RUN_ID:-$$}"
 export AUDIOBOOKSHELF_URL=http://192.168.1.20:13378
 export AUDIOBOOKSHELF_SOURCE_ID=home-library
 export TRANSCRIBER_LAN_BIND=127.0.0.1
 export TRANSCRIBER_HOST_PORT=18766
 compose=(docker compose --project-name "$project" --env-file /dev/null -f "$scratch/compose.yaml")
 cleanup() {
-    timeout --foreground --kill-after=5s 60s "${compose[@]}" down -v --remove-orphans || true
+    python scripts/ci-command.py 60 "${compose[@]}" down -v --remove-orphans || true
     rm -rf -- "$scratch"
 }
 trap cleanup EXIT
@@ -36,8 +36,8 @@ for placeholder, value in {
 assert "REPLACE_WITH_" not in template
 Path(sys.argv[1]).write_text(template)
 PY
-docker compose --project-name "$project" --env-file /dev/null -f compose.release.yaml config --format json > "$scratch/release.json"
-"${compose[@]}" config --format json > "$scratch/nas.json"
+python scripts/ci-command.py 30 docker compose --project-name "$project" --env-file /dev/null -f compose.release.yaml config --format json > "$scratch/release.json"
+python scripts/ci-command.py 30 "${compose[@]}" config --format json > "$scratch/nas.json"
 python - "$scratch/release.json" "$scratch/nas.json" <<'PY'
 import json
 import sys
@@ -47,9 +47,10 @@ release, nas = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
 assert release == nas, "NAS template diverges from release stack"
 PY
 
-timeout --foreground --kill-after=5s 150s "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120
-timeout --foreground --kill-after=5s 30s "${compose[@]}" exec -T --interactive=false transcriber python -m transcriber doctor
-code=$(timeout --foreground --kill-after=5s 30s "${compose[@]}" exec -T --interactive=false transcriber python -m transcriber pair </dev/null)
+python scripts/ci-command.py 150 "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120
+python scripts/ci-command.py 30 "${compose[@]}" exec -T --interactive=false transcriber python -m transcriber doctor
+printf '\n=== NAS pairing ===\n'
+code=$(python scripts/ci-command.py 30 "${compose[@]}" exec -T --interactive=false transcriber python -m transcriber pair </dev/null)
 printf '%s' "$code" | python - "$scratch/device-token" 3<&0 <<'PY'
 import json
 import os
@@ -67,9 +68,9 @@ with urlopen(request, timeout=5) as response:
 assert len(token) == 43
 Path(sys.argv[1]).write_text(token)
 PY
-timeout --foreground --kill-after=5s 30s "${compose[@]}" exec -T --interactive=false transcriber python -c 'from pathlib import Path; Path("/data/nas-probe").write_text("persistent")'
-timeout --foreground --kill-after=5s 150s "${compose[@]}" up -d --no-build --pull never --force-recreate --wait --wait-timeout 120
-timeout --foreground --kill-after=5s 30s "${compose[@]}" exec -T --interactive=false transcriber python -c 'from pathlib import Path; assert Path("/data/nas-probe").read_text() == "persistent"'
+python scripts/ci-command.py 30 "${compose[@]}" exec -T --interactive=false transcriber python -c 'from pathlib import Path; Path("/data/nas-probe").write_text("persistent")'
+python scripts/ci-command.py 150 "${compose[@]}" up -d --no-build --pull never --force-recreate --wait --wait-timeout 120
+python scripts/ci-command.py 30 "${compose[@]}" exec -T --interactive=false transcriber python -c 'from pathlib import Path; assert Path("/data/nas-probe").read_text() == "persistent"'
 python - "$scratch/device-token" <<'PY'
 import json
 from pathlib import Path
