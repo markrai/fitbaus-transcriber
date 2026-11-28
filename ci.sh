@@ -23,7 +23,10 @@ esac
 if [[ "$mode" == all ]]; then
     tests=0
     container=0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     bash ./ci.sh tests || tests=$?
+    if [[ "$tests" == 130 || "$tests" == 143 ]]; then exit "$tests"; fi
     bash ./ci.sh container </dev/null || container=$?
     printf '\n=== CI SUMMARY ===\n'
     if [[ "$tests" == 0 ]]; then printf 'PASS  tests\n'; else printf 'FAIL  tests (%s)\n' "$tests"; fi
@@ -82,7 +85,7 @@ if [[ "$mode" == tests ]]; then
     exit 0
 fi
 
-for tool in docker curl espeak-ng timeout tar grep; do
+for tool in docker curl espeak-ng tar grep; do
     if ! command -v "$tool" >/dev/null; then
         printf 'Missing required tool: %s\n' "$tool" >&2
         exit 1
@@ -96,7 +99,7 @@ esac
 
 for name in $(compgen -e); do
     case "$name" in
-        COMPOSE_*|TRANSCRIBER_*|AUDIOBOOKSHELF_*) unset "$name" ;;
+        COMPOSE_*|TRANSCRIBER_*|AUDIOBOOKSHELF_*|FITBAUS_CI_DEADLINE) unset "$name" ;;
     esac
 done
 
@@ -120,6 +123,8 @@ source_project=$COMPOSE_PROJECT_NAME
 cleanup_container() {
     local result=$?
     trap - EXIT
+    unset FITBAUS_CI_DEADLINE
+    printf '\n=== CI cleanup ===\n'
     python scripts/ci-command.py 60 docker compose --project-name "$source_project" --env-file /dev/null -f compose.yaml down -v --remove-orphans --rmi local || result=1
     python scripts/ci-command.py 60 docker compose --project-name "fitbaus-release-test-$run_id" --env-file /dev/null -f compose.release.yaml down -v --remove-orphans || result=1
     python scripts/ci-command.py 60 docker compose --project-name "fitbaus-nas-test-$run_id" --env-file /dev/null -f compose.release.yaml down -v --remove-orphans || result=1
@@ -147,8 +152,8 @@ curl --connect-timeout 5 --max-time 15 -fsS -H "Authorization: Bearer $TRANSCRIB
 python scripts/ci-command.py 60 docker compose down -v --remove-orphans --rmi local
 
 printf '\n=== Verify release image with synthetic speech ===\n'
-python scripts/ci-command.py 900 bash -euo pipefail -c '
-    docker build --platform linux/amd64 --tag "$TRANSCRIBER_IMAGE" .
-    bash scripts/verify-release-image.sh </dev/null
-'
+export FITBAUS_CI_DEADLINE=$(python -c 'import time; print(time.monotonic() + 900)')
+python scripts/ci-command.py 900 docker build --platform linux/amd64 --tag "$TRANSCRIBER_IMAGE" .
+bash scripts/verify-release-image.sh </dev/null
+unset FITBAUS_CI_DEADLINE
 printf '\nPASS  container\n'

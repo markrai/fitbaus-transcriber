@@ -2,6 +2,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 
 class Interrupted(Exception):
@@ -31,6 +32,12 @@ def stop_group(process):
 
 
 def run(seconds, command):
+    deadline = os.environ.get("FITBAUS_CI_DEADLINE")
+    if deadline is not None:
+        seconds = min(seconds, float(deadline) - time.monotonic())
+    if seconds <= 0:
+        print("CI verification deadline exceeded", file=sys.stderr, flush=True)
+        return 124
     process = None
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGTERM, interrupt)
@@ -38,7 +45,7 @@ def run(seconds, command):
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True)
         return process.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
-        print(f"CI command timed out after {seconds}s", file=sys.stderr, flush=True)
+        print(f"CI command timed out after {seconds:g}s", file=sys.stderr, flush=True)
         result = 124
     except Interrupted as error:
         print("CI command interrupted", file=sys.stderr, flush=True)
@@ -47,7 +54,7 @@ def run(seconds, command):
         print(f"CI command could not start: {error.strerror}", file=sys.stderr, flush=True)
         return 1
     finally:
-        if process is not None and process.poll() is None:
+        if process is not None:
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             stop_group(process)

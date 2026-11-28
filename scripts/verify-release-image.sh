@@ -13,8 +13,12 @@ export AUDIOBOOKSHELF_SOURCE_ID=
 compose=(docker compose --env-file /dev/null -f compose.release.yaml)
 scratch=$(mktemp -d)
 cleanup() {
-    python scripts/ci-command.py 60 "${compose[@]}" down -v --remove-orphans || true
+    local result=$?
+    trap - EXIT
+    unset FITBAUS_CI_DEADLINE
+    python scripts/ci-command.py 60 "${compose[@]}" down -v --remove-orphans || result=1
     rm -rf -- "$scratch"
+    exit "$result"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -45,8 +49,10 @@ printf '\n=== Pairing check ===\n'
 python scripts/ci-command.py 30 "${compose[@]}" exec -T --interactive=false transcriber python -m transcriber pair </dev/null | grep -Ex '[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}'
 
 printf '\n=== Release doctor and configuration ===\n'
-if python scripts/ci-command.py 30 "${compose[@]}" exec -T --interactive=false transcriber python -m transcriber doctor > "$scratch/doctor.json"; then
-    echo 'Doctor unexpectedly reported readiness without a source.' >&2
+doctor_status=0
+python scripts/ci-command.py 30 "${compose[@]}" exec -T --interactive=false transcriber python -m transcriber doctor > "$scratch/doctor.json" || doctor_status=$?
+if [[ "$doctor_status" != 1 ]]; then
+    printf 'Expected doctor to report not ready, got exit status %s\n' "$doctor_status" >&2
     exit 1
 fi
 python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["ready"]; assert d["readiness"]["reason"] == "source_not_configured"' "$scratch/doctor.json"

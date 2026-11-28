@@ -12,8 +12,12 @@ export TRANSCRIBER_LAN_BIND=127.0.0.1
 export TRANSCRIBER_HOST_PORT=18766
 compose=(docker compose --project-name "$project" --env-file /dev/null -f "$scratch/compose.yaml")
 cleanup() {
-    python scripts/ci-command.py 60 "${compose[@]}" down -v --remove-orphans || true
+    local result=$?
+    trap - EXIT
+    unset FITBAUS_CI_DEADLINE
+    python scripts/ci-command.py 60 "${compose[@]}" down -v --remove-orphans || result=1
     rm -rf -- "$scratch"
+    exit "$result"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
