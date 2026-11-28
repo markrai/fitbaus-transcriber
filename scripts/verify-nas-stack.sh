@@ -5,7 +5,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 : "${TRANSCRIBER_TOKEN:?Set TRANSCRIBER_TOKEN}"
 umask 077
 scratch=$(mktemp -d)
-project="fitbaus-nas-test-$$"
+project="fitbaus-nas-test-${FITBAUS_CI_RUN_ID:-$}"
 export AUDIOBOOKSHELF_URL=http://192.168.1.20:13378
 export AUDIOBOOKSHELF_SOURCE_ID=home-library
 export TRANSCRIBER_LAN_BIND=127.0.0.1

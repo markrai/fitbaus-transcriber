@@ -5,7 +5,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 : "${TRANSCRIBER_IMAGE:?Set TRANSCRIBER_IMAGE}"
 : "${TRANSCRIBER_TOKEN:?Set TRANSCRIBER_TOKEN}"
 
-export COMPOSE_PROJECT_NAME="fitbaus-release-test-$$"
+export COMPOSE_PROJECT_NAME="fitbaus-release-test-${FITBAUS_CI_RUN_ID:-$}"
 export TRANSCRIBER_LAN_BIND=127.0.0.1
 export TRANSCRIBER_HOST_PORT=18765
 export AUDIOBOOKSHELF_URL=

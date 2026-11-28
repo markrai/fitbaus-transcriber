@@ -119,6 +119,32 @@ Maintainers publish a GitHub release with a tag such as `v0.1.0`. The container 
 
 On the first successful publication, verify the package is public in GitHub package settings; a public source repository does not guarantee public package visibility. Confirm an unauthenticated pull from a clean machine before announcing availability. PR CI exercises the same image verification path without publishing or requiring package write access.
 
+## Run CI locally
+
+The root launchers run the same two jobs as [GitHub Actions CI](.github/workflows/ci.yml), using the current working tree, including uncommitted changes.
+
+Linux (or WSL2):
+
+```sh
+./ci.sh
+./ci.sh tests
+./ci.sh container
+```
+
+Windows Command Prompt or PowerShell:
+
+```bat
+ci.bat
+ci.bat tests
+ci.bat container
+```
+
+Windows uses the default WSL2 distribution rather than native Python, because the tests require Linux facilities such as PTYs and file locks. Install Python 3.12 in that distribution and enable Docker Desktop WSL integration or configure a local Linux AMD64 Docker engine. On Linux, install Python 3.12, Bash, Docker Engine with Compose v2, curl, espeak-ng and standard coreutils. On Ubuntu 24.04, the non-Docker dependencies can be installed with `sudo apt-get install python3.12 curl espeak-ng`. The scripts do not install dependencies or request elevated privileges.
+
+With no argument, both jobs run sequentially and the final exit status is nonzero if either fails. The tests job runs the complete unittest discovery, Python compilation and shell checks. The container job builds and deploys the source image, checks health, readiness, pairing and capabilities, then builds the release image and runs the existing synthetic-speech, offline CPU, API, persistence and NAS Compose verification scripts. The release-image build and verification retain a 15-minute limit. Release publishing, registry authentication and pushes are deliberately not part of CI.
+
+The container job copies its build and test inputs to a disposable directory, ignores deployment environment settings and .env files, uses unique Compose project names and volumes, and binds only to loopback ports 18764, 18765 and 18766. These ports must be free. It uses a CI-only token and removes only its own containers, volumes and temporary image tags. It does not change the permissions of your real checkout or deploy to your existing project. Docker build cache is retained. Run against a local Docker engine; host networking and bind mounts must be accessible to it. Host hardware, Docker versions, network availability and build cache can affect timing and results.
+
 ## Run the foundation locally
 
 Requirements: Docker and Docker Compose, or Python 3.12 for development.
