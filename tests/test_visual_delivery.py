@@ -8,7 +8,7 @@ import unittest
 import zlib
 from unittest.mock import patch
 
-from transcriber.visual_delivery import DeliveryError, canonical, import_delivery, validate_candidate
+from transcriber.visual_delivery import MAX_PNGS, MAX_TOTAL_PNG, DeliveryError, canonical, import_delivery, validate_candidate
 from transcriber.audiobookshelf import Audiobookshelf, SourceConfig, SourceError
 from transcriber.jobs import QueueError
 import test_heavy_import
@@ -18,9 +18,9 @@ def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
-def png():
+def png(pixel=b"\xff\x00\x00\xff"):
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00\xff")) + chunk(b"IEND", b""))
+            + chunk(b"IDAT", zlib.compress(b"\x00" + pixel)) + chunk(b"IEND", b""))
 
 
 class VisualDeliveryTests(unittest.TestCase):
@@ -111,6 +111,48 @@ class VisualDeliveryTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.stage()
             target[key] = previous
+
+    def test_large_candidate_and_png_count_boundary(self):
+        self.assertEqual(MAX_PNGS, 2048)
+        images, rows = [], []
+        for index in range(MAX_PNGS + 1):
+            payload = png(index.to_bytes(3, "big") + b"\xff")
+            key = hashlib.sha256(payload).hexdigest()
+            images.append({"png_sha256": key, "width": 1, "height": 1, "size": len(payload),
+                           "payload_base64": base64.b64encode(payload).decode("ascii")})
+            rows.append({"occurrence_index": index, "source_asset_id": f"{index:064x}",
+                         "png_sha256": key, "earliest_ms": 0, "latest_ms": 1000,
+                         "method": "within_exact_cue"})
+        for count in (289, MAX_PNGS):
+            self.value["pngs"] = sorted(images[:count], key=lambda image: image["png_sha256"])
+            self.value["occurrences"] = rows[:count]
+            self.value["summary"].update(candidate_count=count, unique_png_count=count)
+            self.assertEqual(self.stage()["state"], "staged")
+            self.assertEqual(self.stored(), self.value)
+        previous = self.stored()
+        self.value["pngs"] = sorted(images, key=lambda image: image["png_sha256"])
+        self.value["occurrences"] = rows
+        self.value["summary"].update(candidate_count=len(rows), unique_png_count=len(images))
+        with self.assertRaisesRegex(DeliveryError, "PNG count"):
+            self.stage()
+        self.assertEqual(self.stored(), previous)
+
+    def test_large_deduplicated_source_catalogue(self):
+        key = self.value["pngs"][0]["png_sha256"]
+        self.value["occurrences"] = [
+            {"occurrence_index": index, "source_asset_id": f"{index:064x}", "png_sha256": key,
+             "earliest_ms": 0, "latest_ms": 1000, "method": "within_exact_cue"}
+            for index in range(MAX_PNGS)]
+        self.value["summary"].update(candidate_count=MAX_PNGS)
+        self.assertEqual(self.stage()["state"], "staged")
+        self.assertEqual(self.stored(), self.value)
+
+    def test_aggregate_png_budget_remains_independent_of_asset_count(self):
+        self.assertEqual(MAX_TOTAL_PNG, 16 * 1024 * 1024)
+        with patch("transcriber.visual_delivery.MAX_TOTAL_PNG", self.value["pngs"][0]["size"] - 1):
+            with self.assertRaisesRegex(DeliveryError, "PNG quota"):
+                self.stage()
+        self.assertIsNone(self.stored())
 
     def test_incomplete_transcript_is_not_accepted(self):
         with self.store.transaction() as db:
