@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
+usage() {
+    printf '%s\n' 'Usage: bash ci.sh [all|tests|container]' \
+        '  all        Run both CI jobs (default)' \
+        '  tests      Unit tests, Python compilation and shell validation' \
+        '  container  Source deployment and release-image qualification'
+}
+
+if [[ $# -gt 1 ]]; then
+    usage >&2
+    exit 2
+fi
+mode=${1:-all}
+case "$mode" in
+    -h|--help) usage; exit 0 ;;
+    all|tests|container) ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+if [[ "$mode" == all ]]; then
+    tests=0
+    container=0
+    bash ./ci.sh tests || tests=$?
+    bash ./ci.sh container || container=$?
+    printf '\n=== CI SUMMARY ===\n'
+    if [[ "$tests" == 0 ]]; then printf 'PASS  tests\n'; else printf 'FAIL  tests (%s)\n' "$tests"; fi
+    if [[ "$container" == 0 ]]; then printf 'PASS  container\n'; else printf 'FAIL  container (%s)\n' "$container"; fi
+    if [[ "$tests" != 0 || "$container" != 0 ]]; then exit 1; fi
+    printf 'LOCAL CI PASSED\n'
+    exit 0
+fi
+
+if [[ "$(uname -s)" != Linux ]]; then
+    printf '%s\n' 'Linux is required; on Windows use ci.bat with WSL2.' >&2
+    exit 1
+fi
+
+python_bin=
+for candidate in python python3.12 python3; do
+    if command -v "$candidate" >/dev/null 2>&1 &&
+        "$candidate" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then
+        python_bin=$(command -v "$candidate")
+        break
+    fi
+done
+if [[ -z "$python_bin" ]]; then
+    printf '%s\n' 'Python 3.12 is required (the same version as GitHub CI).' >&2
+    exit 1
+fi
+
+scratch=$(mktemp -d)
+cleanup() {
+    local result=$?
+    trap - EXIT
+    rm -rf -- "$scratch"
+    exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir "$scratch/bin"
+ln -s "$python_bin" "$scratch/bin/python"
+export PATH="$scratch/bin:$PATH"
+export PYTHONDONTWRITEBYTECODE=1
+
+if [[ "$mode" == tests ]]; then
+    printf '\n=== Unit tests ===\n'
+    python -m unittest discover -s tests -v
+    printf '\n=== Python compilation ===\n'
+    python -m compileall -q transcriber
+    printf '\n=== Shell validation ===\n'
+    bash -n deploy.sh
+    bash -n install.sh
+    bash -n scripts/verify-release-image.sh
+    bash -n scripts/verify-nas-stack.sh
+    bash -n ci.sh
+    test -x deploy.sh
+    printf '\nPASS  tests\n'
+    exit 0
+fi
+
+for tool in docker curl espeak-ng timeout tar grep; do
+    if ! command -v "$tool" >/dev/null; then
+        printf 'Missing required tool: %s\n' "$tool" >&2
+        exit 1
+    fi
+done
+docker compose version
+case "$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
+    linux/x86_64|linux/amd64) ;;
+    *) printf '%s\n' 'The container job requires a Linux AMD64 Docker engine.' >&2; exit 1 ;;
+esac
+
+for name in $(compgen -e); do
+    case "$name" in
+        COMPOSE_*|TRANSCRIBER_*|AUDIOBOOKSHELF_*) unset "$name" ;;
+    esac
+done
+
+mkdir "$scratch/source"
+cp -R -- .dockerignore Dockerfile LICENSE requirements-cpu.txt \
+    compose.yaml compose.release.yaml compose.nas.yaml deploy.sh \
+    transcriber scripts licenses tests "$scratch/source/"
+cd "$scratch/source"
+chmod -R go-rwx transcriber
+
+run_id=$(python -c 'import secrets; print(secrets.token_hex(8))')
+export COMPOSE_PROJECT_NAME="fitbaus-ci-$run_id"
+export COMPOSE_DISABLE_ENV_FILE=1
+export TRANSCRIBER_TOKEN=ci-only-not-a-production-token-0123456789
+export TRANSCRIBER_LAN_BIND=127.0.0.1
+export TRANSCRIBER_HOST_PORT=18764
+export TRANSCRIBER_IMAGE="fitbaus-transcriber:ci-release-$run_id"
+export FITBAUS_CI_RUN_ID="$run_id"
+source_project=$COMPOSE_PROJECT_NAME
+
+cleanup_container() {
+    local result=$?
+    trap - EXIT
+    docker compose --project-name "$source_project" --env-file /dev/null -f compose.yaml down -v --remove-orphans --rmi local || result=1
+    docker compose --project-name "fitbaus-release-test-$run_id" --env-file /dev/null -f compose.release.yaml down -v --remove-orphans || result=1
+    docker compose --project-name "fitbaus-nas-test-$run_id" --env-file /dev/null -f compose.release.yaml down -v --remove-orphans || result=1
+    docker image rm "$TRANSCRIBER_IMAGE" >/dev/null 2>&1 || true
+    cd /
+    rm -rf -- "$scratch"
+    exit "$result"
+}
+trap cleanup_container EXIT
+
+printf '\n=== Build and smoke test ===\n'
+./deploy.sh
+base="http://127.0.0.1:$TRANSCRIBER_HOST_PORT"
+for attempt in $(seq 1 30); do
+    if curl -fsS "$base/healthz"; then break; fi
+    sleep 1
+done
+curl -fsS "$base/healthz"
+docker compose exec -T transcriber python -m transcriber pair | grep -Ex '[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}'
+test "$(curl -s -o /dev/null -w '%{http_code}' "$base/readyz")" = 503
+test "$(curl -s -o /dev/null -w '%{http_code}' "$base/v1/capabilities")" = 401
+curl -fsS -H "Authorization: Bearer $TRANSCRIBER_TOKEN" "$base/v1/capabilities" |
+    python -c 'import json,sys; d=json.load(sys.stdin); assert d["transcription"] is False; assert d["model_present"] is True'
+docker compose down -v --remove-orphans --rmi local
+
+printf '\n=== Verify release image with synthetic speech ===\n'
+timeout --kill-after=30s 15m bash -euo pipefail -c '
+    docker build --platform linux/amd64 --tag "$TRANSCRIBER_IMAGE" .
+    bash scripts/verify-release-image.sh
+'
+printf '\nPASS  container\n'
