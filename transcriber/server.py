@@ -32,6 +32,8 @@ from .section_concepts import (ConceptCache, ConceptRequest, ElaborationRequest,
                                generate_concepts, generate_elaboration)
 from .section_plan import SectionPlanRequest, section_plan
 from .cumulative_recap import CumulativeRecapRequest, cumulative_recap, MAX_POSITION_MS
+from .visual_delivery import DeliveryError
+from .visual_retrieval import VisualRetrieval
 
 
 class Service(ThreadingHTTPServer):
@@ -45,6 +47,8 @@ class Service(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(8)
         self.summary_slot = ProviderAdmission()
         self.section_plan_slot = threading.BoundedSemaphore(1)
+        self.visual_slot = threading.BoundedSemaphore(1)
+        self.visual_retrieval = VisualRetrieval()
         self.summary_management = SummaryManagement(config.data_dir)
         self.summary_settings_error = False
         try:
@@ -254,6 +258,7 @@ class Handler(BaseHTTPRequestHandler):
                 "job_api": True,
                 "background_job_api": True,
                 "superior_transcript_availability": True,
+                "visual_preview_api": True,
                 "prepared_transcripts": True,
                 "unattended_background_local": True,
                 "background_job_lifetime_authorization": True,
@@ -305,6 +310,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, result)
         if self.path == "/v1/models":
             return self._json(200, {"models": self.server.downloads.inventory(), "quota_mib": self.server.config.model_quota_mib})
+        match = re.fullmatch(r"/v1/items/([A-Za-z0-9_-]{1,128})/visuals/([0-9a-f]{64})(?:/([0-9a-f]{64})/png/([0-9a-f]{64}))?", self.path)
+        if match:
+            return self._visual_request(*match.groups())
         match = re.fullmatch(r"/v1/background/([0-9a-f]{64})", self.path)
         if match:
             return self._background_request("status", match.group(1))
@@ -318,6 +326,40 @@ class Handler(BaseHTTPRequestHandler):
         if match:
             return self._job_request(match.group(1), "transcript" if match.group(2) else "status")
         return self._json(404, {"error": "not_found"})
+
+    def _visual_request(self, item_id, revision, candidate_id, image_id):
+        token = self._source_token()
+        if token is None:
+            return
+        service = self.server
+        if service.background is None:
+            return self._json(503, {"error": "worker_unavailable"})
+        if not service.visual_slot.acquire(blocking=False):
+            return self._json(429, {"error": "visual_preview_busy"})
+        try:
+            guard = self._device_guard()
+            result = service.visual_retrieval.retrieve(
+                service.background.store, service.source, service.config.engine, token, item_id, revision,
+                candidate_id=candidate_id, image_id=image_id, guard=guard)
+            if guard is not None and not guard():
+                return self._json(401, {"error": "unauthorized"})
+            if image_id is None:
+                return self._json(200, result)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(result)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(result)
+            self.close_connection = True
+        except (SourceError, QueueError) as error:
+            return self._job_error(error)
+        except (DeliveryError, ValueError, TypeError, KeyError, OSError, RecursionError):
+            return self._json(503, {"error": "visual_preview_unavailable"})
+        finally:
+            service.visual_slot.release()
 
     def _manage_model(self, name, cancel=False):
         if not self._authorized():
@@ -779,6 +821,7 @@ class Handler(BaseHTTPRequestHandler):
         statuses = {
             "unauthorized": 401, "forbidden": 403, "not_found": 404, "job_not_found": 404,
             "stale_revision": 409, "profile_changed": 409, "job_not_ready": 409,
+            "visual_not_found": 404, "visual_candidate_changed": 409,
             "job_not_cancellable": 409, "queue_full": 429, "worker_busy": 503,
             "worker_unavailable": 503, "queue_storage_error": 503,
             "background_not_found": 404, "background_full": 429, "background_storage_full": 409,
