@@ -15,7 +15,7 @@ fi
 
 docker compose ps
 
-if ! docker compose exec -T transcriber python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8765/readyz", timeout=5).close()' 2>/dev/null; then
+if ! docker compose exec -T --interactive=false transcriber python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8765/readyz", timeout=5).close()' </dev/null 2>/dev/null; then
     printf '%s\n' 'Service is running but transcription readiness is not confirmed. Check source configuration and model provisioning.' >&2
 else
     printf '%s\n' 'FitBaus Transcriber is ready.'

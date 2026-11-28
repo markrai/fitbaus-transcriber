@@ -23,8 +23,11 @@ esac
 if [[ "$mode" == all ]]; then
     tests=0
     container=0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     bash ./ci.sh tests || tests=$?
-    bash ./ci.sh container || container=$?
+    if [[ "$tests" == 130 || "$tests" == 143 ]]; then exit "$tests"; fi
+    bash ./ci.sh container </dev/null || container=$?
     printf '\n=== CI SUMMARY ===\n'
     if [[ "$tests" == 0 ]]; then printf 'PASS  tests\n'; else printf 'FAIL  tests (%s)\n' "$tests"; fi
     if [[ "$container" == 0 ]]; then printf 'PASS  container\n'; else printf 'FAIL  container (%s)\n' "$container"; fi
@@ -82,21 +85,21 @@ if [[ "$mode" == tests ]]; then
     exit 0
 fi
 
-for tool in docker curl espeak-ng timeout tar grep; do
+for tool in docker curl espeak-ng tar grep; do
     if ! command -v "$tool" >/dev/null; then
         printf 'Missing required tool: %s\n' "$tool" >&2
         exit 1
     fi
 done
-docker compose version
-case "$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
+python scripts/ci-command.py 30 docker compose version
+case "$(python scripts/ci-command.py 30 docker info --format '{{.OSType}}/{{.Architecture}}')" in
     linux/x86_64|linux/amd64) ;;
     *) printf '%s\n' 'The container job requires a Linux AMD64 Docker engine.' >&2; exit 1 ;;
 esac
 
 for name in $(compgen -e); do
     case "$name" in
-        COMPOSE_*|TRANSCRIBER_*|AUDIOBOOKSHELF_*) unset "$name" ;;
+        COMPOSE_*|TRANSCRIBER_*|AUDIOBOOKSHELF_*|FITBAUS_CI_DEADLINE) unset "$name" ;;
     esac
 done
 
@@ -120,10 +123,12 @@ source_project=$COMPOSE_PROJECT_NAME
 cleanup_container() {
     local result=$?
     trap - EXIT
-    docker compose --project-name "$source_project" --env-file /dev/null -f compose.yaml down -v --remove-orphans --rmi local || result=1
-    docker compose --project-name "fitbaus-release-test-$run_id" --env-file /dev/null -f compose.release.yaml down -v --remove-orphans || result=1
-    docker compose --project-name "fitbaus-nas-test-$run_id" --env-file /dev/null -f compose.release.yaml down -v --remove-orphans || result=1
-    docker image rm "$TRANSCRIBER_IMAGE" >/dev/null 2>&1 || true
+    unset FITBAUS_CI_DEADLINE
+    printf '\n=== CI cleanup ===\n'
+    python scripts/ci-command.py 60 docker compose --project-name "$source_project" --env-file /dev/null -f compose.yaml down -v --remove-orphans --rmi local || result=1
+    python scripts/ci-command.py 60 docker compose --project-name "fitbaus-release-test-$run_id" --env-file /dev/null -f compose.release.yaml down -v --remove-orphans || result=1
+    python scripts/ci-command.py 60 docker compose --project-name "fitbaus-nas-test-$run_id" --env-file /dev/null -f compose.release.yaml down -v --remove-orphans || result=1
+    python scripts/ci-command.py 30 docker image rm "$TRANSCRIBER_IMAGE" >/dev/null 2>&1 || true
     cd /
     rm -rf -- "$scratch"
     exit "$result"
@@ -131,23 +136,24 @@ cleanup_container() {
 trap cleanup_container EXIT
 
 printf '\n=== Build and smoke test ===\n'
-./deploy.sh
+python scripts/ci-command.py 1200 ./deploy.sh
 base="http://127.0.0.1:$TRANSCRIBER_HOST_PORT"
 for attempt in $(seq 1 30); do
-    if curl -fsS "$base/healthz"; then break; fi
+    if curl --connect-timeout 5 --max-time 15 -fsS "$base/healthz"; then break; fi
     sleep 1
 done
-curl -fsS "$base/healthz"
-docker compose exec -T transcriber python -m transcriber pair | grep -Ex '[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}'
-test "$(curl -s -o /dev/null -w '%{http_code}' "$base/readyz")" = 503
-test "$(curl -s -o /dev/null -w '%{http_code}' "$base/v1/capabilities")" = 401
-curl -fsS -H "Authorization: Bearer $TRANSCRIBER_TOKEN" "$base/v1/capabilities" |
+curl --connect-timeout 5 --max-time 15 -fsS "$base/healthz"
+printf '\n=== Source pairing ===\n'
+python scripts/ci-command.py 30 docker compose exec -T --interactive=false transcriber python -m transcriber pair </dev/null | grep -Ex '[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}'
+test "$(curl --connect-timeout 5 --max-time 15 -sS -o /dev/null -w '%{http_code}' "$base/readyz")" = 503
+test "$(curl --connect-timeout 5 --max-time 15 -sS -o /dev/null -w '%{http_code}' "$base/v1/capabilities")" = 401
+curl --connect-timeout 5 --max-time 15 -fsS -H "Authorization: Bearer $TRANSCRIBER_TOKEN" "$base/v1/capabilities" |
     python -c 'import json,sys; d=json.load(sys.stdin); assert d["transcription"] is False; assert d["model_present"] is True'
-docker compose down -v --remove-orphans --rmi local
+python scripts/ci-command.py 60 docker compose down -v --remove-orphans --rmi local
 
 printf '\n=== Verify release image with synthetic speech ===\n'
-timeout --kill-after=30s 15m bash -euo pipefail -c '
-    docker build --platform linux/amd64 --tag "$TRANSCRIBER_IMAGE" .
-    bash scripts/verify-release-image.sh
-'
+export FITBAUS_CI_DEADLINE=$(python -c 'import time; print(time.monotonic() + 900)')
+python scripts/ci-command.py 900 docker build --platform linux/amd64 --tag "$TRANSCRIBER_IMAGE" .
+bash scripts/verify-release-image.sh </dev/null
+unset FITBAUS_CI_DEADLINE
 printf '\nPASS  container\n'
