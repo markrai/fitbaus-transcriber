@@ -24,7 +24,7 @@ if [[ "$mode" == all ]]; then
     tests=0
     container=0
     bash ./ci.sh tests || tests=$?
-    bash ./ci.sh container || container=$?
+    bash ./ci.sh container </dev/null || container=$?
     printf '\n=== CI SUMMARY ===\n'
     if [[ "$tests" == 0 ]]; then printf 'PASS  tests\n'; else printf 'FAIL  tests (%s)\n' "$tests"; fi
     if [[ "$container" == 0 ]]; then printf 'PASS  container\n'; else printf 'FAIL  container (%s)\n' "$container"; fi
@@ -131,23 +131,24 @@ cleanup_container() {
 trap cleanup_container EXIT
 
 printf '\n=== Build and smoke test ===\n'
-./deploy.sh
+timeout --foreground --kill-after=10s 20m ./deploy.sh </dev/null
 base="http://127.0.0.1:$TRANSCRIBER_HOST_PORT"
 for attempt in $(seq 1 30); do
-    if curl -fsS "$base/healthz"; then break; fi
+    if curl --connect-timeout 5 --max-time 15 -fsS "$base/healthz"; then break; fi
     sleep 1
 done
-curl -fsS "$base/healthz"
-docker compose exec -T transcriber python -m transcriber pair | grep -Ex '[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}'
-test "$(curl -s -o /dev/null -w '%{http_code}' "$base/readyz")" = 503
-test "$(curl -s -o /dev/null -w '%{http_code}' "$base/v1/capabilities")" = 401
-curl -fsS -H "Authorization: Bearer $TRANSCRIBER_TOKEN" "$base/v1/capabilities" |
+curl --connect-timeout 5 --max-time 15 -fsS "$base/healthz"
+printf '\n=== Source pairing ===\n'
+timeout --foreground --kill-after=5s 30s docker compose exec -T --interactive=false transcriber python -m transcriber pair </dev/null | grep -Ex '[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}'
+test "$(curl --connect-timeout 5 --max-time 15 -sS -o /dev/null -w '%{http_code}' "$base/readyz")" = 503
+test "$(curl --connect-timeout 5 --max-time 15 -sS -o /dev/null -w '%{http_code}' "$base/v1/capabilities")" = 401
+curl --connect-timeout 5 --max-time 15 -fsS -H "Authorization: Bearer $TRANSCRIBER_TOKEN" "$base/v1/capabilities" |
     python -c 'import json,sys; d=json.load(sys.stdin); assert d["transcription"] is False; assert d["model_present"] is True'
 docker compose down -v --remove-orphans --rmi local
 
 printf '\n=== Verify release image with synthetic speech ===\n'
-timeout --kill-after=30s 15m bash -euo pipefail -c '
+timeout --foreground --kill-after=30s 15m bash -euo pipefail -c '
     docker build --platform linux/amd64 --tag "$TRANSCRIBER_IMAGE" .
-    bash scripts/verify-release-image.sh
+    bash scripts/verify-release-image.sh </dev/null
 '
 printf '\nPASS  container\n'

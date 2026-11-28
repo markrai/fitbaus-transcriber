@@ -12,10 +12,12 @@ export TRANSCRIBER_LAN_BIND=127.0.0.1
 export TRANSCRIBER_HOST_PORT=18766
 compose=(docker compose --project-name "$project" --env-file /dev/null -f "$scratch/compose.yaml")
 cleanup() {
-    "${compose[@]}" down -v --remove-orphans || true
+    timeout --foreground --kill-after=5s 60s "${compose[@]}" down -v --remove-orphans || true
     rm -rf -- "$scratch"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 python - "$scratch/compose.yaml" <<'PY'
 import os
@@ -45,9 +47,9 @@ release, nas = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
 assert release == nas, "NAS template diverges from release stack"
 PY
 
-"${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120
-"${compose[@]}" exec -T transcriber python -m transcriber doctor
-code=$("${compose[@]}" exec -T transcriber python -m transcriber pair)
+timeout --foreground --kill-after=5s 150s "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120
+timeout --foreground --kill-after=5s 30s "${compose[@]}" exec -T --interactive=false transcriber python -m transcriber doctor
+code=$(timeout --foreground --kill-after=5s 30s "${compose[@]}" exec -T --interactive=false transcriber python -m transcriber pair </dev/null)
 printf '%s' "$code" | python - "$scratch/device-token" 3<&0 <<'PY'
 import json
 import os
@@ -65,9 +67,9 @@ with urlopen(request, timeout=5) as response:
 assert len(token) == 43
 Path(sys.argv[1]).write_text(token)
 PY
-"${compose[@]}" exec -T transcriber python -c 'from pathlib import Path; Path("/data/nas-probe").write_text("persistent")'
-"${compose[@]}" up -d --no-build --pull never --force-recreate --wait --wait-timeout 120
-"${compose[@]}" exec -T transcriber python -c 'from pathlib import Path; assert Path("/data/nas-probe").read_text() == "persistent"'
+timeout --foreground --kill-after=5s 30s "${compose[@]}" exec -T --interactive=false transcriber python -c 'from pathlib import Path; Path("/data/nas-probe").write_text("persistent")'
+timeout --foreground --kill-after=5s 150s "${compose[@]}" up -d --no-build --pull never --force-recreate --wait --wait-timeout 120
+timeout --foreground --kill-after=5s 30s "${compose[@]}" exec -T --interactive=false transcriber python -c 'from pathlib import Path; assert Path("/data/nas-probe").read_text() == "persistent"'
 python - "$scratch/device-token" <<'PY'
 import json
 from pathlib import Path
