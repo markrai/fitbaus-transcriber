@@ -11,6 +11,7 @@ from unittest.mock import patch
 from transcriber.visual_delivery import MAX_PNGS, MAX_TOTAL_PNG, DeliveryError, canonical, import_delivery, validate_candidate
 from transcriber.audiobookshelf import Audiobookshelf, SourceConfig, SourceError
 from transcriber.jobs import QueueError
+from transcriber.contract import Cue, TranscriptWindow
 import test_heavy_import
 
 
@@ -153,6 +154,31 @@ class VisualDeliveryTests(unittest.TestCase):
             with self.assertRaisesRegex(DeliveryError, "PNG quota"):
                 self.stage()
         self.assertIsNone(self.stored())
+
+    def test_bounded_gap_policy_verifies_real_cue_endpoints(self):
+        fixture = self.fixture
+        cues = tuple(Cue(index * 1000, index * 1000 + 900, f"Cue {index}")
+                     for index in range(5))
+        fixture.bundle["windows"][0] = TranscriptWindow(fixture.identity, 0, 300000, cues).to_json()
+        self.job_id = fixture.publish()["job_id"]
+        self.value["identity"]["transcript_sha256"] = hashlib.sha256(
+            b"".join(canonical(w) + b"\n" for w in fixture.bundle["windows"])).hexdigest()
+        row = self.value["occurrences"][0]
+        row.update(earliest_ms=0, latest_ms=2900, method="between_bounded_exact_cues")
+        with self.assertRaisesRegex(DeliveryError, "occurrence"):
+            self.stage()
+        self.value["timing_policy"] = "exact-anchor-bounds/v2"
+        for end in (2900, 3900):
+            row["latest_ms"] = end
+            self.assertEqual(self.stage()["state"], "staged")
+        previous = self.stored()
+        for end in (1900, 4900, 3899):
+            row["latest_ms"] = end
+            with self.assertRaisesRegex(DeliveryError, "transcript"):
+                self.stage()
+            self.assertEqual(self.stored(), previous)
+        row.update(latest_ms=1900, method="between_adjacent_exact_cues")
+        self.assertEqual(self.stage()["state"], "staged")
 
     def test_incomplete_transcript_is_not_accepted(self):
         with self.store.transaction() as db:
