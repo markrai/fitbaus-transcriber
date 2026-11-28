@@ -328,6 +328,7 @@ class Audiobookshelf:
         if (received != size or digest.hexdigest() != expected_digest
                 or self.epub_metadata(item_id, file_id, token) != before):
             raise SourceError("stale_revision")
+        return before
 
     @contextmanager
     def materialize_track(self, identity, file_id, token, directory, *, target=None):
