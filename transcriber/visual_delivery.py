@@ -1,4 +1,5 @@
 import base64
+from collections import deque
 import hashlib
 import json
 import re
@@ -13,7 +14,10 @@ from .jobs import QueueError
 
 SCHEMA = "fitbaus.epub-delivery-candidate/v1"
 RENDER_POLICY = "static-rgba-png/v2"
-TIMING_POLICY = "exact-anchor-bounds/v1"
+LEGACY_TIMING_POLICY = "exact-anchor-bounds/v1"
+TIMING_POLICY = "exact-anchor-bounds/v2"
+MAX_SKIPPED_CUES = 2
+GAP_METHOD = "between_bounded_exact_cues"
 MAX_CANDIDATE_BYTES = 32 * 1024 * 1024
 MAX_STORE_BYTES = 64 * 1024 * 1024
 MAX_CANDIDATES = 32
@@ -104,7 +108,7 @@ def validate_candidate(raw, candidate_id, config):
         require_keys(value, "schema render_policy source_artifact_id identity timing_policy "
                      "edition_verified render_qualified playback_qualified summary pngs occurrences")
         if (canonical(value) != raw or value["schema"] != SCHEMA
-                or value["render_policy"] != RENDER_POLICY or value["timing_policy"] != TIMING_POLICY
+                or value["render_policy"] != RENDER_POLICY or value["timing_policy"] not in (LEGACY_TIMING_POLICY, TIMING_POLICY)
                 or any(value[key] is not False for key in
                        ("edition_verified", "render_qualified", "playback_qualified"))):
             raise DeliveryError("Unsupported visual delivery contract")
@@ -147,6 +151,7 @@ def validate_candidate(raw, candidate_id, config):
         rows = value["occurrences"]
         if not isinstance(rows, list) or len(rows) > MAX_OCCURRENCES:
             raise DeliveryError("Invalid delivery occurrence count")
+        methods = METHODS | {GAP_METHOD} if value["timing_policy"] == TIMING_POLICY else METHODS
         previous, references, sources = -1, set(), {}
         for row in rows:
             require_keys(row, "occurrence_index source_asset_id png_sha256 earliest_ms latest_ms method")
@@ -156,7 +161,7 @@ def validate_candidate(raw, candidate_id, config):
             start = integer(row["earliest_ms"], 0, duration - 1)
             end = integer(row["latest_ms"], start + 1, duration)
             if (index <= previous or png not in hashes or end - start > MAX_INTERVAL_MS
-                    or row["method"] not in METHODS or sources.get(source_asset, png) != png):
+                    or row["method"] not in methods or sources.get(source_asset, png) != png):
                 raise DeliveryError("Invalid visual delivery occurrence")
             previous = index
             references.add(png)
@@ -191,7 +196,7 @@ def verify_transcript(db, job, value):
     digest_value = hashlib.sha256()
     expected_start = 0
     needed = {(row["earliest_ms"], row["latest_ms"], row["method"]) for row in value["occurrences"]}
-    previous = None
+    recent = deque(maxlen=MAX_SKIPPED_CUES + 1)
     for row in db.execute("SELECT start_ms,end_ms,result FROM windows WHERE parent_id=? ORDER BY start_ms",
                           (job.id,)):
         end = min(expected_start + MAX_WINDOW_MS, job.duration_ms)
@@ -205,9 +210,14 @@ def verify_transcript(db, job, value):
         digest_value.update(canonical(window.to_json()) + b"\n")
         for cue in window.cues:
             needed.discard((cue.start_ms, cue.end_ms, "within_exact_cue"))
-            if previous is not None and previous.end_ms <= cue.start_ms:
-                needed.discard((previous.start_ms, cue.end_ms, "between_adjacent_exact_cues"))
-            previous = cue
+            if recent and recent[-1].end_ms > cue.start_ms:
+                recent.clear()
+            if recent:
+                needed.discard((recent[-1].start_ms, cue.end_ms, "between_adjacent_exact_cues"))
+            if value["timing_policy"] == TIMING_POLICY:
+                for left in list(recent)[:-1]:
+                    needed.discard((left.start_ms, cue.end_ms, GAP_METHOD))
+            recent.append(cue)
         expected_start = end
     if (expected_start != job.duration_ms or digest_value.hexdigest() != value["identity"]["transcript_sha256"]
             or needed):
