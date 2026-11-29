@@ -27,7 +27,7 @@ class NotationDeliveryTests(unittest.TestCase):
         f.bundle["windows"][0] = TranscriptWindow(f.identity, 0, 300000, (
             Cue(0, 1000, "Consider E equals"),
             Cue(1100, 2000, "M C square."),
-            Cue(2100, 3000, "Then x squared."),
+            Cue(2100, 3000, "Then pi."),
         )).to_json()
         self.job_id = f.publish()["job_id"]
         windows = [{"start_ms": w["coverage"]["start_ms"], "end_ms": w["coverage"]["end_ms"],
@@ -114,6 +114,27 @@ class NotationDeliveryTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(DeliveryError):
                 self.stage()
             self.assertEqual(self.stored(), original)
+
+    def test_v2_named_symbol_rule_and_legacy_policy_admission(self):
+        self.stage()
+        original = copy.deepcopy(self.value)
+        row = self.value["annotations"][0]
+        row.update(start_ms=2100, end_ms=3000, latex=r"\pi", rule="named_math_symbol",
+                   spans=[{"cue_index": 2, "start": 5, "end": 7, "start_ms": 2100,
+                           "end_ms": 3000, "source_text": "pi"}])
+        with self.assertRaises(DeliveryError):
+            self.stage()
+        self.assertEqual(self.stored(), original)
+        self.value["policy"]["recognition"] = "explicit-notation-v2"
+        with self.assertRaises(DeliveryError):
+            self.stage()
+        self.value["policy"]["narration"] = "explicit-narration-v2"
+        self.assertFalse(self.stage()["reused"])
+        self.assertEqual(self.stored(), self.value)
+        self.assertTrue(self.stage()["reused"])
+        self.value["annotations"][0]["rule"] = "unknown"
+        with self.assertRaises(DeliveryError):
+            self.stage()
 
     def test_empty_candidate_and_missing_window(self):
         self.value["annotations"] = []
