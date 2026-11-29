@@ -178,6 +178,20 @@ class NotationDeliveryTests(unittest.TestCase):
         with self.assertRaises(DeliveryError):
             self.stage()
 
+    def test_v6_scope_policy_requires_complete_tuple(self):
+        self.stage()
+        original = copy.deepcopy(self.value)
+        self.value["policy"].update(recognition="explicit-notation-v6", narration="explicit-narration-v6")
+        with self.assertRaises(DeliveryError):
+            self.stage()
+        self.assertEqual(self.stored(), original)
+        self.value["policy"]["latex"] = "explicit-ast-latex-v5"
+        self.assertFalse(self.stage()["reused"])
+        self.assertTrue(self.stage()["reused"])
+        self.value["policy"]["narration"] = "explicit-narration-v5"
+        with self.assertRaises(DeliveryError):
+            self.stage()
+
     def test_empty_candidate_and_missing_window(self):
         self.value["annotations"] = []
         self.value["pngs"] = []
