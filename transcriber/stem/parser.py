@@ -1,0 +1,420 @@
+from contextlib import contextmanager
+
+from .expression import (
+    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Number, Power,
+    Postfix, PostfixOp, Relation, RelationOp, Span, Subscript, Symbol, Tree, Unary, UnaryOp, validate,
+)
+from .tokenizer import Form, Kind, POSTFIX_MODIFIERS, tokenize
+from .spoken_numbers import TRIG_FUNCTIONS, CALCULUS_QUANTITIES, latin_variable
+
+PARSER_VERSION = "restricted-math-v1"
+MAX_PARSE_CHARS = 4096
+MAX_PARSE_TOKENS = 256
+MAX_NESTING = 24
+ORDINAL_POWERS = {"second": "2", "third": "3", "fourth": "4", "fifth": "5",
+                  "sixth": "6", "seventh": "7", "eighth": "8", "ninth": "9", "tenth": "10"}
+EXPLICIT_ORDINALS = {"zeroth": "0", "0th": "0", "first": "1", **ORDINAL_POWERS,
+                     "1st": "1", "2nd": "2", "3rd": "3",
+                     **{str(n) + "th": str(n) for n in range(4, 11)}}
+SYMBOLIC_ORDINALS = {"nth": "n", "mth": "m", "kth": "k"}
+ADDITIVE = frozenset({"+", "-", "+/-", "-/+"})
+MULTIPLICATIVE = frozenset({"*", "/", "dot"})
+
+
+class ParseError(ValueError):
+    pass
+
+
+def span(left, right):
+    return Span(left.span.start, right.span.end)
+
+
+def token_span(token):
+    return Span(token.start, token.end)
+
+
+def calculus_quantity(node):
+    return type(node) is Call and node.function.value in CALCULUS_QUANTITIES
+
+
+class _Parser:
+    def __init__(self, tokens, explicit_notation=False):
+        self.tokens = tokens
+        self.explicit_notation = explicit_notation
+        self.position = 0
+        self.nesting = 0
+
+    @contextmanager
+    def nested(self):
+        if self.nesting >= MAX_NESTING:
+            raise ParseError("nesting_limit")
+        self.nesting += 1
+        try:
+            yield
+        finally:
+            self.nesting -= 1
+
+    def peek(self):
+        return self.tokens[self.position] if self.position < len(self.tokens) else None
+
+    def is_token(self, kind, value=None):
+        token = self.peek()
+        return token is not None and token.kind == kind and (value is None or token.value == value)
+
+    def take(self):
+        token = self.peek()
+        if token is None:
+            raise ParseError("unexpected_end")
+        self.position += 1
+        return token
+
+    def require(self, kind, value=None):
+        if not self.is_token(kind, value):
+            raise ParseError("expected_" + kind.value)
+        return self.take()
+
+    def word(self, value):
+        token = self.peek()
+        return token is not None and token.kind == Kind.WORD and token.value.lower() == value
+
+    def boundary(self):
+        return (self.peek() is None or self.is_token(Kind.RELATION)
+                or self.is_token(Kind.GROUP, ")") or self.is_token(Kind.GROUP, "]")
+                or self.is_token(Kind.SCOPE, "end_exponent")
+                or (self.explicit_notation and self.is_token(Kind.SCOPE, "end_quantity")))
+
+    def tree(self):
+        operands = [self.sum()]
+        operators = []
+        while self.is_token(Kind.RELATION):
+            operators.append(RelationOp(self.take().value))
+            operands.append(self.sum())
+        if self.peek() is not None:
+            raise ParseError("unconsumed_tokens")
+        if not operators:
+            return operands[0]
+        return Relation(span(operands[0], operands[-1]), tuple(operands), tuple(operators))
+
+    def sum(self):
+        left, division = self.product()
+        while self.is_token(Kind.OPERATOR) and self.peek().value in ADDITIVE:
+            op = self.take()
+            right, right_division = self.product()
+            if division or right_division:
+                raise ParseError("ambiguous_spoken_fraction")
+            left = Binary(span(left, right), BinaryOp(op.value), left, right)
+        return left
+
+    def product(self):
+        left = self.unary()
+        count = 0
+        spoken_division = False
+        while True:
+            token = self.peek()
+            implicit = (type(left) is Number and token is not None
+                        and token.start == left.span.end
+                        and token.form is Form.SYMBOLIC
+                        and (token.kind == Kind.SYMBOL
+                             or (token.kind == Kind.GROUP and token.value == "(")))
+            if self.explicit_notation and token is not None and token.kind is Kind.SYMBOL:
+                juxtaposed = (type(left) in (Number, Fraction, Symbol, Power, Subscript)
+                              or calculus_quantity(left)
+                              or (type(left) is Binary and left.op is BinaryOp.MULTIPLY))
+                implicit = implicit or juxtaposed
+            if self.explicit_notation and token is not None:
+                coefficient = (type(left) in (Number, Fraction, Symbol, Power, Subscript)
+                               or calculus_quantity(left)
+                               or (type(left) is Binary and left.op is BinaryOp.MULTIPLY))
+                if coefficient and token.kind is Kind.FUNCTION and token.value in (TRIG_FUNCTIONS | CALCULUS_QUANTITIES):
+                    implicit = True
+                elif coefficient and self.is_token(Kind.SCOPE, "trig_product_separator"):
+                    self.take()
+                    token = self.peek()
+                    if token is None or token.kind is not Kind.FUNCTION or token.value not in TRIG_FUNCTIONS:
+                        raise ParseError("expected_trigonometric_factor")
+                    implicit = True
+            if implicit:
+                op = BinaryOp.MULTIPLY
+                current_division = False
+            elif self.is_token(Kind.OPERATOR) and token.value in MULTIPLICATIVE:
+                op = BinaryOp(self.take().value)
+                current_division = op is BinaryOp.DIVIDE and token.form is Form.SPOKEN
+            else:
+                break
+            if spoken_division or (current_division and count):
+                raise ParseError("ambiguous_spoken_fraction")
+            right = self.unary()
+            if (current_division and type(right) not in (Number, Symbol, Group, Subscript)
+                    and not (self.explicit_notation and calculus_quantity(right))):
+                raise ParseError("ambiguous_spoken_denominator")
+            left = Binary(span(left, right), op, left, right)
+            count += 1
+            spoken_division = current_division
+        return left, spoken_division
+
+    def unary(self):
+        if self.is_token(Kind.OPERATOR) and self.peek().value in ADDITIVE:
+            token = self.take()
+            with self.nested():
+                operand = self.unary()
+            if token.form is Form.SPOKEN and type(operand) in (Power, Factorial):
+                raise ParseError("ambiguous_spoken_sign")
+            return Unary(Span(token.start, operand.span.end), UnaryOp(token.value), operand)
+        return self.power()
+
+    def power(self):
+        base = self.atom()
+        if self.is_token(Kind.SUBSCRIPT) or self.is_token(Kind.SCOPE, "subscript"):
+            if type(base) is not Symbol:
+                raise ParseError("unsupported_subscript_base")
+            marker = self.take()
+            if marker.kind == Kind.SUBSCRIPT:
+                index = Number(token_span(marker), marker.value)
+            else:
+                index = self.scalar()
+            base = Subscript(span(base, index), base, index)
+        if (self.explicit_notation and self.is_token(Kind.MODIFIER)
+                and self.peek().value in POSTFIX_MODIFIERS):
+            marker = self.take()
+            op = PostfixOp(marker.value)
+            if (op is PostfixOp.DEGREES and type(base) is not Number
+                    or op is not PostfixOp.DEGREES and type(base) not in (Symbol, Subscript)):
+                raise ParseError("unsupported_postfix_operand")
+            return Postfix(Span(base.span.start, marker.end), op, base)
+        if self.word("factorial") or self.is_token(Kind.PUNCTUATION, "!"):
+            marker = self.take()
+            if marker.value == "!" and marker.start != base.span.end:
+                raise ParseError("ambiguous_factorial_punctuation")
+            base = Factorial(Span(base.span.start, marker.end), base)
+        if self.is_token(Kind.EXPONENT):
+            exponent = self.take()
+            return Power(Span(base.span.start, exponent.end), base,
+                         Number(token_span(exponent), exponent.value))
+        if self.is_token(Kind.POWER) or self.is_token(Kind.POWER_HINT):
+            marker = self.take()
+            with self.nested():
+                exponent = self.exponent(marker)
+            return Power(span(base, exponent), base, exponent)
+        return base
+
+    def exponent(self, marker):
+        if marker.form is Form.SYMBOLIC:
+            return self.unary()
+        if self.is_token(Kind.GROUP, "(") or self.is_token(Kind.GROUP, "["):
+            return self.group()
+        if self.is_token(Kind.SCOPE, "quantity"):
+            opening = self.take()
+            operand = self.sum()
+            ending = self.require(Kind.SCOPE, "end_exponent")
+            return Group(Span(opening.start, ending.end), operand)
+        if self.explicit_notation:
+            return self.spoken_exponent()
+        token = self.peek()
+        if (token is not None and token.kind == Kind.WORD
+                and token.value.lower() in ORDINAL_POWERS):
+            ordinal = self.take()
+            if not self.word("power"):
+                raise ParseError("ambiguous_ordinal_power")
+            ending = self.take()
+            return Number(Span(ordinal.start, ending.end), ORDINAL_POWERS[ordinal.value.lower()])
+        if (self.explicit_notation and self.is_token(Kind.OPERATOR)
+                and self.peek().value in ("+", "-")):
+            sign = self.take()
+            operand = self.scalar()
+            exponent = Unary(Span(sign.start, operand.span.end), UnaryOp(sign.value), operand)
+        else:
+            exponent = self.scalar()
+        if not self.boundary():
+            raise ParseError("ambiguous_spoken_exponent")
+        return exponent
+
+    def spoken_exponent(self):
+        sign = None
+        if self.is_token(Kind.OPERATOR) and self.peek().value in ("+", "-"):
+            sign = self.take()
+        token = self.peek()
+        ordinal = token is not None and token.kind is Kind.WORD and token.value.lower() in EXPLICIT_ORDINALS
+        symbolic_ordinal = token is not None and token.kind is Kind.WORD and token.value.lower() in SYMBOLIC_ORDINALS
+        if ordinal or symbolic_ordinal:
+            token = self.take()
+            value = (EXPLICIT_ORDINALS if ordinal else SYMBOLIC_ORDINALS)[token.value.lower()]
+            exponent = Number(token_span(token), value) if ordinal else Symbol(token_span(token), value)
+        else:
+            exponent = self.scalar()
+        divided = False
+        if self.is_token(Kind.OPERATOR, "/") and type(exponent) in (Number, Symbol):
+            self.take()
+            denominator = self.scalar()
+            if type(denominator) not in (Number, Symbol):
+                raise ParseError("ambiguous_fractional_exponent")
+            exponent = Binary(span(exponent, denominator), BinaryOp.DIVIDE, exponent, denominator)
+            divided = True
+        if self.word("power"):
+            ending = self.take()
+            exponent = Group(Span(exponent.span.start, ending.end), exponent)
+        elif divided or (symbolic_ordinal or ordinal and sign is None) or not self.boundary():
+            raise ParseError("ambiguous_spoken_exponent")
+        if sign is not None:
+            exponent = Unary(Span(sign.start, exponent.span.end), UnaryOp(sign.value), exponent)
+        return exponent
+
+    def quantity_term(self):
+        base = self.scalar()
+        if (type(base) is Symbol and self.is_token(Kind.EXPONENT)
+                and self.peek().value in ("2", "3")):
+            exponent = self.take()
+            return Power(Span(base.span.start, exponent.end), base, Number(token_span(exponent), exponent.value))
+        return base
+
+    def quantity_product_boundary(self):
+        return (self.is_token(Kind.OPERATOR, "*") and self.peek().form is Form.SPOKEN
+                and self.position + 1 < len(self.tokens)
+                and self.tokens[self.position + 1].kind is Kind.SCOPE
+                and self.tokens[self.position + 1].value == "quantity")
+
+    def quantity(self):
+        opening = self.require(Kind.SCOPE, "quantity")
+        start = self.position
+        with self.nested():
+            left = self.quantity_term()
+            if self.is_token(Kind.OPERATOR) and self.peek().value in ("+", "-") and self.peek().form is Form.SPOKEN:
+                op = self.take()
+                right = self.quantity_term() if type(left) is Power else self.scalar()
+                operand = Binary(span(left, right), BinaryOp(op.value), left, right)
+                paired_powers = type(left) is Power and type(right) is Power
+                plain = type(left) in (Number, Fraction, Symbol) and type(right) in (Number, Fraction, Symbol)
+                if (paired_powers or plain) and (self.boundary() or self.quantity_product_boundary()
+                                               or (plain and self.is_token(Kind.EXPONENT))):
+                    if not self.is_token(Kind.SCOPE, "end_quantity"):
+                        return Group(Span(opening.start, operand.span.end), operand)
+            self.position = start
+            operand = self.sum()
+            ending = self.require(Kind.SCOPE, "end_quantity")
+        return Group(Span(opening.start, ending.end), operand)
+
+    def scalar(self):
+        token = self.take()
+        if token.kind == Kind.NUMBER:
+            return Number(token_span(token), token.value)
+        if self.explicit_notation and token.kind is Kind.FRACTION:
+            numerator, denominator = token.value.split("/")
+            return Fraction(token_span(token), int(numerator), int(denominator))
+        if token.kind == Kind.SYMBOL:
+            return Symbol(token_span(token), token.value)
+        if token.kind == Kind.MODIFIER and token.value in ("uppercase", "lowercase"):
+            name = self.require(Kind.SYMBOL)
+            if name.value in ("hbar", "infinity", "asterisk"):
+                raise ParseError("unsupported_case_modifier")
+            value = name.value.capitalize() if token.value == "uppercase" else name.value.lower()
+            return Symbol(Span(token.start, name.end), value)
+        raise ParseError("expected_scalar")
+
+    def group(self):
+        opening = self.require(Kind.GROUP)
+        if opening.value not in ("(", "["):
+            raise ParseError("unexpected_closing_group")
+        with self.nested():
+            operand = self.sum()
+        closing = self.require(Kind.GROUP, ")" if opening.value == "(" else "]")
+        return Group(Span(opening.start, closing.end), operand)
+
+    def differential(self, token):
+        with self.nested():
+            if self.is_token(Kind.GROUP, "(") or self.is_token(Kind.GROUP, "["):
+                argument = self.group()
+            elif self.is_token(Kind.SCOPE, "quantity"):
+                argument = self.quantity()
+            else:
+                argument, division = self.product()
+                if division or not self.boundary():
+                    raise ParseError("ambiguous_differential_argument")
+                if (type(argument) in (Symbol, Number, Fraction)
+                        and token.source_text.split()[0] == "d"
+                        and not self.is_token(Kind.RELATION)):
+                    raise ParseError("ambiguous_differential_symbol")
+        return Call(Span(token.start, argument.span.end), Function.DIFFERENTIAL, argument)
+
+    def atom(self):
+        if self.explicit_notation and self.is_token(Kind.SCOPE, "quantity"):
+            return self.quantity()
+        if self.is_token(Kind.GROUP, "(") or self.is_token(Kind.GROUP, "["):
+            return self.group()
+        if self.is_token(Kind.FUNCTION):
+            token = self.take()
+            if self.explicit_notation and token.value in CALCULUS_QUANTITIES:
+                variable = self.require(Kind.SYMBOL)
+                if not latin_variable(variable):
+                    raise ParseError("expected_calculus_variable")
+                argument = Symbol(token_span(variable), variable.value)
+                return Call(Span(token.start, variable.end), Function(token.value), argument)
+            if self.explicit_notation and token.value == "differential":
+                return self.differential(token)
+            if self.explicit_notation and token.value in TRIG_FUNCTIONS:
+                if self.is_token(Kind.SCOPE, "trig_argument_separator"):
+                    self.take()
+                    if not self.is_token(Kind.MODIFIER):
+                        raise ParseError("expected_explicit_angle_symbol")
+            explicit_of = self.word("of")
+            if explicit_of:
+                self.take()
+            if self.is_token(Kind.GROUP, "(") or self.is_token(Kind.GROUP, "["):
+                argument = self.group()
+            else:
+                if self.is_token(Kind.OPERATOR) and self.peek().value in ("+", "-"):
+                    sign = self.take()
+                    operand = self.scalar()
+                    argument = Unary(Span(sign.start, operand.span.end), UnaryOp(sign.value), operand)
+                else:
+                    argument = self.scalar()
+                if (self.explicit_notation and explicit_of
+                        and token.value.startswith("root_") and type(argument) in (Number, Symbol)
+                        and self.is_token(Kind.EXPONENT)):
+                    exponent = self.take()
+                    argument = Power(Span(argument.span.start, exponent.end), argument,
+                                     Number(token_span(exponent), exponent.value))
+                if (self.explicit_notation and token.value in TRIG_FUNCTIONS
+                        and self.is_token(Kind.MODIFIER, "degrees")):
+                    marker = self.take()
+                    if type(argument) is Number:
+                        argument = Postfix(Span(argument.span.start, marker.end), PostfixOp.DEGREES, argument)
+                    elif type(argument) is Unary and type(argument.operand) is Number:
+                        degrees = Postfix(Span(argument.operand.span.start, marker.end),
+                                          PostfixOp.DEGREES, argument.operand)
+                        argument = Unary(Span(argument.span.start, marker.end), argument.op, degrees)
+                    else:
+                        raise ParseError("ambiguous_angular_argument")
+                if not self.boundary():
+                    raise ParseError("ambiguous_function_argument")
+            return Call(Span(token.start, argument.span.end), Function(token.value), argument)
+        return self.scalar()
+
+
+def parse_expression(source: str) -> Tree:
+    if not isinstance(source, str) or len(source) > MAX_PARSE_CHARS:
+        raise ParseError("source_limit")
+    try:
+        tokens = tokenize(source)
+    except ValueError as error:
+        raise ParseError("invalid_source") from error
+    return parse_tokens(source, tokens)
+
+
+def parse_tokens(source: str, tokens, *, explicit_notation=False) -> Tree:
+    if not isinstance(source, str) or len(source) > MAX_PARSE_CHARS:
+        raise ParseError("source_limit")
+    if any(token.kind == Kind.WHITESPACE and any(char not in " \t" for char in token.source_text)
+           for token in tokens):
+        raise ParseError("unsupported_whitespace")
+    significant = tuple(token for token in tokens if token.kind != Kind.WHITESPACE)
+    if not significant or len(significant) > MAX_PARSE_TOKENS:
+        raise ParseError("token_count")
+    try:
+        tree = _Parser(significant, explicit_notation=explicit_notation).tree()
+        if tree.span != Span(significant[0].start, significant[-1].end):
+            raise ParseError("incomplete_source_span")
+        validate(tree, source)
+    except ParseError:
+        raise
+    except ValueError as error:
+        raise ParseError("invalid_structure") from error
+    return tree
