@@ -20,6 +20,7 @@ POLICY_V1 = ("explicit-notation-v1", "explicit-ast-latex-v1", "explicit-narratio
 POLICY_V2 = ("explicit-notation-v2", "explicit-ast-latex-v1", "explicit-narration-v2")
 POLICY_V3 = ("explicit-notation-v3", "explicit-ast-latex-v2", "explicit-narration-v3")
 POLICY_V4 = ("explicit-notation-v4", "explicit-ast-latex-v3", "explicit-narration-v4")
+POLICY_V5 = ("explicit-notation-v5", "explicit-ast-latex-v4", "explicit-narration-v5")
 MAX_CUES = 100000
 MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 MAX_JOIN_CUES = 3
@@ -36,7 +37,7 @@ def valid_text(value, limit):
 def validate_policy(policy):
     require_keys(policy, "recognition latex narration renderer")
     version = (policy["recognition"], policy["latex"], policy["narration"])
-    if version not in (POLICY_V1, POLICY_V2, POLICY_V3, POLICY_V4):
+    if version not in (POLICY_V1, POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5):
         raise DeliveryError("Unsupported notation recognition policy")
     renderer = policy["renderer"]
     require_keys(renderer, "policy lock_sha256 worker_sha256")
@@ -44,7 +45,7 @@ def validate_policy(policy):
         raise DeliveryError("Unsupported notation renderer policy")
     digest(renderer["lock_sha256"])
     digest(renderer["worker_sha256"])
-    return RULES | {"named_math_symbol"} if version in (POLICY_V2, POLICY_V3, POLICY_V4) else RULES
+    return RULES | {"named_math_symbol"} if version in (POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5) else RULES
 
 
 def validate_pngs(images):
