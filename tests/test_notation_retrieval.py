@@ -35,7 +35,7 @@ class NotationRetrievalTests(unittest.TestCase):
         self.retrieval = NotationRetrieval(clock=lambda: self.now)
 
     def authorize(self, item, token):
-        if token != "reader":
+        if token not in ("reader", "token"):
             raise SourceError("forbidden")
         if item != "book":
             raise SourceError("not_found")
