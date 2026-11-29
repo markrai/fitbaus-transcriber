@@ -16,6 +16,7 @@ from .runner import JobRunner
 from .background import BackgroundStore
 from .heavy_import import import_heavy, MAX_BUNDLE_BYTES
 from .visual_delivery import import_delivery, MAX_CANDIDATE_BYTES, DeliveryError
+from .notation_delivery import import_notation
 from .model import MODELS, prepare_model, model_directory, model_present
 from .qualification import MAX_WAV_BYTES, inventory, qualify
 from .server import Service
@@ -69,6 +70,9 @@ def main(argv=None):
     visual = commands.add_parser("stage-visuals")
     visual.add_argument("--token-stdin", action="store_true", required=True)
     visual.add_argument("--candidate-id", required=True)
+    notation = commands.add_parser("stage-notation")
+    notation.add_argument("--token-stdin", action="store_true", required=True)
+    notation.add_argument("--candidate-id", required=True)
     commands.add_parser("check-config")
     commands.add_parser("doctor")
     source_check = commands.add_parser("check-source")
@@ -240,10 +244,11 @@ def main(argv=None):
             result = import_heavy(BackgroundStore(config.data_dir / "background"),
                                   Audiobookshelf(config.source), config.engine, token, raw)
             print(json.dumps(result, separators=(",", ":")))
-        elif args.command == "stage-visuals":
+        elif args.command in ("stage-visuals", "stage-notation"):
             token = source_credential(config, args.token_stdin)
             raw = sys.stdin.read(MAX_CANDIDATE_BYTES + 1).encode("ascii")
-            result = import_delivery(BackgroundStore(config.data_dir / "background"),
+            importer = import_notation if args.command == "stage-notation" else import_delivery
+            result = importer(BackgroundStore(config.data_dir / "background"),
                                      Audiobookshelf(config.source), config.engine, token, raw,
                                      args.candidate_id)
             print(json.dumps(result, separators=(",", ":")))

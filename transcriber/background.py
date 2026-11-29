@@ -105,6 +105,9 @@ class BackgroundStore:
             db.execute("""CREATE TABLE IF NOT EXISTS visual_candidates (
                 parent_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
                 candidate_id TEXT NOT NULL, payload BLOB NOT NULL, payload_bytes INTEGER NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS notation_candidates (
+                parent_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+                candidate_id TEXT NOT NULL, payload BLOB NOT NULL, payload_bytes INTEGER NOT NULL)""")
 
     @contextmanager
     def transaction(self):
