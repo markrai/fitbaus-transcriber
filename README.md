@@ -294,6 +294,10 @@ Use HTTPS for untrusted networks. Plain HTTP pairing and bearer traffic are not 
 
 See [visual delivery staging](docs/VISUAL-DELIVERY.md) for the operator-only candidate ingestion contract. Staged visuals are not available to playback clients.
 
+### Shared STEM recognition engine (S.2G.7A.1)
+
+The model-independent, standard-library-only mathematical recognizer is maintained in `transcriber.stem`. See [Shared STEM engine](docs/STEM-ENGINE.md) for the extraction contract, migration sequence and qualification boundaries. This phase does not activate automatic annotation generation or change staged annotation delivery.
+
 ### Staged spoken-math annotations (S.2E.1)
 
 Heavy Transcriber notation candidates (fitbaus.notation-annotation-candidate/v1) can be admitted locally using `python -m transcriber stage-notation --token-stdin --candidate-id SHA256` inside the configured server container. The first stdin line is the authorized Audiobookshelf access token; the remaining stdin bytes are the unchanged canonical candidate JSON. Do not pass credentials on the command line. Admission checks the current source manifest, completed matching Large-v3 parent, complete canonical transcript digest, each source-window digest, exact original code-point spans, cue timing, ordered nonoverlapping annotations, supported policies and bounded normalized PNG payloads. The server does not interpret or execute LaTeX or prove mathematical correctness. PNGs are validated structurally, not semantically compared to the equation. No ebook is required. One independent notation candidate per transcript parent; replacement is transactional, reimport/delete cascades, and identical retries reuse the candidate. Limits: 32 candidates, 64 MiB aggregate candidate bytes, 32 MiB individual artifact, 2048 annotations, 16 MiB unique PNG payload per candidate. All qualification flags remain false. The CLI returns a redacted staging acknowledgement. No HTTP retrieval or bike presentation in this slice; those follow in S.2E.2 and S.2E.3.
