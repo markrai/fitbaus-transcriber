@@ -16,6 +16,8 @@ from .visual_delivery import (
 SCHEMA = "fitbaus.notation-annotation-candidate/v1"
 RENDER_POLICY = "explicit-notation-transparent-f5f5f5/v1"
 RULES = frozenset(("literal_expression", "mass_energy_recitation"))
+POLICY_V1 = ("explicit-notation-v1", "explicit-ast-latex-v1", "explicit-narration-v1")
+POLICY_V2 = ("explicit-notation-v2", "explicit-ast-latex-v1", "explicit-narration-v2")
 MAX_CUES = 100000
 MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 MAX_JOIN_CUES = 3
@@ -31,8 +33,8 @@ def valid_text(value, limit):
 
 def validate_policy(policy):
     require_keys(policy, "recognition latex narration renderer")
-    if (policy["recognition"], policy["latex"], policy["narration"]) != (
-            "explicit-notation-v1", "explicit-ast-latex-v1", "explicit-narration-v1"):
+    version = (policy["recognition"], policy["latex"], policy["narration"])
+    if version not in (POLICY_V1, POLICY_V2):
         raise DeliveryError("Unsupported notation recognition policy")
     renderer = policy["renderer"]
     require_keys(renderer, "policy lock_sha256 worker_sha256")
@@ -40,6 +42,7 @@ def validate_policy(policy):
         raise DeliveryError("Unsupported notation renderer policy")
     digest(renderer["lock_sha256"])
     digest(renderer["worker_sha256"])
+    return RULES | {"named_math_symbol"} if version == POLICY_V2 else RULES
 
 
 def validate_pngs(images):
@@ -87,7 +90,7 @@ def validate_windows(rows, duration):
     return windows, count
 
 
-def validate_annotations(rows, windows, hashes):
+def validate_annotations(rows, windows, hashes, rules=RULES):
     if not isinstance(rows, list) or len(rows) > MAX_OCCURRENCES:
         raise DeliveryError("Invalid notation annotation count")
     previous = None
@@ -101,7 +104,7 @@ def validate_annotations(rows, windows, hashes):
         if window is None or digest(row["window_sha256"]) != window["sha256"]:
             raise DeliveryError("Invalid notation window identity")
         latex = row["latex"]
-        if not valid_text(latex, 512) or not latex.isascii() or row["rule"] not in RULES:
+        if not valid_text(latex, 512) or not latex.isascii() or row["rule"] not in rules:
             raise DeliveryError("Invalid notation expression metadata")
         key = digest(row["png_sha256"])
         if key not in hashes or formulas.setdefault(latex, key) != key:
@@ -157,11 +160,11 @@ def validate_candidate(raw, candidate_id, config):
         duration = integer(provenance["duration_ms"], 1, MAX_BOOK_MS)
         if provenance["profile"] != heavy_profile(config):
             raise DeliveryError("Invalid notation profile")
-        validate_policy(value["policy"])
+        rules = validate_policy(value["policy"])
         windows, cues = validate_windows(value["source_windows"], duration)
         hashes = validate_pngs(value["pngs"])
         rows = value["annotations"]
-        validate_annotations(rows, windows, hashes)
+        validate_annotations(rows, windows, hashes, rules)
         summary = value["summary"]
         require_keys(summary, "window_count cue_count recognized_count candidate_count unique_png_count "
                      "withheld_count withheld_reasons")
