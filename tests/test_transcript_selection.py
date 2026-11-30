@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from transcriber.audiobookshelf import SourceError
 from transcriber.background import BackgroundStore, HEAVY_MODEL, heavy_profile, preferred_profiles, profile
 from transcriber.contract import AudioIdentity, Cue, MAX_WINDOW_MS, TranscriptWindow
 from transcriber.engine import EngineConfig
@@ -94,3 +95,63 @@ class TranscriptSelectionTests(unittest.TestCase):
         store = SimpleNamespace(find_prepared=Mock(return_value=invalid))
         with self.assertRaisesRegex(QueueError, "background_storage_error"):
             TranscriptSelection(store, self.config).resolve(self.spec())
+
+    def test_stale_prepared_delivery_requires_resubmission(self):
+        self.prepare("base")
+        old = self.selection.resolve(self.spec()).prepared
+        self.assertEqual(self.runner.status(old.spec.id, "reader"), old)
+        self.runner.result(old.spec.id, "reader")
+        self.prepare(HEAVY_MODEL)
+        best = self.selection.resolve(self.spec()).prepared
+        callback = Mock()
+        for call in (self.runner.status, self.runner.run):
+            with self.assertRaisesRegex(QueueError, "superior_transcript_available"):
+                call(old.spec.id, "reader")
+        with self.assertRaisesRegex(QueueError, "superior_transcript_available"):
+            self.runner.result(old.spec.id, "reader", on_ready=callback)
+        callback.assert_not_called()
+        self.assertEqual(self.store.get_prepared(old.spec.id), old)
+        self.assertEqual(self.runner.submit("book", "reader", 0, W), best)
+
+    def test_superseded_queued_job_does_not_start_inference(self):
+        old = self.runner.submit("book", "reader", 0, W)
+        self.prepare("small")
+        self.runner.transcribe = Mock()
+        with self.assertRaisesRegex(QueueError, "superior_transcript_available"):
+            self.runner.run(old.spec.id, "reader")
+        self.runner.transcribe.assert_not_called()
+        retained = self.live.get(old.spec.id)
+        self.assertEqual((retained.state, retained.attempts, retained.error),
+                         ("failed", 0, "superior_transcript_available"))
+
+    def test_supersession_during_inference_prevents_publication(self):
+        old = self.runner.submit("book", "reader", 0, W)
+
+        def transcribe(*args):
+            self.prepare(HEAVY_MODEL)
+            return TranscriptWindow(IDENTITY, 0, W, (Cue(0, 1000, "live"),))
+
+        self.runner.transcribe = transcribe
+        with self.assertRaisesRegex(QueueError, "superior_transcript_available"):
+            self.runner.run(old.spec.id, "reader")
+        retained = self.live.get(old.spec.id)
+        self.assertEqual((retained.state, retained.error, retained.result),
+                         ("failed", "superior_transcript_available", None))
+
+    def test_uncovered_window_still_completes_live(self):
+        self.prepare(HEAVY_MODEL)
+        old = self.runner.submit("book", "reader", W, 2 * W)
+        self.runner.transcribe = Mock(return_value=TranscriptWindow(
+            IDENTITY, W, 2 * W, (Cue(W, W + 1000, "live"),)))
+        completed = self.runner.run(old.spec.id, "reader")
+        self.assertEqual(completed.state, "ready")
+        self.runner.result(old.spec.id, "reader")
+
+    def test_authorization_precedes_supersession(self):
+        self.prepare("base")
+        old = self.selection.resolve(self.spec()).prepared
+        self.prepare(HEAVY_MODEL)
+        self.runner.source.manifest.side_effect = SourceError("forbidden")
+        for call in (self.runner.status, self.runner.result, self.runner.run):
+            with self.assertRaisesRegex(SourceError, "forbidden"):
+                call(old.spec.id, "reader")

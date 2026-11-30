@@ -71,12 +71,16 @@ class JobRunner:
             raise QueueError("profile_changed")
         return manifest
 
+    def _require_current(self, job):
+        self.selection.resolve(job.spec).require_current("superior_transcript_available")
+
     def run(self, job_id, token, control=None):
         control = control or RunControl()
         if self.prepared is not None:
             prepared = self.prepared.get_prepared(job_id)
             if prepared is not None:
                 self._authorize(prepared, token)
+                self._require_current(prepared)
                 return prepared
         claimed = False
         started = time.monotonic()
@@ -85,12 +89,19 @@ class JobRunner:
                 try:
                     job = self.store.get(job_id)
                     self._authorize(job, token)
+                    try:
+                        self._require_current(job)
+                    except QueueError as error:
+                        if str(error) == "superior_transcript_available":
+                            self.store.supersede_queued(job_id)
+                        raise
                     with control.gate:
                         job = self.store.claim(job_id)
                         if job.state == "ready":
                             control.finished = True
                             return job
                         claimed = True
+                        self._require_current(job)
                         if control.cancelled():
                             raise EngineError("cancelled")
                     args = (self.source, job.spec.identity, token, self.directory,
@@ -108,6 +119,7 @@ class JobRunner:
                         raise EngineError("cancelled")
                     self._authorize(job, token)
                     with control.gate:
+                        self._require_current(job)
                         if control.cancelled():
                             raise EngineError("cancelled")
                         completed = self.store.complete(job_id, window)
@@ -122,12 +134,13 @@ class JobRunner:
                                 code = "source_failed"
                             elif isinstance(error, EngineError):
                                 code = str(error) if str(error) in ENGINE_FAILURES else "engine_failed"
-                            elif isinstance(error, QueueError) and str(error) == "result_limit":
-                                code = "result_limit"
+                            elif isinstance(error, QueueError) and str(error) in (
+                                    "result_limit", "superior_transcript_available"):
+                                code = str(error)
                             else:
                                 code = "internal_error"
                             self.store.fail(job_id, code)
-                            if code != "cancelled":
+                            if code not in ("cancelled", "superior_transcript_available"):
                                 log_failure("live", getattr(self.engine, "model_name", "tiny"),
                                             job.spec.start_ms, job.spec.end_ms, code, error, started)
                         elif control.cancelled():
@@ -148,6 +161,7 @@ class JobRunner:
     def status(self, job_id, token):
         job = self.load_job(job_id)
         self._authorize(job, token)
+        self._require_current(job)
         return job
 
     def cancellable(self, job_id, token):
@@ -166,11 +180,13 @@ class JobRunner:
     def result(self, job_id, token, *, on_ready=None):
         job = self.load_job(job_id)
         manifest = self._authorize(job, token)
+        self._require_current(job)
         if job.state != "ready":
             raise QueueError("job_not_ready")
         if not isinstance(job.spec, PreparedSpec):
             self.store.touch(job_id)
         result = json.loads(job.result)
+        self._require_current(job)
         if on_ready is not None:
             on_ready(job, manifest.duration_ms)
         return result
