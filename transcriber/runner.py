@@ -66,6 +66,7 @@ class JobRunner:
                    if isinstance(job.spec, PreparedSpec) else {engine_profile(self.engine.config)})
         if job.spec.profile not in allowed:
             raise QueueError("profile_changed")
+        return manifest
 
     def run(self, job_id, token, control=None):
         control = control or RunControl()
@@ -137,10 +138,12 @@ class JobRunner:
             with control.gate:
                 control.finished = True
 
-    def status(self, job_id, token):
+    def load_job(self, job_id):
         job = self.prepared.get_prepared(job_id) if self.prepared is not None else None
-        if job is None:
-            job = self.store.get(job_id)
+        return job if job is not None else self.store.get(job_id)
+
+    def status(self, job_id, token):
+        job = self.load_job(job_id)
         self._authorize(job, token)
         return job
 
@@ -157,10 +160,14 @@ class JobRunner:
             raise SourceError("not_found")
         return job
 
-    def result(self, job_id, token):
-        job = self.status(job_id, token)
+    def result(self, job_id, token, *, on_ready=None):
+        job = self.load_job(job_id)
+        manifest = self._authorize(job, token)
         if job.state != "ready":
             raise QueueError("job_not_ready")
         if not isinstance(job.spec, PreparedSpec):
             self.store.touch(job_id)
-        return json.loads(job.result)
+        result = json.loads(job.result)
+        if on_ready is not None:
+            on_ready(job, manifest.duration_ms)
+        return result

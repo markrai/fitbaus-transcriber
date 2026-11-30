@@ -138,15 +138,15 @@ def supervise(evidence, binding, cancelled, lock_fd, *, timeout=TIMEOUT_SECONDS,
 
 
 def prepare_supervised(evidence, cache, control, lock_fd, *, identity=renderer_identity,
-                       sampler=snapshot, execute=supervise):
-    if control.cancelled():
+                       sampler=snapshot, execute=supervise, publish_allowed=lambda: True):
+    if control.cancelled() or not publish_allowed():
         raise InterruptedError("Notation preparation cancelled")
     binding = evidence.binding(identity())
     key = digest(canonical(binding))
     cached = cache.get(key)
     if cached is not None:
         validate_payload(cached, evidence, binding)
-        if control.cancelled():
+        if control.cancelled() or not publish_allowed():
             raise InterruptedError("Notation preparation cancelled")
         return cached, True
     available = sampler().available
@@ -154,6 +154,8 @@ def prepare_supervised(evidence, cache, control, lock_fd, *, identity=renderer_i
         raise NotationWorkerError("notation_resources_unavailable")
     value = execute(evidence, binding, control.cancelled, lock_fd)
     validate_payload(value, evidence, binding)
+    if not publish_allowed():
+        raise InterruptedError("Notation preparation cancelled")
     with control.gate:
         if control.cancelled():
             raise InterruptedError("Notation preparation cancelled")

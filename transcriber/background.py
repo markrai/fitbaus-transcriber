@@ -266,6 +266,21 @@ class BackgroundStore:
             """, (job_id,)).fetchone()
             return self.prepared(row)
 
+    def notation_neighbors(self, spec):
+        with self.transaction() as db:
+            neighbors = []
+            for column, edge in (("end_ms", spec.start_ms), ("start_ms", spec.end_ms)):
+                rows = db.execute(f"""
+                    SELECT b.*,w.start_ms AS window_start,w.end_ms AS window_end,w.result,w.prepared_id
+                    FROM windows w JOIN books b ON b.id=w.parent_id
+                    WHERE w.parent_id=? AND b.source_id=? AND b.item_id=? AND b.revision=?
+                    AND b.profile=? AND w.end_ms<=b.cursor_ms AND w.{column}=?
+                    ORDER BY w.prepared_id LIMIT 2
+                """, (spec.parent_id, spec.identity.source_id, spec.identity.item_id,
+                      spec.identity.audio_revision, spec.profile, edge)).fetchall()
+                neighbors.append(self.prepared(rows[0]) if len(rows) == 1 else None)
+            return tuple(neighbors)
+
     def discard(self, job_id):
         with self.transaction() as db:
             job = self.row(db.execute("SELECT * FROM books WHERE id=?", (job_id,)).fetchone())
