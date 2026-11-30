@@ -59,7 +59,10 @@ class JobRunner:
             raise ValueError("Transcript window exceeds audiobook")
         selected = self.selection.resolve(spec)
         if selected.prepared is not None:
-            self.store.supersede_queued(spec.id)
+            try:
+                self.store.supersede_queued(spec.id, timeout=0.05)
+            except QueueError:
+                pass
             return selected.prepared
         return self.store.submit(spec, restore_superseded=True)
 
@@ -74,7 +77,7 @@ class JobRunner:
             decision = probe_selection(self.selection, spec)
             if decision is not None and not decision.current:
                 try:
-                    self.store.supersede_queued(spec.id)
+                    self.store.supersede_queued(spec.id, timeout=0.05)
                 except QueueError:
                     continue
         return specs[-1].id if len(specs) == limit else ""
