@@ -94,8 +94,8 @@ class JobStore:
             db.execute("CREATE INDEX IF NOT EXISTS jobs_state_age ON jobs(state, touched, id)")
 
     @contextmanager
-    def _transaction(self):
-        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+    def _transaction(self, timeout=5):
+        db = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA synchronous=FULL")
@@ -253,8 +253,8 @@ class JobStore:
             """, (time.time_ns(), job_id))
             return self._get(db, job_id)
 
-    def supersede_queued(self, job_id):
-        with self._transaction() as db:
+    def supersede_queued(self, job_id, *, timeout=5):
+        with self._transaction(timeout=timeout) as db:
             db.execute("UPDATE jobs SET state='failed',error=?,touched=? WHERE id=? AND state='queued'",
                        ("superior_transcript_available", time.time_ns(), job_id))
 
