@@ -63,5 +63,5 @@ def probe_selection(selection, spec):
     try:
         with read_snapshot(selection.prepared, time.monotonic() + 0.25) as db:
             return selection.resolve(spec, prepared_db=db)
-    except (sqlite3.Error, QueueError, OSError):
+    except (sqlite3.Error, QueueError, OSError, ValueError):
         return None
