@@ -9,3 +9,6 @@ data/
 backups/
 .fitbaus-stage.*/
 .fitbaus-install.lock
+
+/transcriber/stem/delivery_renderer/node_modules/
+/transcriber/stem/delivery_renderer/package-lock.json
