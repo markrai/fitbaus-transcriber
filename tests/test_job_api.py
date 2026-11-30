@@ -112,6 +112,36 @@ class ApiTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail("Job did not reach " + state)
 
+    def test_job_notation_endpoint_requires_both_credentials_and_exact_digest(self):
+        from transcriber.local_notation_retrieval import LocalNotationRetrieval
+        from transcriber.notation_scheduler import Demand
+        from transcriber.notation_window import prepare_window
+        from test_notation_window import RENDERER
+
+        self.server.local_notation_retrieval = LocalNotationRetrieval(identity=lambda: RENDERER)
+        scheduler = self.server.dispatcher.notation
+        status, submitted = self.submit()
+        self.assertEqual(status, 202)
+        self.wait_state(submitted["job_id"], "ready")
+        job = self.runner.load_job(submitted["job_id"])
+        evidence = scheduler.evidence(Demand(job.spec, 120000, 0, None))
+        prepare_window(evidence, scheduler.cache, identity=lambda: RENDERER)
+        route = "/v1/jobs/" + job.spec.id + "/notation/" + evidence.current.sha256
+        self.assertTrue(self.request("GET", "/v1/capabilities")[1]["job_notation_preview_api"])
+        self.assertEqual(self.request("GET", route, operator=None)[0], 401)
+        self.assertEqual(self.request("GET", route, user=None)[0], 401)
+        self.assertEqual(self.request("GET", route, user="denied")[0], 403)
+        code, result = self.request("GET", route)
+        self.assertEqual(code, 200)
+        self.assertEqual(result["state"], "local_preview")
+        self.assertFalse(result["available"])
+        self.assertEqual(self.request("GET", route[:-64] + "0" * 64)[0], 409)
+        self.server.visual_slot.acquire()
+        try:
+            self.assertEqual(self.request("GET", route)[0], 429)
+        finally:
+            self.server.visual_slot.release()
+
     def test_authorized_transcript_offers_notation_without_waiting_for_render(self):
         entered = threading.Event()
         release = threading.Event()
