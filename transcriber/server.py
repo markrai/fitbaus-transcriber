@@ -35,6 +35,7 @@ from .cumulative_recap import CumulativeRecapRequest, cumulative_recap, MAX_POSI
 from .visual_delivery import DeliveryError
 from .visual_retrieval import VisualRetrieval
 from .notation_retrieval import NotationRetrieval
+from .notation_scheduler import NotationScheduler
 
 
 class Service(ThreadingHTTPServer):
@@ -87,7 +88,7 @@ class Service(ThreadingHTTPServer):
             self.background = Background(self.runner, prepared)
             self.qualification = AutomaticQualification(self.runner)
             self.dispatcher = Dispatcher(self.runner, config.queue.max_active, background=self.background,
-                                         qualification=self.qualification)
+                                         qualification=self.qualification, notation=NotationScheduler(self.runner))
 
     def activate_summary_provider(self, config, provider):
         self.config = replace(self.config, summary_provider=config)
@@ -820,7 +821,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(202, {"job_id": job_id, "cancel_requested": True})
                 return self._json(200, {"job_id": job_id, "cancelled": True})
             if action == "transcript":
-                return self._json(200, self.server.runner.result(job_id, token))
+                guard = self._device_guard()
+                result = self.server.runner.result(
+                    job_id, token, on_ready=lambda job, duration: self.server.dispatcher.offer_notation(
+                        job, duration, guard))
+                return self._json(200, result)
             return self._json(200, self._status(self.server.runner.status(job_id, token)))
         except (SourceError, QueueError) as error:
             return self._job_error(error)

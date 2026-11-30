@@ -146,6 +146,18 @@ class JobStore:
         with self._transaction() as db:
             return self._get(db, job_id)
 
+    def notation_neighbors(self, spec):
+        identity = spec.identity
+        with self._transaction() as db:
+            neighbors = []
+            for column, edge in (("end_ms", spec.start_ms), ("start_ms", spec.end_ms)):
+                rows = db.execute(f"""
+                    SELECT * FROM jobs WHERE source_id=? AND item_id=? AND revision=? AND profile=?
+                    AND state='ready' AND {column}=? ORDER BY id LIMIT 2
+                """, (identity.source_id, identity.item_id, identity.audio_revision, spec.profile, edge)).fetchall()
+                neighbors.append(self._job(rows[0]) if len(rows) == 1 else None)
+            return tuple(neighbors)
+
     def touch(self, job_id):
         with self._transaction() as db:
             db.execute("UPDATE jobs SET touched=? WHERE id=? AND state='ready'", (time.time_ns(), job_id))

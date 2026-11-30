@@ -36,7 +36,7 @@ def qualify():
         with Image.open(io.BytesIO(raw)) as image:
             if image.mode != "RGBA":
                 raise RuntimeError("Expected transparent RGBA")
-            pixels = list(image.getdata())
+            pixels = image.get_flattened_data()
             if not any(a == 0 for _, _, _, a in pixels):
                 raise RuntimeError("Expected transparent background")
             if not any((r, g, b, a) == (245, 245, 245, 255) for r, g, b, a in pixels):

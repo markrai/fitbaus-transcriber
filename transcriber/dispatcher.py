@@ -10,10 +10,11 @@ CREDENTIAL_TTL_SECONDS = 600
 
 
 class Dispatcher:
-    def __init__(self, runner, capacity, credential_ttl=CREDENTIAL_TTL_SECONDS, clock=time.monotonic, background=None, qualification=None):
+    def __init__(self, runner, capacity, credential_ttl=CREDENTIAL_TTL_SECONDS, clock=time.monotonic, background=None, qualification=None, notation=None):
         self.runner = runner
         self.background = background
         self.qualification = qualification
+        self.notation = notation
         self.capacity = capacity
         self.credential_ttl = credential_ttl
         self.clock = clock
@@ -66,8 +67,24 @@ class Dispatcher:
                 self.background.preempt()
             if self.qualification is not None:
                 self.qualification.preempt()
+            if self.notation is not None:
+                self.notation.preempt()
             self.condition.notify()
             return job, True
+
+    def offer_notation(self, job, duration_ms, guard=None):
+        if self.notation is None:
+            return
+        try:
+            with self.condition:
+                if not self.closed and self.notation.offer(job, duration_ms, guard):
+                    if self.background is not None:
+                        self.background.preempt()
+                    if self.qualification is not None:
+                        self.qualification.preempt()
+                    self.condition.notify()
+        except Exception:
+            pass
 
     def dispatch_state(self, job):
         with self.condition:
@@ -101,6 +118,8 @@ class Dispatcher:
             if self.current_guard is not None and not self.current_guard():
                 if self.control is not None:
                     self.control.cancel()
+            if self.notation is not None:
+                self.notation.revoke_paired()
             self.condition.notify_all()
 
     def wake(self):
@@ -111,6 +130,7 @@ class Dispatcher:
         while True:
             background_work = None
             qualification_work = None
+            notation_work = None
             with self.condition:
                 while not self.closed:
                     self._expire()
@@ -123,6 +143,10 @@ class Dispatcher:
                         self.control = RunControl()
                         control = self.control
                         break
+                    if self.notation is not None:
+                        notation_work = self.notation.take()
+                        if notation_work is not None:
+                            break
                     if self.qualification is not None:
                         control = RunControl()
                         try:
@@ -142,6 +166,9 @@ class Dispatcher:
                     self.condition.wait(timeout=1)
                 if self.closed:
                     return
+            if notation_work is not None:
+                self.notation.step(notation_work)
+                continue
             if qualification_work is not None:
                 self.qualification.step(qualification_work, control)
                 continue
@@ -175,6 +202,8 @@ class Dispatcher:
                 self.background.close()
             if self.qualification is not None:
                 self.qualification.close()
+            if self.notation is not None:
+                self.notation.close()
             if self.control is not None:
                 self.control.cancel()
             self.condition.notify_all()
