@@ -74,6 +74,9 @@ class RelevanceRetrieval:
                     preferred = (runner.prepared._find_prepared(prepared_db, spec, runner.engine.config)
                                  if prepared_db is not None else None)
                     if preferred is not None and preferred.spec != spec:
+                        consumed += len(preferred.result)
+                        if consumed > MAX_VALIDATION_BYTES:
+                            raise RelevanceUnavailable("relevance_validation_budget")
                         continue
                     if isinstance(spec, PreparedSpec):
                         if preferred is None:
@@ -110,7 +113,7 @@ class RelevanceRetrieval:
         current, latest, latest_english = self.anchor(runner, scheduler, job_id, token, window_sha256, guard)
         if current.spec != job.spec or latest != context or latest_english != english:
             raise QueueError("notation_candidate_changed")
-        result = classify(scope, valid, english_confirmed=english)
+        result = classify(scope, valid, english_confirmed=english and len(valid) == len(rows))
         return {"schema": SCHEMA, "policy": POLICY, "recognition_policy": list(RECOGNITION_POLICY),
                 "job_id": job_id, "source_id": scope.identity.source_id, "item_id": scope.identity.item_id,
                 "audio_revision": scope.identity.audio_revision, "profile": scope.profile,
