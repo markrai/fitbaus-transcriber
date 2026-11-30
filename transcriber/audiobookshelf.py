@@ -76,6 +76,7 @@ class Track:
 class Manifest:
     identity: AudioIdentity
     tracks: tuple[Track, ...]
+    declared_english: bool = False
 
     @property
     def duration_ms(self):
@@ -144,7 +145,10 @@ def parse_manifest(config, item_id, payload):
         separators=(",", ":"), ensure_ascii=True
     ).encode("ascii")
     identity = AudioIdentity(config.source_id, item_id, hashlib.sha256(encoded).hexdigest())
-    return Manifest(identity, tuple(tracks))
+    metadata = payload["media"].get("metadata")
+    language = metadata.get("language") if isinstance(metadata, dict) else None
+    declared_english = isinstance(language, str) and language.strip().casefold() in {"en", "eng", "english"}
+    return Manifest(identity, tuple(tracks), declared_english)
 
 
 class NoRedirect(HTTPRedirectHandler):

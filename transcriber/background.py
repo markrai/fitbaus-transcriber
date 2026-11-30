@@ -245,41 +245,53 @@ class BackgroundStore:
             raise QueueError("background_storage_error") from None
 
     def find_prepared(self, spec, config):
-        profiles = (heavy_profile(config), *(profile(name, config) for name in ("small", "base", "tiny")))
         with self.transaction() as db:
-            row = db.execute("""
-                SELECT b.*,w.start_ms AS window_start,w.end_ms AS window_end,w.result,w.prepared_id
-                FROM books b JOIN windows w ON w.parent_id=b.id
-                WHERE b.source_id=? AND b.item_id=? AND b.revision=? AND w.start_ms=? AND w.end_ms=?
-                    AND b.profile IN (?,?,?,?) AND w.end_ms<=b.cursor_ms
-                ORDER BY CASE b.profile WHEN ? THEN 0 WHEN ? THEN 1 WHEN ? THEN 2 ELSE 3 END,b.id LIMIT 1
-            """, (spec.identity.source_id, spec.identity.item_id, spec.identity.audio_revision,
-                  spec.start_ms, spec.end_ms, *profiles, *profiles[:3])).fetchone()
-            return self.prepared(row)
+            return self._find_prepared(db, spec, config)
+
+    def _find_prepared(self, db, spec, config):
+        profiles = (heavy_profile(config), *(profile(name, config) for name in ("small", "base", "tiny")))
+        row = db.execute("""
+            SELECT b.*,w.start_ms AS window_start,w.end_ms AS window_end,w.result,w.prepared_id
+            FROM books b JOIN windows w ON w.parent_id=b.id
+            WHERE b.source_id=? AND b.item_id=? AND b.revision=? AND w.start_ms=? AND w.end_ms=?
+                AND b.profile IN (?,?,?,?) AND w.end_ms<=b.cursor_ms
+            ORDER BY CASE b.profile WHEN ? THEN 0 WHEN ? THEN 1 WHEN ? THEN 2 ELSE 3 END,b.id LIMIT 1
+        """, (spec.identity.source_id, spec.identity.item_id, spec.identity.audio_revision,
+              spec.start_ms, spec.end_ms, *profiles, *profiles[:3])).fetchone()
+        return self.prepared(row)
+
 
     def get_prepared(self, job_id):
         with self.transaction() as db:
-            row = db.execute("""
-                SELECT b.*,w.start_ms AS window_start,w.end_ms AS window_end,w.result,w.prepared_id
-                FROM windows w JOIN books b ON b.id=w.parent_id
-                WHERE w.prepared_id=? AND w.end_ms<=b.cursor_ms
-            """, (job_id,)).fetchone()
-            return self.prepared(row)
+            return self._get_prepared(db, job_id)
+
+    def _get_prepared(self, db, job_id):
+        row = db.execute("""
+            SELECT b.*,w.start_ms AS window_start,w.end_ms AS window_end,w.result,w.prepared_id
+            FROM windows w JOIN books b ON b.id=w.parent_id
+            WHERE w.prepared_id=? AND w.end_ms<=b.cursor_ms
+        """, (job_id,)).fetchone()
+        return self.prepared(row)
+
 
     def notation_neighbors(self, spec):
         with self.transaction() as db:
-            neighbors = []
-            for column, edge in (("end_ms", spec.start_ms), ("start_ms", spec.end_ms)):
-                rows = db.execute(f"""
-                    SELECT b.*,w.start_ms AS window_start,w.end_ms AS window_end,w.result,w.prepared_id
-                    FROM windows w JOIN books b ON b.id=w.parent_id
-                    WHERE w.parent_id=? AND b.source_id=? AND b.item_id=? AND b.revision=?
-                    AND b.profile=? AND w.end_ms<=b.cursor_ms AND w.{column}=?
-                    ORDER BY w.prepared_id LIMIT 2
-                """, (spec.parent_id, spec.identity.source_id, spec.identity.item_id,
-                      spec.identity.audio_revision, spec.profile, edge)).fetchall()
-                neighbors.append(self.prepared(rows[0]) if len(rows) == 1 else None)
-            return tuple(neighbors)
+            return self._notation_neighbors(db, spec)
+
+    def _notation_neighbors(self, db, spec):
+        neighbors = []
+        for column, edge in (("end_ms", spec.start_ms), ("start_ms", spec.end_ms)):
+            rows = db.execute(f"""
+                SELECT b.*,w.start_ms AS window_start,w.end_ms AS window_end,w.result,w.prepared_id
+                FROM windows w JOIN books b ON b.id=w.parent_id
+                WHERE w.parent_id=? AND b.source_id=? AND b.item_id=? AND b.revision=?
+                AND b.profile=? AND w.end_ms<=b.cursor_ms AND w.{column}=?
+                ORDER BY w.prepared_id LIMIT 2
+            """, (spec.parent_id, spec.identity.source_id, spec.identity.item_id,
+                  spec.identity.audio_revision, spec.profile, edge)).fetchall()
+            neighbors.append(self.prepared(rows[0]) if len(rows) == 1 else None)
+        return tuple(neighbors)
+
 
     def discard(self, job_id):
         with self.transaction() as db:
