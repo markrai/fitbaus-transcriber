@@ -38,6 +38,12 @@ assert release["services"]["transcriber"].pop("image")
 assert source == release, "Source and release Compose configuration diverged"
 PY
 
+printf '\n=== Offline notation renderer qualification ===\n'
+python scripts/ci-command.py 180 docker run --rm --network none --read-only \
+    --tmpfs /tmp:size=16m --memory 768m --cpus 1 --pids-limit 64 \
+    --cap-drop ALL --security-opt no-new-privileges:true \
+    --entrypoint python "$TRANSCRIBER_IMAGE" -m transcriber.stem.renderer_smoke
+
 printf '\n=== Release deployment and HTTP checks ===\n'
 python scripts/ci-command.py 150 "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120
 curl --connect-timeout 5 --max-time 15 -fsS http://127.0.0.1:18765/healthz
