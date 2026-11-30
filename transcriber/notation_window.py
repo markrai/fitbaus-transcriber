@@ -143,12 +143,14 @@ def validate_payload(value, evidence, binding):
     return raw
 
 
-def build_window(evidence, binding, render=render_batch, cancelled=lambda: False):
+def build_window(evidence, binding, render=render_batch, cancelled=lambda: False, on_recognized=None):
     w = evidence.current.window
     if cancelled():
         raise InterruptedError("Notation preparation cancelled")
     matches = recognize_window(w, evidence.following.window if evidence.following else None,
                               evidence.preceding.window if evidence.preceding else None).matches
+    if on_recognized is not None:
+        on_recognized(matches)
     if len(matches) > MAX_ANNOTATIONS:
         raise ValueError("Notation window recognition budget exceeded")
     reasons = Counter()

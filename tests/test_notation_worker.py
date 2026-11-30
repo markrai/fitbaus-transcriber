@@ -118,3 +118,93 @@ class NotationWorkerTests(unittest.TestCase):
         from transcriber.notation_window import digest
         from transcriber.visual_delivery import canonical
         self.assertIsNone(self.cache.get(digest(canonical(self.binding))))
+
+    def relevance_fixture(self):
+        from transcriber.contract import MAX_WINDOW_MS
+        from transcriber.stem_relevance_store import RelevanceStore
+        evidence = WindowEvidence(source(end=MAX_WINDOW_MS), MAX_WINDOW_MS)
+        store = RelevanceStore(Path(self.temp.name) / "relevance")
+        return evidence, store
+
+    def test_real_recognition_only_worker_preserves_prepared_parent(self):
+        from transcriber.background import PreparedSpec
+        from transcriber.notation_window import SourceWindow
+        from transcriber.stem_relevance import observe_window
+        evidence, _ = self.relevance_fixture()
+        spec = evidence.current.spec
+        current = SourceWindow(PreparedSpec(spec.identity, spec.start_ms, spec.end_ms,
+                                            spec.profile, "d" * 64), evidence.current.window)
+        evidence = WindowEvidence(current, evidence.duration_ms)
+        seen = []
+        self.assertIsNone(supervise(evidence, evidence.binding(RENDERER), lambda: False,
+                                    self.lock.fileno(), on_observation=seen.append, recognition_only=True))
+        self.assertEqual(seen, [observe_window(evidence)])
+        self.assertEqual(seen[0].strong_count, 1)
+        self.assertEqual(seen[0].scope.parent_id, "d" * 64)
+
+    def test_renderer_failure_preserves_completed_recognition(self):
+        from transcriber.stem_relevance import BookScope, observe_matches
+        evidence, store = self.relevance_fixture()
+        def execute(evidence, binding, cancelled, fd, *, on_observation):
+            def fail(formulas):
+                raise RuntimeError("renderer failed after recognition")
+            return build_window(evidence, binding, render=fail,
+                                on_recognized=lambda matches: on_observation(observe_matches(evidence, matches)))
+        with self.assertRaisesRegex(RuntimeError, "renderer failed"):
+            prepare_supervised(evidence, self.cache, RunControl(), self.lock.fileno(),
+                               identity=lambda: RENDERER, execute=execute, relevance_store=store,
+                               sampler=lambda: SimpleNamespace(available=REQUIRED_AVAILABLE_BYTES))
+        rows = store.observations(BookScope.from_evidence(evidence))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].strong_count, 1)
+
+    def test_cache_hit_backfills_without_rendering_then_reuses_observation(self):
+        from transcriber.stem_relevance import BookScope
+        from transcriber.notation_window import prepare_window
+        from test_notation_window import image
+        evidence, store = self.relevance_fixture()
+        value, _ = prepare_window(evidence, self.cache, identity=lambda: RENDERER,
+                                  render=lambda formulas: {tex: (image(), None) for tex in formulas})
+        execute = Mock(wraps=supervise)
+        kwargs = dict(identity=lambda: RENDERER, execute=execute, relevance_store=store,
+                      sampler=lambda: SimpleNamespace(available=REQUIRED_AVAILABLE_BYTES))
+        for _ in range(2):
+            self.assertEqual(prepare_supervised(evidence, self.cache, RunControl(), self.lock.fileno(),
+                                                **kwargs), (value, True))
+        self.assertEqual(execute.call_count, 1)
+        self.assertTrue(execute.call_args.kwargs["recognition_only"])
+        self.assertEqual(store.get(BookScope.from_evidence(evidence), 0).strong_count, 1)
+
+    def test_cancelled_revoked_or_changed_evidence_not_published(self):
+        from transcriber.contract import Cue
+        from transcriber.stem_relevance import BookScope, observe_window
+        evidence, store = self.relevance_fixture()
+        changed = WindowEvidence(source(end=evidence.duration_ms,
+                                       cues=(Cue(2000, 4000, "Ordinary narration."),)), evidence.duration_ms)
+        for mode in ("cancelled", "revoked", "changed"):
+            control = RunControl()
+            allowed = [True]
+            def execute(evidence, binding, cancelled, fd, *, on_observation):
+                if mode == "cancelled":
+                    control.cancel()
+                if mode == "revoked":
+                    allowed[0] = False
+                on_observation(observe_window(evidence))
+                raise RuntimeError("render failed")
+            with self.subTest(mode=mode), self.assertRaises((InterruptedError, RuntimeError)):
+                prepare_supervised(evidence, self.cache, control, self.lock.fileno(),
+                                   identity=lambda: RENDERER, execute=execute, relevance_store=store,
+                                   current_evidence=lambda: changed if mode == "changed" else evidence,
+                                   publish_allowed=lambda: allowed[0],
+                                   sampler=lambda: SimpleNamespace(available=REQUIRED_AVAILABLE_BYTES))
+            self.assertEqual(store.observations(BookScope.from_evidence(evidence)), ())
+
+    def test_store_failure_does_not_break_existing_notation(self):
+        from transcriber.notation_window import prepare_window
+        from test_notation_window import image
+        evidence, store = self.relevance_fixture()
+        value, _ = prepare_window(evidence, self.cache, identity=lambda: RENDERER,
+                                  render=lambda formulas: {tex: (image(), None) for tex in formulas})
+        with patch.object(store, "get", side_effect=OSError("storage unavailable")):
+            self.assertEqual(prepare_supervised(evidence, self.cache, RunControl(), self.lock.fileno(),
+                                                identity=lambda: RENDERER, relevance_store=store), (value, True))

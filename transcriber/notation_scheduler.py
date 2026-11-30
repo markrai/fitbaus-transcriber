@@ -10,6 +10,7 @@ from .notation_cache import NotationCache
 from .notation_window import SourceWindow, WindowEvidence
 from .notation_worker import prepare_supervised
 from .runner import RunControl
+from .stem_relevance_store import RelevanceStore
 
 MAX_PENDING = 16
 MAX_RECENT = 128
@@ -47,6 +48,7 @@ class NotationScheduler:
     def __init__(self, runner, cache=None, *, clock=time.monotonic, prepare=prepare_supervised):
         self.runner = runner
         self.cache = cache if cache is not None else NotationCache(runner.directory / "local-notation")
+        self.relevance_store = RelevanceStore(runner.directory / "stem-relevance")
         self.clock = clock
         self.prepare = prepare
         self.lock = threading.RLock()
@@ -122,7 +124,9 @@ class NotationScheduler:
                 if control.cancelled():
                     raise InterruptedError("Notation preparation cancelled")
                 value, _ = self.prepare(evidence, self.cache, control, fd,
-                                        publish_allowed=lambda: authorized(demand.guard))
+                                        publish_allowed=lambda: authorized(demand.guard),
+                                        relevance_store=self.relevance_store,
+                                        current_evidence=lambda: self.evidence(demand))
                 if not set(value["summary"]["withheld_reasons"]) - {"missing_neighbor"}:
                     cooldown = SUCCESS_COOLDOWN
         except InterruptedError:

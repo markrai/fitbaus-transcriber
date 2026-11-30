@@ -13,6 +13,9 @@ from transcriber.engine import EngineConfig
 from transcriber.server import Service
 from transcriber.qualification import AUTOMATIC_SAMPLE, AUTOMATIC_SAMPLE_KIND, qualify
 from transcriber.runner import RunControl
+from transcriber.notation_scheduler import Demand
+from transcriber.stem_relevance import observe_window
+from transcriber.stem_relevance_store import RelevanceStore
 
 
 OPERATOR = "test-only-operator-" + "a" * 32
@@ -73,6 +76,22 @@ def main():
         finally:
             conn.close()
 
+    def wait_relevance(job_id):
+        scheduler = server.dispatcher.notation
+        job = server.runner.load_job(job_id)
+        evidence = scheduler.evidence(Demand(job.spec, duration_ms, 0, None))
+        expected = observe_window(evidence)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            actual = scheduler.relevance_store.get(expected.scope, expected.start_ms)
+            if actual is not None:
+                assert actual == expected, "Stored relevance differs from the canonical recognition evidence"
+                reopened = RelevanceStore(scheduler.relevance_store.directory)
+                assert reopened.get(expected.scope, expected.start_ms) == expected
+                return actual
+            time.sleep(0.1)
+        raise AssertionError("Authorized notation demand did not persist relevance evidence")
+
     try:
         assert request("GET", "/readyz")[0] == 200
         code, manifest = request("GET", "/v1/items/ci-book/manifest")
@@ -99,6 +118,8 @@ def main():
         assert request("POST", "/v1/jobs", body)[0] == 200
         assert request("GET", route + "/transcript", token="denied")[0] == 403
         print(json.dumps({"state": "ready", "cue_count": len(result["cues"]), "text": text}))
+        live_observation = wait_relevance(job["job_id"])
+        assert live_observation.scope.parent_id is None
         background_body = {key: manifest[key] for key in ("source_id", "item_id", "audio_revision")}
         background_body["model"] = "tiny"
         code, background = request("POST", "/v1/background", background_body)
@@ -121,10 +142,17 @@ def main():
         code, transcript = request("GET", prepared_route + "/transcript")
         assert code == 200 and transcript["coverage"] == result["coverage"] and transcript["cues"], transcript
         assert request("GET", prepared_route + "/transcript", token="denied")[0] == 403
+        prepared_observation = wait_relevance(prepared["job_id"])
+        assert prepared_observation.scope.parent_id == background["job_id"]
+        assert prepared_observation.scope != live_observation.scope
+        print(json.dumps({"relevance": "passed", "observed_cohorts": 2}))
         assert request("POST", route + "/discard")[0] == 200
         assert request("GET", prepared_route)[0] == 404
         print(json.dumps({"background": background, "prepared": prepared}))
         assert request("GET", "/v1/capabilities")[1]["automatic_model_qualification"] is True
+        server.shutdown()
+        server.dispatcher.close()
+        assert not server.dispatcher.thread.is_alive(), "Dispatcher did not release its worker lifecycle"
         with server.runner.store.worker() as fd:
             qualification = qualify(config.data_dir, "tiny", config.engine, AUTOMATIC_SAMPLE.read_bytes(), fd,
                                     control=RunControl(), automatic=True)
