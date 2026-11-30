@@ -3,14 +3,14 @@ import threading
 import time
 
 from .audiobookshelf import SourceError
-from .background import PreparedSpec, heavy_profile, profile
-from .model import MODELS
+from .background import PreparedSpec, preferred_profiles
 from .engine import ENGINE_ID, EngineError
 from .diagnostics import ENGINE_FAILURES, log_failure
 from .inference_process import supervised_window
 from .jobs import JobSpec, QueueError
 from .qualification import load_record
 from .resources import admission, snapshot
+from .transcript_selection import TranscriptSelection
 
 
 def engine_profile(config):
@@ -43,6 +43,10 @@ class JobRunner:
         self.transcribe = transcribe
         self.prepared = prepared
 
+    @property
+    def selection(self):
+        return TranscriptSelection(self.prepared, self.engine.config)
+
     def submit(self, item_id, token, start_ms, end_ms, expected_revision=None, expected_source=None):
         manifest = self.source.manifest(item_id, token)
         if expected_source is not None and manifest.identity.source_id != expected_source:
@@ -52,18 +56,17 @@ class JobRunner:
         spec = JobSpec(manifest.identity, start_ms, end_ms, engine_profile(self.engine.config))
         if end_ms > manifest.duration_ms:
             raise ValueError("Transcript window exceeds audiobook")
-        if self.prepared is not None:
-            prepared = self.prepared.find_prepared(spec, self.engine.config)
-            if prepared is not None:
-                return prepared
+        selected = self.selection.resolve(spec)
+        if selected.prepared is not None:
+            return selected.prepared
         return self.store.submit(spec)
 
     def _authorize(self, job, token):
         manifest = self.source.manifest(job.spec.identity.item_id, token)
         if manifest.identity != job.spec.identity:
             raise SourceError("stale_revision")
-        allowed = ({heavy_profile(self.engine.config), *(profile(name, self.engine.config) for name in MODELS)}
-                   if isinstance(job.spec, PreparedSpec) else {engine_profile(self.engine.config)})
+        allowed = (preferred_profiles(self.engine.config)
+                   if isinstance(job.spec, PreparedSpec) else (engine_profile(self.engine.config),))
         if job.spec.profile not in allowed:
             raise QueueError("profile_changed")
         return manifest
