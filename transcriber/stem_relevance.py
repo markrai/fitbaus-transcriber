@@ -1,5 +1,6 @@
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import Enum
+import json
 import re
 
 from .background import PreparedSpec
@@ -111,7 +112,7 @@ class WindowObservation:
                 and self.spoken_words * 60000 >= duration * LOW_WORDS_PER_MINUTE)
 
 
-def observe_window(evidence: WindowEvidence) -> WindowObservation:
+def observation_context(evidence: WindowEvidence):
     if type(evidence) is not WindowEvidence:
         raise ValueError("Expected validated notation evidence")
     scope = BookScope.from_evidence(evidence)
@@ -127,10 +128,21 @@ def observe_window(evidence: WindowEvidence) -> WindowObservation:
     preceding = WindowEvidence.neighbor_binding(evidence.preceding, current.start_ms == 0)
     following = WindowEvidence.neighbor_binding(evidence.following, current.end_ms == scope.duration_ms)
     boundary_complete = preceding["state"] != "missing" and following["state"] != "missing"
-    result = recognize_window(current, evidence.following.window if evidence.following else None,
-                              evidence.preceding.window if evidence.preceding else None)
+    return (scope, current.start_ms, current.end_ms, evidence.current.sha256,
+            digest(canonical({"preceding": preceding, "following": following})), boundary_complete)
+
+
+def matches_context(observation, evidence):
+    return (observation.scope, observation.start_ms, observation.end_ms,
+            observation.window_sha256, observation.context_sha256,
+            observation.boundary_complete) == observation_context(evidence)
+
+
+def observe_matches(evidence, matches):
+    context = observation_context(evidence)
+    current = evidence.current.window
     strong = weak = withheld = 0
-    for match in result.matches:
+    for match in matches:
         if evidence.uncertain_edge(match):
             withheld += 1
         elif match.rule == NAMED_SYMBOL_RULE:
@@ -140,12 +152,43 @@ def observe_window(evidence: WindowEvidence) -> WindowObservation:
         else:
             raise ValueError("Unsupported relevance recognition rule")
     return WindowObservation(
-        scope, current.start_ms, current.end_ms, evidence.current.sha256,
-        digest(canonical({"preceding": preceding, "following": following})),
-        boundary_complete, strong, weak, withheld,
+        *context, strong, weak, withheld,
         sum(sum(1 for _ in _WORD.finditer(cue.text)) for cue in current.cues),
         sum(cue.end_ms - cue.start_ms for cue in current.cues),
     )
+
+
+def observe_window(evidence: WindowEvidence) -> WindowObservation:
+    observation_context(evidence)
+    result = recognize_window(evidence.current.window,
+                              evidence.following.window if evidence.following else None,
+                              evidence.preceding.window if evidence.preceding else None)
+    return observe_matches(evidence, result.matches)
+
+
+MAX_OBSERVATION_BYTES = 4096
+
+
+def encode_observation(observation):
+    if type(observation) is not WindowObservation:
+        raise ValueError("Invalid relevance observation")
+    raw = canonical(asdict(observation))
+    if len(raw) > MAX_OBSERVATION_BYTES:
+        raise ValueError("Relevance observation exceeds budget")
+    return raw
+
+
+def decode_observation(raw):
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_OBSERVATION_BYTES:
+        raise ValueError("Invalid relevance observation size")
+    value = json.loads(raw)
+    scope = value.pop("scope")
+    scope["identity"] = AudioIdentity(**scope["identity"])
+    scope["recognition_policy"] = tuple(scope["recognition_policy"])
+    row = WindowObservation(BookScope(**scope), **value)
+    if encode_observation(row) != raw:
+        raise ValueError("Noncanonical relevance observation")
+    return row
 
 
 @dataclass(frozen=True, slots=True)
