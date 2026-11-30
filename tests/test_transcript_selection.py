@@ -97,10 +97,12 @@ class TranscriptSelectionTests(unittest.TestCase):
             TranscriptSelection(store, self.config).resolve(self.spec())
 
     def test_stale_prepared_delivery_requires_resubmission(self):
-        old = self.prepare("base")
+        self.prepare("base")
+        old = self.selection.resolve(self.spec()).prepared
         self.assertEqual(self.runner.status(old.spec.id, "reader"), old)
         self.runner.result(old.spec.id, "reader")
-        best = self.prepare(HEAVY_MODEL)
+        self.prepare(HEAVY_MODEL)
+        best = self.selection.resolve(self.spec()).prepared
         callback = Mock()
         for call in (self.runner.status, self.runner.run):
             with self.assertRaisesRegex(QueueError, "superior_transcript_available"):
@@ -146,7 +148,8 @@ class TranscriptSelectionTests(unittest.TestCase):
         self.runner.result(old.spec.id, "reader")
 
     def test_authorization_precedes_supersession(self):
-        old = self.prepare("base")
+        self.prepare("base")
+        old = self.selection.resolve(self.spec()).prepared
         self.prepare(HEAVY_MODEL)
         self.runner.source.manifest.side_effect = SourceError("forbidden")
         for call in (self.runner.status, self.runner.result, self.runner.run):
