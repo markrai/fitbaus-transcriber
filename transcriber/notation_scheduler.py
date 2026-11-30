@@ -1,9 +1,11 @@
 from collections import OrderedDict
 from dataclasses import dataclass
+import sys
 import threading
 import time
 
 from .background import PreparedSpec
+from .jobs import JobSpec
 from .notation_cache import NotationCache
 from .notation_window import SourceWindow, WindowEvidence
 from .notation_worker import prepare_supervised
@@ -35,7 +37,7 @@ class LeaseControl(RunControl):
 
 @dataclass(frozen=True)
 class Demand:
-    spec: object
+    spec: JobSpec
     duration_ms: int
     deadline: float
     guard: object
@@ -107,10 +109,14 @@ class NotationScheduler:
         cooldown = FAILURE_COOLDOWN
         retry = False
         try:
-            if control.cancelled() or not authorized(demand.guard):
+            if control.cancelled():
+                raise InterruptedError("Notation preparation cancelled")
+            if not authorized(demand.guard):
                 return
             with self.runner.store.worker() as fd:
-                if control.cancelled() or not authorized(demand.guard):
+                if control.cancelled():
+                    raise InterruptedError("Notation preparation cancelled")
+                if not authorized(demand.guard):
                     return
                 evidence = self.evidence(demand)
                 if control.cancelled():
@@ -122,7 +128,7 @@ class NotationScheduler:
         except InterruptedError:
             retry = True
         except Exception:
-            pass
+            print("notation_preparation deferred_or_failed", file=sys.stderr, flush=True)
         finally:
             with self.lock:
                 key = demand.spec.id

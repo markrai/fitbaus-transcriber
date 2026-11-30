@@ -104,3 +104,17 @@ class NotationWorkerTests(unittest.TestCase):
         from transcriber.notation_window import digest
         from transcriber.visual_delivery import canonical
         self.assertIsNone(self.cache.get(digest(canonical(self.binding))))
+
+    def test_publication_rechecks_revoked_guard(self):
+        allowed = [True]
+        def execute(*args):
+            allowed[0] = False
+            return build_window(self.evidence, self.binding)
+        with self.assertRaises(InterruptedError):
+            prepare_supervised(self.evidence, self.cache, RunControl(), self.lock.fileno(),
+                               identity=lambda: RENDERER, execute=execute,
+                               sampler=lambda: SimpleNamespace(available=REQUIRED_AVAILABLE_BYTES),
+                               publish_allowed=lambda: allowed[0])
+        from transcriber.notation_window import digest
+        from transcriber.visual_delivery import canonical
+        self.assertIsNone(self.cache.get(digest(canonical(self.binding))))

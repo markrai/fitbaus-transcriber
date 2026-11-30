@@ -112,6 +112,33 @@ class ApiTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail("Job did not reach " + state)
 
+    def test_authorized_transcript_offers_notation_without_waiting_for_render(self):
+        entered = threading.Event()
+        release = threading.Event()
+        captured = []
+        def prepare(evidence, cache, control, fd, **kwargs):
+            captured.append(evidence)
+            entered.set()
+            release.wait(3)
+            return {"summary": {"withheld_reasons": {}}}, False
+        self.server.dispatcher.notation.prepare = prepare
+        try:
+            status, job = self.submit()
+            self.assertEqual(status, 202)
+            self.wait_state(job["job_id"], "ready")
+            route = "/v1/jobs/" + job["job_id"] + "/transcript"
+            self.assertEqual(self.request("GET", route, user="denied")[0], 403)
+            self.assertFalse(entered.is_set())
+            code, transcript = self.request("GET", route)
+            self.assertEqual(code, 200)
+            self.assertEqual(transcript["cues"][0]["text"], "Narration")
+            self.assertTrue(entered.wait(3))
+            self.assertEqual(captured[0].current.window.to_json(), transcript)
+            self.assertEqual(captured[0].duration_ms, 120000)
+            self.assertEqual(self.calls, 1)
+        finally:
+            release.set()
+
     def test_background_api_requires_source_access_and_completes(self):
         background = self.server.background
         background.check_model = lambda *args, **kwargs: None
