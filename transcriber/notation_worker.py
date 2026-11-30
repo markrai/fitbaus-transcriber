@@ -2,7 +2,6 @@ from contextlib import contextmanager
 import ctypes
 import json
 import os
-from pathlib import Path
 import resource
 import signal
 import subprocess
@@ -90,6 +89,7 @@ def supervise(evidence, binding, cancelled, lock_fd, *, timeout=TIMEOUT_SECONDS,
     raw = encode_request(evidence, binding)
     command = command or [sys.executable, "-m", "transcriber.notation_worker", str(os.getpid())]
     process = None
+    completed = False
     try:
         with memory_file("fitbaus-notation-input") as input_file, memory_file("fitbaus-notation-output") as output:
             input_file.write(raw)
@@ -126,11 +126,12 @@ def supervise(evidence, binding, cancelled, lock_fd, *, timeout=TIMEOUT_SECONDS,
                     raise ValueError("Noncanonical notation worker output")
             except (ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError):
                 raise NotationWorkerError("notation_worker_invalid_output") from None
+            completed = True
             return value
     except OSError:
         raise NotationWorkerError("notation_worker_unavailable") from None
     finally:
-        if process is not None and process.poll() is None:
+        if process is not None and not completed:
             terminate_group(process)
 
 
