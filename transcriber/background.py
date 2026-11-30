@@ -531,7 +531,7 @@ class Background:
                 spec = JobSpec(job.identity, job.cursor_ms, end, job.profile)
                 selected = self.store._find_prepared(db, spec, self.config)
                 return selected is not None and selected.spec.profile == heavy_profile(self.config)
-        except (sqlite3.Error, QueueError, OSError):
+        except (sqlite3.Error, QueueError, OSError, ValueError):
             return False
 
     def step(self, job, token, control):
