@@ -10,6 +10,7 @@ from .background import BackgroundStore, HEAVY_MODEL, MAX_BOOK_MS, MAX_PARENTS, 
 from .contract import MAX_WINDOW_MS
 from .jobs import MAX_RESULT_BYTES, QueueError
 from .storage_snapshot import read_snapshot
+from .retirement_audit import audit_live, audit_caches
 
 SCHEMA = "fitbaus.transcript-retirement-plan/v1"
 MAX_VALIDATION_BYTES = 64 * 1024 * 1024
@@ -82,7 +83,7 @@ def dependencies(db, parent_id):
     }
 
 
-def plan_retirement(path, manifest, config, *, max_bytes=MAX_VALIDATION_BYTES, timeout=VALIDATION_SECONDS):
+def plan_retirement(path, manifest, config, *, data_dir=None, max_bytes=MAX_VALIDATION_BYTES, timeout=VALIDATION_SECONDS):
     identity = manifest.identity
     duration = manifest.duration_ms
     if type(duration) is not int or not 0 < duration <= MAX_BOOK_MS:
@@ -145,6 +146,12 @@ def plan_retirement(path, manifest, config, *, max_bytes=MAX_VALIDATION_BYTES, t
                 candidate["assessment"] = "blocked" if reasons else "review_only"
                 output["candidates"].append(candidate)
             budget.consume(0)
+        if data_dir is not None:
+            output["live_jobs"] = audit_live(data_dir, identity, duration, config, output["replacement"], budget)
+            output["derived_caches"] = audit_caches(data_dir, budget)
+            output["snapshot_consistency"] = "independent_read_only_snapshots"
+            output["runtime_lifecycle"] = "not_observed"
+        budget.consume(0)
     except (sqlite3.Error, QueueError, OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
         raise PlanUnavailable("retirement_storage_unavailable") from None
     output["validation_bytes"] = max_bytes - budget.remaining

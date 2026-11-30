@@ -1,11 +1,14 @@
 from pathlib import Path
 import tempfile
+import sqlite3
 from types import SimpleNamespace
 import unittest
 
 from transcriber.background import BackgroundStore, HEAVY_MODEL, heavy_profile, profile
 from transcriber.contract import AudioIdentity, Cue, MAX_WINDOW_MS, TranscriptWindow
 from transcriber.engine import EngineConfig
+from transcriber.jobs import JobStore, JobSpec
+from transcriber.runner import engine_profile
 from transcriber.transcript_retirement import PlanUnavailable, plan_retirement
 
 W = MAX_WINDOW_MS
@@ -113,3 +116,64 @@ class RetirementPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(PlanUnavailable, "retirement_storage_unavailable"):
             plan_retirement(missing, self.manifest, self.config)
         self.assertFalse(missing.exists())
+
+
+    def test_live_inventory_distinguishes_ready_failed_active_and_old_revision(self):
+        self.prepare(HEAVY_MODEL)
+        root = self.store.path.parent.parent
+        live = JobStore(root / "queue")
+        p = engine_profile(self.config)
+        ready = live.submit(JobSpec(IDENTITY, 0, W, p))
+        failed = live.submit(JobSpec(IDENTITY, W, W + 1000, p))
+        active = live.submit(JobSpec(IDENTITY, 1000, W, p))
+        old = live.submit(JobSpec(AudioIdentity("home", "book", "b" * 64), 0, W, p))
+        with live.worker():
+            live.claim(ready.spec.id)
+            live.complete(ready.spec.id, TranscriptWindow(IDENTITY, 0, W, (Cue(0, 1000, "old"),)))
+            live.claim(failed.spec.id)
+            live.fail(failed.spec.id, "superior_transcript_available")
+        before = live.path.read_bytes()
+        report = self.plan(data_dir=root)
+        rows = {row["job_id"]: row for row in report["live_jobs"]["candidates"]}
+        self.assertEqual(report["live_jobs"]["other_revision_count"], 1)
+        self.assertNotIn(old.spec.id, rows)
+        self.assertEqual(rows[ready.spec.id]["assessment"], "review_only")
+        self.assertEqual(len(rows[ready.spec.id]["window_sha256"]), 64)
+        self.assertEqual(rows[failed.spec.id]["assessment"], "review_only")
+        self.assertIn("active_or_pending", rows[active.spec.id]["reasons"])
+        self.assertIn("no_exact_prepared_window", rows[active.spec.id]["reasons"])
+        self.assertEqual(before, live.path.read_bytes())
+        self.assertFalse(report["deletion_authorized"])
+        self.assertEqual(report["runtime_lifecycle"], "not_observed")
+
+    def test_cache_inventory_preserves_existing_and_does_not_create_missing(self):
+        root = self.store.path.parent.parent
+        cache = root / "summaries" / "summaries.sqlite3"
+        cache.parent.mkdir()
+        with sqlite3.connect(cache) as db:
+            db.execute("CREATE TABLE summaries (key TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO summaries VALUES ('opaque')")
+        before = cache.read_bytes()
+        report = self.plan(data_dir=root)
+        self.assertEqual(report["live_jobs"]["state"], "not_present")
+        self.assertEqual(report["derived_caches"]["summaries"]["entry_count"], 1)
+        self.assertEqual(report["derived_caches"]["summaries"]["retention"], "preserve")
+        self.assertEqual(report["derived_caches"]["summaries"]["scope_attribution"], "not_performed")
+        self.assertEqual(report["derived_caches"]["local_notation"]["state"], "not_present")
+        self.assertFalse((root / "queue").exists())
+        self.assertFalse((root / "local-notation").exists())
+        self.assertEqual(before, cache.read_bytes())
+
+    def test_invalid_live_payload_and_missing_replacement_are_blocked(self):
+        root = self.store.path.parent.parent
+        live = JobStore(root / "queue")
+        job = live.submit(JobSpec(IDENTITY, 0, W, engine_profile(self.config)))
+        with live.worker():
+            live.claim(job.spec.id)
+            live.complete(job.spec.id, TranscriptWindow(IDENTITY, 0, W, (Cue(0, 1000, "old"),)))
+        with sqlite3.connect(live.path) as db:
+            db.execute("UPDATE jobs SET result='{}',result_bytes=2 WHERE id=?", (job.spec.id,))
+        row = self.plan(data_dir=root)["live_jobs"]["candidates"][0]
+        self.assertIn("replacement_unverified", row["reasons"])
+        self.assertIn("candidate_integrity_failed", row["reasons"])
+        self.assertEqual(row["assessment"], "blocked")
