@@ -130,7 +130,8 @@ def main(argv=None):
             manifest = source.manifest(item, token)
             if manifest.identity.item_id != item or manifest.identity.source_id != config.source.source_id:
                 raise SourceError("not_found")
-            result = plan_retirement(config.data_dir / "background" / "background.sqlite3", manifest, config.engine)
+            result = plan_retirement(config.data_dir / "background" / "background.sqlite3", manifest, config.engine,
+                                     data_dir=config.data_dir)
             current = source.manifest(item, token)
             if current.identity != manifest.identity or current.duration_ms != manifest.duration_ms:
                 raise SourceError("stale_revision")
