@@ -237,8 +237,14 @@ class JobStore:
             """, (time.time_ns(), job_id))
             return self._get(db, job_id)
 
+    def supersede_queued(self, job_id):
+        with self._transaction() as db:
+            db.execute("UPDATE jobs SET state='failed',error=?,touched=? WHERE id=? AND state='queued'",
+                       ("superior_transcript_available", time.time_ns(), job_id))
+
     def fail(self, job_id, error):
-        if error not in ENGINE_FAILURES and error not in ("source_failed", "result_limit", "internal_error"):
+        if error not in ENGINE_FAILURES and error not in ("source_failed", "result_limit", "internal_error",
+                                                     "superior_transcript_available"):
             raise ValueError("Invalid failure classification")
         with self._transaction() as db:
             db.execute("UPDATE jobs SET state='failed',error=?,touched=? WHERE id=? AND state='running'",
