@@ -36,6 +36,10 @@ def profile(name, config):
     return model_spec(name).engine_id + "-segments-v1:" + (config.language or "auto")
 
 
+def preferred_profiles(config):
+    return (heavy_profile(config), *(profile(name, config) for name in ("small", "base", "tiny")))
+
+
 @dataclass(frozen=True)
 class BookJob:
     identity: AudioIdentity
@@ -249,7 +253,7 @@ class BackgroundStore:
             return self._find_prepared(db, spec, config)
 
     def _find_prepared(self, db, spec, config):
-        profiles = (heavy_profile(config), *(profile(name, config) for name in ("small", "base", "tiny")))
+        profiles = preferred_profiles(config)
         row = db.execute("""
             SELECT b.*,w.start_ms AS window_start,w.end_ms AS window_end,w.result,w.prepared_id
             FROM books b JOIN windows w ON w.parent_id=b.id

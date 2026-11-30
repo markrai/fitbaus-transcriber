@@ -40,10 +40,7 @@ class RelevanceRetrieval:
         manifest = runner._authorize(job, token)
         if job.state != "ready":
             raise QueueError("job_not_ready")
-        if runner.prepared is not None:
-            preferred = runner.prepared.find_prepared(job.spec, runner.engine.config)
-            if preferred is not None and preferred.spec.id != job.spec.id:
-                raise QueueError("notation_candidate_changed")
+        runner.selection.resolve(job.spec).require_current("notation_candidate_changed")
         evidence = scheduler.evidence(Demand(job.spec, manifest.duration_ms, 0, None))
         if evidence.current.sha256 != window_sha256:
             raise QueueError("notation_candidate_changed")
@@ -71,9 +68,9 @@ class RelevanceRetrieval:
                 if scope.parent_id is not None:
                     spec = PreparedSpec(scope.identity, row.start_ms, row.end_ms, scope.profile, scope.parent_id)
                 try:
-                    preferred = (runner.prepared._find_prepared(prepared_db, spec, runner.engine.config)
-                                 if prepared_db is not None else None)
-                    if preferred is not None and preferred.spec != spec:
+                    selection = runner.selection.resolve(spec, prepared_db=prepared_db)
+                    preferred = selection.prepared
+                    if not selection.current:
                         consumed += len(preferred.result)
                         if consumed > MAX_VALIDATION_BYTES:
                             raise RelevanceUnavailable("relevance_validation_budget")

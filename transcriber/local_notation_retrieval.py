@@ -23,10 +23,7 @@ class LocalNotationRetrieval:
         manifest = runner._authorize(job, token)
         if job.state != "ready":
             raise QueueError("job_not_ready")
-        if runner.prepared is not None:
-            selected = runner.prepared.find_prepared(job.spec, runner.engine.config)
-            if selected is not None and selected.spec.id != job.spec.id:
-                raise QueueError("notation_candidate_changed")
+        runner.selection.resolve(job.spec).require_current("notation_candidate_changed")
         evidence = scheduler.evidence(Demand(job.spec, manifest.duration_ms, 0, None))
         if evidence.current.sha256 != window_sha256:
             raise QueueError("notation_candidate_changed")
