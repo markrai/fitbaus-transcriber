@@ -71,7 +71,7 @@ class JobRunner:
             return ""
         try:
             specs = self.store.queued_specs(engine_profile(self.engine.config), after, limit)
-        except (sqlite3.Error, QueueError, OSError):
+        except (sqlite3.Error, QueueError, OSError, ValueError):
             return after
         for spec in specs:
             decision = probe_selection(self.selection, spec)
