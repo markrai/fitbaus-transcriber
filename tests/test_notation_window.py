@@ -123,3 +123,30 @@ class NotationWindowTests(unittest.TestCase):
             db.execute("UPDATE entries SET sha256='bad'")
         with self.assertRaises(NotationCacheError):
             self.prepare(e1)
+
+    def test_renderer_identity_change_invalidates_cache(self):
+        e = WindowEvidence(source(), 10000)
+        self.prepare(e)
+        updated = {**RENDERER, "lock_sha256": "d" * 64}
+        value, reused = prepare_window(e, self.cache, render=self.render, identity=lambda: updated)
+        self.assertFalse(reused)
+        self.assertEqual(value["binding"]["policy"]["renderer"], updated)
+        self.assertEqual(self.render.call_count, 2)
+
+    def test_ambiguous_image_identity_not_cached(self):
+        e = WindowEvidence(source(cues=(Cue(2000, 3000, "x squared."),
+                                        Cue(4000, 5000, "y squared."))), 10000)
+        value, reused = self.prepare(e)
+        self.assertFalse(reused)
+        self.assertEqual(value["annotations"], [])
+        self.assertEqual(value["pngs"], [])
+        self.assertEqual(value["summary"]["withheld_reasons"], {"ambiguous_png_identity": 2})
+        self.assertFalse(self.prepare(e)[1])
+
+    def test_missing_preceding_neighbor_is_not_a_book_boundary(self):
+        e = WindowEvidence(source(10000, 20000, (Cue(10000, 12000, "x squared."),)), 20000)
+        value, _ = self.prepare(e)
+        self.assertEqual(value["summary"]["withheld_reasons"], {"missing_neighbor": 1})
+        value, reused = self.prepare(WindowEvidence(e.current, 20000, preceding=source(0, 10000, ())))
+        self.assertFalse(reused)
+        self.assertEqual(len(value["annotations"]), 1)
