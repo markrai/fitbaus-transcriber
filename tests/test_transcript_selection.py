@@ -171,6 +171,7 @@ class TranscriptSelectionTests(unittest.TestCase):
         parent = self.prepare("base")
         self.runner.reconcile_queued()
         self.assertEqual(self.live.get(old.spec.id).state, "failed")
+        self.store.transition(parent.id, "paused")
         self.store.discard(parent.id)
         restored = self.runner.submit("book", "reader", 0, W)
         self.assertEqual(restored.spec, old.spec)
