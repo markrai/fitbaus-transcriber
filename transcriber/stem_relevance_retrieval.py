@@ -1,4 +1,4 @@
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 import sqlite3
 import time
 
@@ -8,6 +8,7 @@ from .jobs import JobSpec, QueueError
 from .notation_scheduler import Demand, authorized
 from .notation_window import SourceWindow, WindowEvidence
 from .stem_relevance import BookScope, POLICY, RECOGNITION_POLICY, classify, matches_context, observation_context
+from .storage_snapshot import read_snapshot
 
 SCHEMA = "fitbaus.stem-relevance/v1"
 MAX_VALIDATION_BYTES = 16 * 1024 * 1024
@@ -18,18 +19,8 @@ class RelevanceUnavailable(RuntimeError):
     pass
 
 
-@contextmanager
 def snapshot(store, deadline):
-    db = sqlite3.connect(store.path.resolve().as_uri() + "?mode=ro", uri=True,
-                         isolation_level=None, timeout=0.15)
-    db.row_factory = sqlite3.Row
-    try:
-        db.execute("PRAGMA query_only=ON")
-        db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
-        db.execute("BEGIN")
-        yield db
-    finally:
-        db.close()
+    return read_snapshot(store, deadline, timeout=0.15)
 
 
 class RelevanceRetrieval:

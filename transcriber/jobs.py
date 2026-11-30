@@ -10,6 +10,7 @@ import time
 
 from .contract import AudioIdentity, MAX_TIME_MS, MAX_WINDOW_MS, TranscriptWindow
 from .diagnostics import ENGINE_FAILURES
+from .storage_snapshot import read_snapshot
 
 MAX_RESULT_BYTES = 1024 * 1024
 MAX_ATTEMPTS = 3
@@ -93,8 +94,8 @@ class JobStore:
             db.execute("CREATE INDEX IF NOT EXISTS jobs_state_age ON jobs(state, touched, id)")
 
     @contextmanager
-    def _transaction(self):
-        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+    def _transaction(self, timeout=5):
+        db = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA synchronous=FULL")
@@ -177,10 +178,25 @@ class JobStore:
         db.execute("DELETE FROM jobs WHERE id=?", (row["id"],))
         return True
 
-    def submit(self, spec):
+    def queued_specs(self, profile, after, limit=8):
+        with read_snapshot(self, time.monotonic() + 0.25) as db:
+            rows = db.execute("""
+                SELECT * FROM jobs WHERE state='queued' AND profile=? AND id>?
+                ORDER BY id LIMIT ?
+            """, (profile, after, limit)).fetchall()
+            return tuple(self._job(row).spec for row in rows)
+
+    def submit(self, spec, *, restore_superseded=False):
         with self._transaction() as db:
             row = db.execute("SELECT * FROM jobs WHERE id=?", (spec.id,)).fetchone()
             if row is not None:
+                if restore_superseded and row["state"] == "failed" and row["error"] == "superior_transcript_available":
+                    active = db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
+                    if active >= self.limits.max_active:
+                        raise QueueError("queue_full")
+                    db.execute("UPDATE jobs SET state='queued',attempts=0,error=NULL,touched=? WHERE id=?",
+                               (time.time_ns(), spec.id))
+                    return self._get(db, spec.id)
                 db.execute("UPDATE jobs SET touched=? WHERE id=?", (time.time_ns(), spec.id))
                 return self._job(row)
             active = db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
@@ -237,8 +253,8 @@ class JobStore:
             """, (time.time_ns(), job_id))
             return self._get(db, job_id)
 
-    def supersede_queued(self, job_id):
-        with self._transaction() as db:
+    def supersede_queued(self, job_id, *, timeout=5):
+        with self._transaction(timeout=timeout) as db:
             db.execute("UPDATE jobs SET state='failed',error=?,touched=? WHERE id=? AND state='queued'",
                        ("superior_transcript_available", time.time_ns(), job_id))
 

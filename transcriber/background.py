@@ -19,6 +19,7 @@ from .jobs import Job, JobSpec, MAX_RESULT_BYTES, QueueError
 from .model import model_directory, model_present, model_spec
 from .qualification import load_record
 from .resources import admission, snapshot
+from .storage_snapshot import read_snapshot
 
 MAX_PARENTS = 32
 MAX_BOOK_MS = 100 * 60 * 60 * 1000
@@ -167,10 +168,11 @@ class BackgroundStore:
         return job
 
     def superior_for_item(self, manifest, config):
-        identity = manifest.identity
-        duration = manifest.duration_ms
         with self.transaction() as db:
-            row = db.execute("""
+            return self._superior_for_item(db, manifest.identity, manifest.duration_ms, config)
+
+    def _superior_for_item(self, db, identity, duration, config):
+        row = db.execute("""
                 SELECT b.* FROM books b
                 WHERE b.source_id=? AND b.item_id=? AND b.revision=?
                     AND b.model=? AND b.profile=? AND b.duration_ms=?
@@ -182,10 +184,10 @@ class BackgroundStore:
             """, (identity.source_id, identity.item_id, identity.audio_revision,
                   HEAVY_MODEL, heavy_profile(config), duration, MAX_WINDOW_MS, MAX_WINDOW_MS,
                   (duration + MAX_WINDOW_MS - 1) // MAX_WINDOW_MS)).fetchone()
-            if row is None:
-                return None
-            job = self.row(row)
-            return {**job.status(), "quality": "above_small", "origin": "external"}
+        if row is None:
+            return None
+        job = self.row(row)
+        return {**job.status(), "quality": "above_small", "origin": "external"}
 
     def for_item(self, source_id, item_id):
         with self.transaction() as db:
@@ -521,6 +523,17 @@ class Background:
                 self.pending[job.id] = (access, replacement, self.clock())
                 self.drop_spool()
 
+    def _superseded(self, job, end):
+        try:
+            with read_snapshot(self.store, time.monotonic() + 0.25) as db:
+                if self.store._superior_for_item(db, job.identity, job.duration_ms, self.config) is None:
+                    return False
+                spec = JobSpec(job.identity, job.cursor_ms, end, job.profile)
+                selected = self.store._find_prepared(db, spec, self.config)
+                return selected is not None and selected.spec.profile == heavy_profile(self.config)
+        except (sqlite3.Error, QueueError, OSError, ValueError):
+            return False
+
     def step(self, job, token, control):
         started = time.monotonic()
         end = min(job.cursor_ms + MAX_WINDOW_MS, job.duration_ms)
@@ -529,15 +542,32 @@ class Background:
                 if control.cancelled():
                     return
                 manifest = self.authorize(job, token)
+                if self._superseded(job, end):
+                    raise QueueError("superior_transcript_available")
                 self.check_model(job.model)
                 engine = WhisperCpuEngine(self.runner.directory, self.config, model_name=job.model)
                 spool = self.prepare_spool(job, manifest, end, token) if self.execute is supervised_window else None
+                next_check = time.monotonic() + 1
+
+                def cancelled():
+                    nonlocal next_check
+                    if control.cancelled():
+                        return True
+                    now = time.monotonic()
+                    if now >= next_check:
+                        next_check = now + 1
+                        if self._superseded(job, end):
+                            raise QueueError("superior_transcript_available")
+                    return False
+
                 args = (self.runner.source, job.identity, token, self.runner.directory,
-                        engine, job.cursor_ms, end, control.cancelled, fd)
+                        engine, job.cursor_ms, end, cancelled, fd)
                 window = self.execute(*args, spool=spool) if spool is not None else self.execute(*args)
                 if spool is not None:
                     self.spool_ready = True
                 self.authorize(job, token)
+                if self._superseded(job, end):
+                    raise QueueError("superior_transcript_available")
                 with self.lock:
                     guard = self.guards.get(job.id)
                     if guard is not None and not guard():
@@ -554,7 +584,10 @@ class Background:
             with self.lock:
                 if not control.cancelled():
                     code = str(error) if isinstance(error, (SourceError, EngineError, QueueError)) else "background_unavailable"
-                    if code in ("worker_busy", "resource_unavailable"):
+                    if code == "superior_transcript_available":
+                        self.store.transition(job.id, "paused", code)
+                        self.release(job.id)
+                    elif code in ("worker_busy", "resource_unavailable"):
                         self.defer_until = self.clock() + 5
                     elif code == "forbidden":
                         pending = self.pending.get(job.id)

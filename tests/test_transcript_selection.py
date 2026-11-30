@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from transcriber.audiobookshelf import SourceError
 from transcriber.background import BackgroundStore, HEAVY_MODEL, heavy_profile, preferred_profiles, profile
@@ -11,7 +11,7 @@ from transcriber.engine import EngineConfig
 from transcriber.jobs import JobSpec, JobStore, QueueError
 from transcriber.runner import JobRunner, engine_profile
 from transcriber.stem_relevance_retrieval import snapshot
-from transcriber.transcript_selection import TranscriptSelection
+from transcriber.transcript_selection import TranscriptSelection, SupersessionProbe
 import time
 
 W = MAX_WINDOW_MS
@@ -155,3 +155,55 @@ class TranscriptSelectionTests(unittest.TestCase):
         for call in (self.runner.status, self.runner.result, self.runner.run):
             with self.assertRaisesRegex(SourceError, "forbidden"):
                 call(old.spec.id, "reader")
+
+
+    def test_reconciliation_releases_only_covered_queued_capacity(self):
+        old = self.runner.submit("book", "reader", 0, W)
+        fallback = self.runner.submit("book", "reader", W, 2 * W)
+        self.prepare(HEAVY_MODEL)
+        self.runner.reconcile_queued()
+        self.assertEqual(self.live.get(old.spec.id).error, "superior_transcript_available")
+        self.assertEqual(self.live.get(old.spec.id).attempts, 0)
+        self.assertEqual(self.live.get(fallback.spec.id).state, "queued")
+
+    def test_superseded_live_job_can_be_restored_when_prepared_disappears(self):
+        old = self.runner.submit("book", "reader", 0, W)
+        parent = self.prepare("base")
+        self.runner.reconcile_queued()
+        self.assertEqual(self.live.get(old.spec.id).state, "failed")
+        self.store.transition(parent.id, "paused")
+        self.store.discard(parent.id)
+        restored = self.runner.submit("book", "reader", 0, W)
+        self.assertEqual(restored.spec, old.spec)
+        self.assertEqual((restored.state, restored.attempts, restored.error), ("queued", 0, None))
+
+    def test_probe_is_throttled_and_ignores_unavailable_optional_snapshot(self):
+        now = [0.0]
+        probe = SupersessionProbe(lambda: self.runner.selection, self.spec(), clock=lambda: now[0])
+        probe.require_current()
+        self.prepare(HEAVY_MODEL)
+        probe.require_current()
+        now[0] = 1.0
+        with patch("transcriber.transcript_selection.read_snapshot", side_effect=OSError):
+            probe.require_current()
+        now[0] = 2.0
+        with self.assertRaisesRegex(QueueError, "superior_transcript_available"):
+            probe.require_current()
+
+    def test_supervised_live_work_observes_supersession_callback(self):
+        old = self.runner.submit("book", "reader", 0, W)
+
+        def supervise(*args):
+            cancelled = args[-2]
+            self.prepare(HEAVY_MODEL)
+            cancelled()
+            self.fail("Superseded inference should stop")
+
+        with patch("transcriber.runner.snapshot"), patch("transcriber.runner.load_record", return_value={}), \
+                patch("transcriber.runner.admission", return_value={"allowed": True}), \
+                patch("transcriber.runner.supervised_window", side_effect=supervise):
+            with self.assertRaisesRegex(QueueError, "superior_transcript_available"):
+                self.runner.run(old.spec.id, "reader")
+        retained = self.live.get(old.spec.id)
+        self.assertEqual((retained.state, retained.error, retained.result),
+                         ("failed", "superior_transcript_available", None))

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from transcriber.audiobookshelf import SourceError, SourceConfig, Track, Manifest
-from transcriber.background import Background, BackgroundStore, profile
+from transcriber.background import Background, BackgroundStore, HEAVY_MODEL, heavy_profile, profile
 from transcriber.contract import AudioIdentity, Cue, TranscriptWindow
 from transcriber.dispatcher import Dispatcher
 from transcriber.engine import EngineConfig, EngineError
@@ -61,6 +61,48 @@ class BackgroundTests(unittest.TestCase):
         control = RunControl()
         job, token = self.background.take(control)
         self.background.step(job, token, control)
+
+    def prepare_heavy(self, complete):
+        parent = self.store.submit(IDENTITY, HEAVY_MODEL, heavy_profile(self.config), 600001)
+        parent = self.store.checkpoint(parent, window(IDENTITY, 0, 300000))
+        if complete:
+            parent = self.store.checkpoint(parent, window(IDENTITY, 300000, 600000))
+            parent = self.store.checkpoint(parent, window(IDENTITY, 600000, 600001))
+        return parent
+
+    def test_complete_heavy_pauses_authorized_background_and_retains_checkpoint(self):
+        job_id = self.background.submit(IDENTITY, "tiny", TOKEN)["job_id"]
+        self.step()
+        self.prepare_heavy(True)
+        self.step()
+        job = self.store.get(job_id)
+        self.assertEqual((job.state, job.error, job.cursor_ms),
+                         ("paused", "superior_transcript_available", 300000))
+        self.assertEqual(self.calls, [("tiny", 0, 300000)])
+        self.assertNotIn(job_id, self.background.pending)
+        self.assertIsNone(self.background.take(RunControl()))
+        self.assertEqual(self.store.get(job_id).cursor_ms, 300000)
+
+    def test_partial_heavy_does_not_create_background_checkpoint_holes(self):
+        job_id = self.background.submit(IDENTITY, "base", TOKEN)["job_id"]
+        self.prepare_heavy(False)
+        self.step()
+        self.assertEqual(self.calls, [("base", 0, 300000)])
+        self.assertEqual(self.store.get(job_id).cursor_ms, 300000)
+
+    def test_heavy_completion_during_background_window_prevents_checkpoint(self):
+        job_id = self.background.submit(IDENTITY, "tiny", TOKEN)["job_id"]
+
+        def execute(*args):
+            self.prepare_heavy(True)
+            return window(args[1], args[5], args[6])
+
+        self.background.execute = execute
+        self.step()
+        job = self.store.get(job_id)
+        self.assertEqual((job.state, job.error, job.cursor_ms),
+                         ("paused", "superior_transcript_available", 0))
+        self.assertNotIn(job_id, self.background.pending)
 
     def test_lazy_checkpoint_restart_and_complete(self):
         initial = self.background.submit(IDENTITY, "base", TOKEN)

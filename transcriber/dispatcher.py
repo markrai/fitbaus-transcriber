@@ -7,6 +7,7 @@ from .jobs import MAX_ATTEMPTS, QueueError
 from .runner import RunControl
 
 CREDENTIAL_TTL_SECONDS = 600
+RECONCILE_INTERVAL_SECONDS = 5
 
 
 class Dispatcher:
@@ -127,7 +128,17 @@ class Dispatcher:
             self.condition.notify()
 
     def _work(self):
+        next_reconcile = 0
+        reconcile_after = ""
         while True:
+            with self.condition:
+                if self.closed:
+                    return
+            now = time.monotonic()
+            if now >= next_reconcile:
+                next_reconcile = now + RECONCILE_INTERVAL_SECONDS
+                reconcile_after = self.runner.reconcile_queued(reconcile_after)
+            job_id = None
             background_work = None
             qualification_work = None
             notation_work = None
@@ -164,6 +175,7 @@ class Dispatcher:
                         if background_work is not None:
                             break
                     self.condition.wait(timeout=1)
+                    break
                 if self.closed:
                     return
             if notation_work is not None:
@@ -181,6 +193,8 @@ class Dispatcher:
                 finally:
                     token = None
                     background_work = None
+                continue
+            if job_id is None:
                 continue
             try:
                 self.runner.run(job_id, token, control)
