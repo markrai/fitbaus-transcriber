@@ -38,6 +38,7 @@ from .notation_retrieval import NotationRetrieval
 from .notation_scheduler import NotationScheduler
 from .local_notation_retrieval import LocalNotationRetrieval
 from .notation_cache import NotationCacheError
+from .stem_relevance_retrieval import RelevanceRetrieval
 
 
 class Service(ThreadingHTTPServer):
@@ -52,6 +53,8 @@ class Service(ThreadingHTTPServer):
         self.summary_slot = ProviderAdmission()
         self.section_plan_slot = threading.BoundedSemaphore(1)
         self.visual_slot = threading.BoundedSemaphore(1)
+        self.relevance_slot = threading.BoundedSemaphore(1)
+        self.relevance_retrieval = RelevanceRetrieval()
         self.visual_retrieval = VisualRetrieval()
         self.notation_retrieval = NotationRetrieval()
         self.local_notation_retrieval = LocalNotationRetrieval()
@@ -267,6 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                 "visual_preview_api": True,
                 "notation_preview_api": True,
                 "job_notation_preview_api": bool(self.server.dispatcher and self.server.dispatcher.notation),
+                "stem_relevance_api": bool(self.server.dispatcher and self.server.dispatcher.notation),
                 "prepared_transcripts": True,
                 "unattended_background_local": True,
                 "background_job_lifetime_authorization": True,
@@ -334,6 +338,9 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/v1/items/([A-Za-z0-9_-]{1,128})/manifest", self.path)
         if match:
             return self._manifest(match.group(1))
+        match = re.fullmatch(r"/v1/jobs/([0-9a-f]{64})/stem-relevance/([0-9a-f]{64})", self.path)
+        if match:
+            return self._stem_relevance_request(*match.groups())
         match = re.fullmatch(r"/v1/jobs/([0-9a-f]{64})/notation/([0-9a-f]{64})(?:/([0-9a-f]{64})/png/([0-9a-f]{64}))?", self.path)
         if match:
             return self._local_notation_request(*match.groups())
@@ -341,6 +348,29 @@ class Handler(BaseHTTPRequestHandler):
         if match:
             return self._job_request(match.group(1), "transcript" if match.group(2) else "status")
         return self._json(404, {"error": "not_found"})
+
+    def _stem_relevance_request(self, job_id, window_sha256):
+        token = self._source_token()
+        if token is None:
+            return
+        service = self.server
+        if service.dispatcher is None or service.dispatcher.notation is None:
+            return self._json(503, {"error": "worker_unavailable"})
+        if not service.relevance_slot.acquire(blocking=False):
+            return self._json(429, {"error": "stem_relevance_busy"})
+        try:
+            guard = self._device_guard()
+            result = service.relevance_retrieval.retrieve(
+                service.runner, service.dispatcher.notation, token, job_id, window_sha256, guard=guard)
+            if guard is not None and not guard():
+                return self._json(401, {"error": "unauthorized"})
+            return self._json(200, result)
+        except (SourceError, QueueError) as error:
+            return self._job_error(error)
+        except (RuntimeError, ValueError, TypeError, KeyError, OSError, RecursionError, sqlite3.Error):
+            return self._json(503, {"error": "stem_relevance_unavailable"})
+        finally:
+            service.relevance_slot.release()
 
     def _local_notation_request(self, job_id, window_sha256, candidate_id, image_id):
         token = self._source_token()

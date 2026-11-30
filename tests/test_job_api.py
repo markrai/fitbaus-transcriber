@@ -112,6 +112,40 @@ class ApiTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail("Job did not reach " + state)
 
+    def test_stem_relevance_endpoint_authorization_digest_and_busy_slot(self):
+        from transcriber.notation_scheduler import Demand
+        from transcriber.stem_relevance import observe_window
+
+        code, submitted = self.submit(end=120000)
+        self.assertEqual(code, 202)
+        self.wait_state(submitted["job_id"], "ready")
+        job = self.runner.load_job(submitted["job_id"])
+        scheduler = self.server.dispatcher.notation
+        evidence = scheduler.evidence(Demand(job.spec, 120000, 0, None))
+        route = "/v1/jobs/" + job.spec.id + "/stem-relevance/" + evidence.current.sha256
+        self.assertIs(self.request("GET", "/v1/capabilities")[1]["stem_relevance_api"], True)
+        self.assertEqual(self.request("GET", route, operator=None)[0], 401)
+        self.assertEqual(self.request("GET", route, user=None)[0], 401)
+        self.assertEqual(self.request("GET", route, user="denied")[0], 403)
+        code, result = self.request("GET", route)
+        self.assertEqual(code, 200)
+        self.assertEqual(result["classification"], "uncertain")
+        self.assertEqual(result["observed_windows"], 0)
+        scheduler.relevance_store.put(observe_window(evidence))
+        code, result = self.request("GET", route)
+        self.assertEqual(code, 200)
+        self.assertEqual(result["observed_windows"], 1)
+        self.assertEqual(result["observed_ms"], 120000)
+        self.assertFalse(result["english_declared"])
+        self.assertEqual(self.request("GET", route[:-64] + "0" * 64)[0], 409)
+        self.server.relevance_slot.acquire()
+        try:
+            self.assertEqual(self.request("GET", route)[0], 429)
+        finally:
+            self.server.relevance_slot.release()
+        self.source.allowed = False
+        self.assertEqual(self.request("GET", route)[0], 403)
+
     def test_job_notation_endpoint_requires_both_credentials_and_exact_digest(self):
         from transcriber.local_notation_retrieval import LocalNotationRetrieval
         from transcriber.notation_scheduler import Demand
