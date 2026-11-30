@@ -15,6 +15,7 @@ from .jobs import JobStore, QueueError
 from .runner import JobRunner
 from .background import BackgroundStore
 from .transcript_retirement import plan_retirement, PlanUnavailable
+from .supersession_qualification import qualify_deployed, MAX_PROBES
 from .heavy_import import import_heavy, MAX_BUNDLE_BYTES
 from .visual_delivery import import_delivery, MAX_CANDIDATE_BYTES, DeliveryError
 from .notation_delivery import import_notation
@@ -77,6 +78,10 @@ def main(argv=None):
     retirement = commands.add_parser("retirement-plan")
     retirement.add_argument("--item-id", required=True)
     retirement.add_argument("--token-stdin", action="store_true")
+    supersession = commands.add_parser("qualify-supersession")
+    supersession.add_argument("--item-id", required=True)
+    supersession.add_argument("--token-stdin", action="store_true")
+    supersession.add_argument("--limit", type=int, choices=range(1, MAX_PROBES + 1), default=MAX_PROBES)
     commands.add_parser("check-config")
     commands.add_parser("doctor")
     source_check = commands.add_parser("check-source")
@@ -123,19 +128,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         config = Config.from_env()
-        if args.command == "retirement-plan":
+        if args.command in ("retirement-plan", "qualify-supersession"):
             item = identifier(args.item_id)
             token = source_credential(config, args.token_stdin)
             source = Audiobookshelf(config.source)
             manifest = source.manifest(item, token)
             if manifest.identity.item_id != item or manifest.identity.source_id != config.source.source_id:
                 raise SourceError("not_found")
-            result = plan_retirement(config.data_dir / "background" / "background.sqlite3", manifest, config.engine,
-                                     data_dir=config.data_dir)
+            if args.command == "qualify-supersession":
+                result = qualify_deployed(config, manifest, token, limit=args.limit)
+            else:
+                result = plan_retirement(config.data_dir / "background" / "background.sqlite3", manifest, config.engine,
+                                         data_dir=config.data_dir)
             current = source.manifest(item, token)
             if current.identity != manifest.identity or current.duration_ms != manifest.duration_ms:
                 raise SourceError("stale_revision")
             print(json.dumps(result, indent=2))
+            if args.command == "qualify-supersession":
+                return 0 if result["verdict"] == "SERVER_BOUNDARY_PASS" else 1
             return 0
         config.data_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryFile(dir=config.data_dir):
