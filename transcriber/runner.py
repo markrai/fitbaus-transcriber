@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import threading
 import time
 
@@ -10,7 +11,7 @@ from .inference_process import supervised_window
 from .jobs import JobSpec, QueueError
 from .qualification import load_record
 from .resources import admission, snapshot
-from .transcript_selection import TranscriptSelection
+from .transcript_selection import TranscriptSelection, SupersessionProbe, probe_selection
 
 
 def engine_profile(config):
@@ -58,8 +59,25 @@ class JobRunner:
             raise ValueError("Transcript window exceeds audiobook")
         selected = self.selection.resolve(spec)
         if selected.prepared is not None:
+            self.store.supersede_queued(spec.id)
             return selected.prepared
-        return self.store.submit(spec)
+        return self.store.submit(spec, restore_superseded=True)
+
+    def reconcile_queued(self, after="", limit=8):
+        if self.prepared is None:
+            return ""
+        try:
+            specs = self.store.queued_specs(engine_profile(self.engine.config), after, limit)
+        except (sqlite3.Error, QueueError, OSError):
+            return after
+        for spec in specs:
+            decision = probe_selection(self.selection, spec)
+            if decision is not None and not decision.current:
+                try:
+                    self.store.supersede_queued(spec.id)
+                except QueueError:
+                    continue
+        return specs[-1].id if len(specs) == limit else ""
 
     def _authorize(self, job, token):
         manifest = self.source.manifest(job.spec.identity.item_id, token)
@@ -112,7 +130,15 @@ class JobRunner:
                         gate = admission("tiny", resources, record.get("peak_rss_bytes"))
                         if not gate["allowed"] and gate["reason"] != "memory_unknown":
                             raise EngineError("resource_unavailable")
-                        window = supervised_window(*args, control.cancelled, lock_fd)
+                        probe = SupersessionProbe(lambda: self.selection, job.spec)
+
+                        def cancelled():
+                            if control.cancelled():
+                                return True
+                            probe.require_current()
+                            return False
+
+                        window = supervised_window(*args, cancelled, lock_fd)
                     else:
                         window = self.transcribe(*args)
                     if control.cancelled():
