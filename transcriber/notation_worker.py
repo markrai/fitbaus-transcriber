@@ -128,6 +128,8 @@ def supervise(evidence, binding, cancelled, lock_fd, *, timeout=TIMEOUT_SECONDS,
                 raise NotationWorkerError("notation_worker_invalid_output") from None
             completed = True
             return value
+    except InterruptedError:
+        raise
     except OSError:
         raise NotationWorkerError("notation_worker_unavailable") from None
     finally:

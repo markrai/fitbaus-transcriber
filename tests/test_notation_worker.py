@@ -64,6 +64,17 @@ class NotationWorkerTests(unittest.TestCase):
                       self.lock.fileno(), command=[sys.executable, "-c", "import time; time.sleep(30)"])
         self.assertLess(time.monotonic() - started, 5)
 
+    def test_spawn_failure_is_distinct_from_cancellation(self):
+        with patch("transcriber.notation_worker.subprocess.Popen", side_effect=OSError("spawn failed")):
+            with self.assertRaisesRegex(NotationWorkerError, "notation_worker_unavailable"):
+                supervise(self.evidence, self.binding, lambda: False, self.lock.fileno())
+
+    def test_already_cancelled_does_not_spawn(self):
+        with patch("transcriber.notation_worker.subprocess.Popen") as spawn:
+            with self.assertRaises(InterruptedError):
+                supervise(self.evidence, self.binding, lambda: True, self.lock.fileno())
+            spawn.assert_not_called()
+
     def test_resources_fail_closed_and_cache_hit_does_not_spawn(self):
         execute = Mock(return_value=build_window(self.evidence, self.binding))
         for available in (None, REQUIRED_AVAILABLE_BYTES - 1):
