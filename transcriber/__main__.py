@@ -14,6 +14,7 @@ from .engine import EngineError, WhisperCpuEngine
 from .jobs import JobStore, QueueError
 from .runner import JobRunner
 from .background import BackgroundStore
+from .transcript_retirement import plan_retirement, PlanUnavailable
 from .heavy_import import import_heavy, MAX_BUNDLE_BYTES
 from .visual_delivery import import_delivery, MAX_CANDIDATE_BYTES, DeliveryError
 from .notation_delivery import import_notation
@@ -73,6 +74,9 @@ def main(argv=None):
     notation = commands.add_parser("stage-notation")
     notation.add_argument("--token-stdin", action="store_true", required=True)
     notation.add_argument("--candidate-id", required=True)
+    retirement = commands.add_parser("retirement-plan")
+    retirement.add_argument("--item-id", required=True)
+    retirement.add_argument("--token-stdin", action="store_true")
     commands.add_parser("check-config")
     commands.add_parser("doctor")
     source_check = commands.add_parser("check-source")
@@ -119,6 +123,19 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         config = Config.from_env()
+        if args.command == "retirement-plan":
+            item = identifier(args.item_id)
+            token = source_credential(config, args.token_stdin)
+            source = Audiobookshelf(config.source)
+            manifest = source.manifest(item, token)
+            if manifest.identity.item_id != item or manifest.identity.source_id != config.source.source_id:
+                raise SourceError("not_found")
+            result = plan_retirement(config.data_dir / "background" / "background.sqlite3", manifest, config.engine)
+            current = source.manifest(item, token)
+            if current.identity != manifest.identity or current.duration_ms != manifest.duration_ms:
+                raise SourceError("stale_revision")
+            print(json.dumps(result, indent=2))
+            return 0
         config.data_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryFile(dir=config.data_dir):
             pass
@@ -295,7 +312,7 @@ def main(argv=None):
                     pass
                 finally:
                     signal.signal(signal.SIGTERM, previous)
-    except (SourceError, EngineError, QueueError, DeliveryError) as error:
+    except (SourceError, EngineError, QueueError, DeliveryError, PlanUnavailable) as error:
         print("Transcription failed: " + str(error), file=sys.stderr)
         return 1
     except (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
