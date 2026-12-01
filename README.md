@@ -6,11 +6,11 @@ FitBaus audiobook playback does not require this service. Transcription is an op
 
 ## Development status
 
-The foundation, Audiobookshelf source adapter, and CPU speech recognition engine are under development. An operator can now transcribe a bounded audiobook window locally using the CLI. The operator CLI now supports durable job submission, execution and persistent transcript caching. The asynchronous REST API now accepts bounded transcription jobs, reports status and serves completed transcript windows. Versioned Linux AMD64 container publishing is configured for GitHub releases. The first public image requires a published release and successful publishing workflow.
+The service implements authorized Audiobookshelf ingestion, bounded CPU transcription, durable live and background jobs, persistent transcript caching and asynchronous HTTP delivery. Imported Large-v3 windows take precedence over matching lower-model windows. Summary, recap, diagram, concept and STEM annotation APIs are available. Versioned Linux AMD64 container publishing is configured for GitHub releases. The first public image requires a published release and successful publishing workflow.
 
 ## NAS and Portainer deployment
 
-For a GUI-based installation, use [Portainer, Synology and UGREEN instructions](docs/NAS-DEPLOYMENT.md). Portainer Docker Standalone uses [compose.release.yaml](compose.release.yaml) and its environment-variable editor. Synology Container Manager and UGREEN Docker projects can use the self-contained [compose.nas.yaml](compose.nas.yaml) template after replacing its placeholders. Pair from the container's GUI terminal without host SSH. Linux AMD64 only; physical NAS and first public image qualification remain pending.
+For a GUI-based installation, use [Portainer, Synology and UGREEN instructions](docs/deployment/NAS-DEPLOYMENT.md). Portainer Docker Standalone uses [compose.release.yaml](compose.release.yaml) and its environment-variable editor. Synology Container Manager and UGREEN Docker projects can use the self-contained [compose.nas.yaml](compose.nas.yaml) template after replacing its placeholders. Pair from the container's GUI terminal without host SSH. Linux AMD64 only; physical NAS and first public image qualification remain pending.
 
 ## Guided installation (recommended)
 
@@ -33,7 +33,7 @@ bash install.sh backup
 bash install.sh upgrade v0.2.0
 ```
 
-Use an actual newer published version for upgrade. The managed project identity stays fixed; upgrade takes a private cold backup before replacing the service, and preserves the volume, settings and pairing. Restart requires reauthorization of unfinished background jobs. See [guided installation and maintenance](docs/INSTALLATION.md) for all commands, recovery, and existing installations.
+Use an actual newer published version for upgrade. The managed project identity stays fixed; upgrade takes a private cold backup before replacing the service, and preserves the volume, settings and pairing. Restart requires reauthorization of unfinished background jobs. See [guided installation and maintenance](docs/deployment/INSTALLATION.md) for all commands, recovery, and existing installations.
 
 ## Manual installation of a published container image
 
@@ -65,7 +65,7 @@ Pin an image digest (`ghcr.io/markrai/fitbaus-transcriber@sha256:...`) for conte
 
 ## Optional audiobook summary provider
 
-The server can be configured with an OpenAI-compatible chat-completions endpoint for future audiobook summaries. It is disabled by default and independent of Whisper. See [summary provider configuration](docs/SUMMARY-PROVIDER.md) for local Ollama or other compatible endpoints, privacy, and current limitations. The authenticated [summary generation API](docs/SUMMARY-API.md) generates a summary only on an explicit request with current audiobook access. Successful summaries are cached in the data volume; Trainer integration is not yet included.
+The server can be configured with an OpenAI-compatible chat-completions endpoint for audiobook summaries. It is disabled by default and independent of Whisper. See [summary provider configuration](docs/deployment/SUMMARY-PROVIDER.md) for local Ollama or other compatible endpoints, privacy, and current limitations. The authenticated [summary generation API](docs/api/SUMMARY-API.md) generates a summary only on an explicit request with current audiobook access. Successful summaries are cached in the data volume;
 
 ## Model policy
 
@@ -90,7 +90,7 @@ docker compose exec transcriber python -m transcriber cancel-model-download smal
 
 The start command admits a download and returns immediately. Use `models` to inspect progress and the terminal result; a second model cannot start until the first has finished. Downloads use fixed upstream revisions, verify file sizes and upstream SHA-256 (large files) or Git blob hashes, and atomically install into the data volume. Interrupted or cancelled staging is discarded; explicitly start again to retry. There is no automatic retry or partial-download resumption. The default optional-model quota is 1024 MiB (`TRANSCRIBER_MODEL_QUOTA_MIB`, accepted range 128–4096); at least 256 MiB of free disk is reserved during downloads. A 30-minute deadline bounds each download. Tiny stays the active inference model. Installed optional models are automatically queued for hardware qualification, but are not automatically activated for live inference or deleted. A download can share the server's CPU, disk and network with playback, so avoid large downloads during latency-sensitive reading.
 
-Paired clients can inspect inventory and initiate or cancel bounded optional model downloads. The local operator command uses the existing operator token internally over loopback. Do not copy that token to ordinary clients. See [model management API](docs/MODEL-MANAGEMENT.md).
+Paired clients can inspect inventory and initiate or cancel bounded optional model downloads. The local operator command uses the existing operator token internally over loopback. Do not copy that token to ordinary clients. See [model management API](docs/api/MODEL-MANAGEMENT.md).
 
 ### Benchmark installed models
 
@@ -101,7 +101,7 @@ docker compose exec -T transcriber python -m transcriber benchmark --model all -
 docker compose exec -T transcriber python -m transcriber qualification
 ```
 
-See [hardware qualification](docs/QUALIFICATION.md) for the timing and memory admission policy. The benchmark shares the exclusive inference lock with playback, and should not be run during a workout. Tiny remains the default and only live inference model; qualified optional models can run background jobs.
+See [hardware qualification](docs/operations/QUALIFICATION.md) for the timing and memory admission policy. The benchmark shares the exclusive inference lock with playback, and should not be run during a workout. Tiny remains the default and only live inference model; qualified optional models can run background jobs.
 
 ### Prepare an audiobook in the background
 
@@ -111,7 +111,7 @@ docker compose exec transcriber python -m transcriber background-status --job-id
 docker compose exec transcriber python -m transcriber background-resume --job-id JOB_ID
 ```
 
-Choose username/password (default) or an existing access token/API key at the interactive prompt. Passwords are exchanged directly with the configured Audiobookshelf server and are never saved. HTTPS is recommended; HTTP login requires explicit confirmation. Each job can process a whole book or start at an aligned five-minute offset using `--start-ms`. Live Read Along takes priority and can preempt background work. Completed windows and progress are stored together in a separate bounded database and served directly to Read Along on matching requests, preferring Small, then Base, then Tiny. Background start and resume authorize the job for its lifetime in memory, automatically requesting renewable credentials when supported by Audiobookshelf. A restart or rejected source authorization requires an explicit resume. Pause, cancellation, completion and terminal failure release credentials. Use `background-list --item-id BOOK_ID`, `background-pause`, `background-cancel` or `background-discard` as needed. See [background job API](docs/BACKGROUND-JOBS.md).
+Choose username/password (default) or an existing access token/API key at the interactive prompt. Passwords are exchanged directly with the configured Audiobookshelf server and are never saved. HTTPS is recommended; HTTP login requires explicit confirmation. Each job can process a whole book or start at an aligned five-minute offset using `--start-ms`. Live Read Along takes priority and can preempt background work. Completed windows and progress are stored together in a separate bounded database and served directly to Read Along on matching requests, preferring compatible prepared Large-v3, Small, Base and Tiny windows in that order. Background start and resume authorize the job for its lifetime in memory, automatically requesting renewable credentials when supported by Audiobookshelf. A restart or rejected source authorization requires an explicit resume. Pause, cancellation, completion and terminal failure release credentials. Use `background-list --item-id BOOK_ID`, `background-pause`, `background-cancel` or `background-discard` as needed. See [background job API](docs/api/BACKGROUND-JOBS.md).
 
 ## Publishing releases
 
@@ -145,7 +145,7 @@ With no argument, both jobs run sequentially and the final exit status is nonzer
 
 The container job copies its build and test inputs to a disposable directory, ignores deployment environment settings and .env files, uses unique Compose project names and volumes, and binds only to loopback ports 18764, 18765 and 18766. These ports must be free. It uses a CI-only token and removes only its own containers, volumes and temporary image tags. It does not change the permissions of your real checkout or deploy to your existing project. Docker build cache is retained. Run against a local Docker engine; host networking and bind mounts must be accessible to it. Host hardware, Docker versions, network availability and build cache can affect timing and results.
 
-## Run the foundation locally
+## Run from source
 
 Requirements: Docker and Docker Compose, or Python 3.12 for development.
 
@@ -260,7 +260,7 @@ The HTTP dispatcher runs one inference job at a time, prioritizing live requests
 | GET /v1/jobs/{job_id}/transcript | Both credentials | Completed transcript window |
 | DELETE /v1/jobs/{job_id} | Both credentials | Discard queued or failed job |
 
-See [the transcript contract](docs/TRANSCRIPT-CONTRACT.md). The transcriber token is not an Audiobookshelf user credential. See [the job API](docs/JOB-API.md) for request examples, retry rules and response semantics. Readiness means a configured source, present model files and live dispatcher; it is not a guarantee of upstream connectivity or successful model loading.
+See [the transcript contract](docs/api/TRANSCRIPT-CONTRACT.md). The transcriber token is not an Audiobookshelf user credential. See [the job API](docs/api/JOB-API.md) for request examples, retry rules and response semantics. Readiness means a configured source, present model files and live dispatcher; it is not a guarantee of upstream connectivity or successful model loading.
 
 ## Development
 
@@ -270,14 +270,9 @@ python -m unittest discover -s tests -v
 
 ## Roadmap
 
-1. Headless service foundation, deployment and transcript contract.
-2. Audiobookshelf source authorization, audio identity and bounded audio ingestion.
-3. CPU speech recognition engine and durable revision/profile-aware job cache (implemented); asynchronous incremental transcript API (implemented).
-4. Versioned container publishing and bundled Tiny (implemented; first public release pending), optional model management and streamlined self-hosting installer (next).
-5. Optional FitBaus connection and on-demand Read Along.
-6. GPU acceleration and optional remote workers.
+See the [canonical roadmap](docs/ROADMAP.md) and [documentation index](docs/README.md). The planned consolidation brings the GPU Workbench into this repository while keeping lightweight CPU installations first-class. The current separate Heavy Transcriber remains supported during the transition.
 
-No cloud service, web administration interface or FitBaus installation is required by the transcriber itself. Ordinary playback remains independent of transcription.
+No cloud service or FitBaus installation is required by the transcriber itself. Ordinary playback remains independent of transcription.
 
 ## License
 
@@ -292,15 +287,15 @@ Use HTTPS for untrusted networks. Plain HTTP pairing and bearer traffic are not 
 
 ### Original ebook visuals
 
-See [visual delivery staging](docs/VISUAL-DELIVERY.md) for the operator-only candidate ingestion contract. Staged visuals are not available to playback clients.
+See [visual delivery staging](docs/api/VISUAL-DELIVERY.md) for the operator-only candidate ingestion contract. Authenticated staged-preview retrieval is available; candidate qualification does not prove edition equivalence or playback timing.
 
-### Shared STEM recognition engine (S.2G.7A.1)
+### Shared STEM recognition engine
 
-The model-independent, standard-library-only mathematical recognizer is maintained in `transcriber.stem`. See [Shared STEM engine](docs/STEM-ENGINE.md) for the extraction contract, migration sequence and qualification boundaries. This phase does not activate automatic annotation generation or change staged annotation delivery.
+The model-independent, standard-library-only mathematical recognizer is maintained in `transcriber.stem`. See [Shared STEM engine](docs/architecture/STEM-ENGINE.md) for recognition, scheduling, caching and relevance boundaries. Authorized narration requests can trigger bounded asynchronous annotation generation; staged candidates remain supported.
 
 ### Staged spoken-math annotations (S.2E.1)
 
-Heavy Transcriber notation candidates (fitbaus.notation-annotation-candidate/v1) can be admitted locally using `python -m transcriber stage-notation --token-stdin --candidate-id SHA256` inside the configured server container. The first stdin line is the authorized Audiobookshelf access token; the remaining stdin bytes are the unchanged canonical candidate JSON. Do not pass credentials on the command line. Admission checks the current source manifest, completed matching Large-v3 parent, complete canonical transcript digest, each source-window digest, exact original code-point spans, cue timing, ordered nonoverlapping annotations, supported policies and bounded normalized PNG payloads. The server does not interpret or execute LaTeX or prove mathematical correctness. PNGs are validated structurally, not semantically compared to the equation. No ebook is required. One independent notation candidate per transcript parent; replacement is transactional, reimport/delete cascades, and identical retries reuse the candidate. Limits: 32 candidates, 64 MiB aggregate candidate bytes, 32 MiB individual artifact, 2048 annotations, 16 MiB unique PNG payload per candidate. All qualification flags remain false. The CLI returns a redacted staging acknowledgement. No HTTP retrieval or bike presentation in this slice; those follow in S.2E.2 and S.2E.3.
+Heavy Transcriber notation candidates (fitbaus.notation-annotation-candidate/v1) can be admitted locally using `python -m transcriber stage-notation --token-stdin --candidate-id SHA256` inside the configured server container. The first stdin line is the authorized Audiobookshelf access token; the remaining stdin bytes are the unchanged canonical candidate JSON. Do not pass credentials on the command line. Admission checks the current source manifest, completed matching Large-v3 parent, complete canonical transcript digest, each source-window digest, exact original code-point spans, cue timing, ordered nonoverlapping annotations, supported policies and bounded normalized PNG payloads. The server does not interpret or execute LaTeX or prove mathematical correctness. PNGs are validated structurally, not semantically compared to the equation. No ebook is required. One independent notation candidate per transcript parent; replacement is transactional, reimport/delete cascades, and identical retries reuse the candidate. Limits: 32 candidates, 64 MiB aggregate candidate bytes, 32 MiB individual artifact, 2048 annotations, 16 MiB unique PNG payload per candidate. All qualification flags remain false. The CLI returns a redacted staging acknowledgement. HTTP retrieval is described below; staging alone does not qualify playback.
 
 #### Notation retrieval (S.2E.2)
 

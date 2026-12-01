@@ -1,6 +1,6 @@
 # Optional model management
 
-Tiny is bundled, default and the only live inference model. Qualified Base and Small can prepare books in the background. Base and Small are the only optional models. All three use pinned revisions. Medium and Large-v3 are unsupported.
+Tiny is bundled, default and the only live inference model. Qualified Base and Small can prepare books in the background. Base and Small are the only optional models. All three use pinned revisions. Medium and Large-v3 are not supported for local inference today. Compatible imported Large-v3 transcripts are supported for delivery; local GPU inference is planned in the [roadmap](../ROADMAP.md).
 
 ## Inventory
 
@@ -23,4 +23,4 @@ No audiobook audio or Audiobookshelf credential is sent to the model host. Downl
 
 ## Deferred
 
-Model removal and optional live model activation are not implemented. Automatic hardware qualification and durable background preparation are supported; see [qualification](QUALIFICATION.md) and [background jobs](BACKGROUND-JOBS.md).
+Model removal and optional live model activation are not implemented. Automatic hardware qualification and durable background preparation are supported; see [qualification](../operations/QUALIFICATION.md) and [background jobs](BACKGROUND-JOBS.md).

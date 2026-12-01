@@ -21,9 +21,9 @@ The revision is SHA-256 of compact ASCII JSON with no whitespace:
 
 Each row contains the file inode ID, book-relative offset in milliseconds, duration in milliseconds, size in bytes, modification time in microseconds, and change time in microseconds. Seconds and fractional millisecond file timestamps are rounded half-up to the respective integer unit. Only valid included tracks, contiguous within 1 ms of rounding error, are accepted. The first offset must be zero. Metadata-only title and cover changes do not affect the revision.
 
-This revision fingerprints upstream file metadata, not audio bytes. It detects ordinary file and ordering changes after Audiobookshelf rescans; it cannot guarantee detection of a byte change hidden from the upstream manifest. A content digest may supplement it in a later cache phase.
+This revision fingerprints upstream file metadata, not audio bytes. It detects ordinary file and ordering changes after Audiobookshelf rescans; it cannot guarantee detection of a byte change hidden from the upstream manifest. A content digest can supplement metadata identity in future work; it is not part of this revision algorithm.
 
-The internal ingestion adapter checks authorization and revision before and after copying a track, verifies the expected byte count, and deletes temporary audio when its context closes. Maximum metadata response: 4 MiB; maximum track: 512 MiB; maximum tracks: 1,000. Transfer limits and timeouts bound individual ingestion; a later queue must bound aggregate disk and worker concurrency. No redirects or environment proxies are used.
+The internal ingestion adapter checks authorization and revision before and after copying a track, verifies the expected byte count, and deletes temporary audio when its context closes. Maximum metadata response: 4 MiB; maximum track: 512 MiB; maximum tracks: 1,000. Transfer limits and timeouts bound individual ingestion; the durable queue and worker admission policy bound aggregate work. No redirects or environment proxies are used.
 
 ## Ready window
 
@@ -42,17 +42,17 @@ The internal ingestion adapter checks authorization and revision before and afte
 
 All timing is integer milliseconds from the start of the entire audiobook, regardless of the number of source tracks. Coverage is a half-open interval of at most 300,000 ms. Cues are ordered, non-overlapping, contained within coverage, and half-open. Gaps are valid. A ready window with zero cues means the interval was processed and contained no narration. Missing coverage does not mean silence.
 
-Text is Unicode plain text, not HTML. A cue may contain at most 1,200 characters. The initial model admits up to 5,000 cues per window; the HTTP adapter must impose a serialized response limit before exposing any transcript route.
+Text is Unicode plain text, not HTML. A cue may contain at most 1,200 characters. The contract admits up to 5,000 cues per window; serialized results are independently bounded by the job store.
 
 The renderer selects cues from the current audio position rather than a separate wall clock. Seek and playback speed therefore require no transcript retiming.
 
 ## CPU engine qualification
 
-The initial engine uses pinned Faster-Whisper 1.2.1 and the multilingual tiny model, with CPU INT8 inference, one model worker, configurable CPU threads and voice activity detection. The engine identifier is exposed in capabilities; future cached results must also distinguish model and inference configuration (including requested language).
+The initial engine uses pinned Faster-Whisper 1.2.1 and the multilingual tiny model, with CPU INT8 inference, one model worker, configurable CPU threads and voice activity detection. The engine identifier is exposed in capabilities; cached results distinguish model and inference configuration (including requested language).
 
 Each requested window is intersected with the ordered source tracks. FFmpeg decodes only the requested local slice to 16 kHz mono signed 16-bit PCM. Each slice is transcribed independently and segment timestamps are rebased into absolute book time. Cues are clipped to the window and normalized into non-overlapping intervals. Track rounding gaps of up to one millisecond are allowed. Decoder padding/truncation tolerance is bounded; malformed or substantially short audio fails instead of publishing a ready result. Adjacent windows can cut sentences; overlap-aware stitching is deferred.
 
-Permissions and manifest revision are checked again before returning the complete window. The operator-only CLI is the qualification entry point. The engine does not expose a public synchronous transcription endpoint; durable job processing, cancellation and aggregate resource limits belong to the next phase.
+Permissions and manifest revision are checked again before returning the complete window. The operator-only CLI is the qualification entry point. The engine does not expose a public synchronous transcription endpoint; durable job processing, cancellation and aggregate resource limits are described in the job API and background jobs documentation.
 
 ## Transport
 
