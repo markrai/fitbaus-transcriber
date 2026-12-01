@@ -136,7 +136,7 @@ class NotationDeliveryTests(unittest.TestCase):
         with self.assertRaises(DeliveryError):
             self.stage()
 
-    def test_v11_through_v14_named_symbol_admission(self):
+    def test_v11_through_v15_named_symbol_admission(self):
         row = self.value["annotations"][0]
         row.update(start_ms=2100, end_ms=3000, latex=r"\pi", rule="named_math_symbol",
                    spans=[{"cue_index": 2, "start": 5, "end": 7, "start_ms": 2100,
@@ -146,6 +146,7 @@ class NotationDeliveryTests(unittest.TestCase):
             ("explicit-notation-v11", "explicit-ast-latex-v9", "explicit-narration-v12"),
             ("explicit-notation-v12", "explicit-ast-latex-v10", "explicit-narration-v13"),
             ("explicit-notation-v12", "explicit-ast-latex-v10", "explicit-narration-v14"),
+            ("explicit-notation-v13", "explicit-ast-latex-v11", "explicit-narration-v15"),
         ):
             self.value["policy"].update(recognition=recognition, latex=latex, narration=narration)
             self.assertFalse(self.stage()["reused"])

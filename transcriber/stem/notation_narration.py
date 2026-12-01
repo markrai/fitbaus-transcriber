@@ -8,7 +8,7 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, tokenize_explicit, trig_token
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v14"
+NARRATION_NOTATION_VERSION = "explicit-narration-v15"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -359,6 +359,10 @@ def linked(left, right, left_tokens, right_tokens):
         return False
     last, first = left_tokens[-1], right_tokens[0]
     if starts_continuation(first) or ends_continuation(last):
+        return True
+    if (not lhs.endswith(SENTENCE_END) and len(left_tokens) >= 2
+            and left_tokens[-2].kind is Kind.FUNCTION and left_tokens[-2].value == "log_base"
+            and last.kind is Kind.NUMBER and word(first, "of")):
         return True
     if (not lhs.endswith(SENTENCE_END) and any(integral_marker(t) for t in left_tokens)
             and first.kind is Kind.FUNCTION and first.value == "d_quantity"):
