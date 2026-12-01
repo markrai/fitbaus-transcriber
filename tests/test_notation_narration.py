@@ -15,6 +15,31 @@ class NarrationNotationTests(unittest.TestCase):
             self.assertEqual(source[match.start:match.end], match.source_text)
         return [(match.source_text, match.latex) for match in matches]
 
+    def test_radical_spelling_aliases(self):
+        for separator in (" ", "-", "‐", "‑"):
+            for name, argument, expected in (
+                ("square", "five", r"\sqrt{5}"),
+                ("second", "five", r"\sqrt{5}"),
+                ("cube", "x", r"\sqrt[3]{x}"),
+                ("third", "x", r"\sqrt[3]{x}"),
+                ("fourth", "x", r"\sqrt[4]{x}"),
+            ):
+                phrase = name + separator + "root of " + argument
+                with self.subTest(phrase=phrase):
+                    self.assertEqual(self.pairs("Take the " + phrase + "."), [(phrase, expected)])
+
+    def test_radical_aliases_abstain_on_prose_and_ambiguous_scope(self):
+        for source in (
+            "The third root of a tree was damaged.",
+            "The second root of the problem is unclear.",
+            "The square-rooted plant grew.",
+            "The square-root of x plus y.",
+            "The cube-root of the issue.",
+            "Take the third root of x plus y.",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
     def test_mass_energy_in_ordinary_prose(self):
         for phrase in ("E Equals M C Square", "e equals mc squared", "E=mc²"):
             source = "Einstein's equation " + phrase + " is famous."
