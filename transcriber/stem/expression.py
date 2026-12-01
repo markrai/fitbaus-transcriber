@@ -147,6 +147,12 @@ class Call(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class BasedLog(Expr):
+    base: Number
+    argument: Expr
+
+
+@dataclass(frozen=True, slots=True)
 class Integral(Expr):
     integrand: Expr
     differential: Call | None
@@ -175,7 +181,7 @@ class Relation:
     operators: tuple[RelationOp, ...]
 
 
-Expression = Number | Scientific | Fraction | Symbol | Unary | Binary | Power | Subscript | Call | Integral | Group | Factorial | Postfix
+Expression = Number | Scientific | Fraction | Symbol | Unary | Binary | Power | Subscript | Call | BasedLog | Integral | Group | Factorial | Postfix
 Tree = Expression | Relation
 
 
@@ -201,7 +207,7 @@ def validate(tree: Tree, source: str) -> Validation:
             raise ValueError("Expression complexity limit")
         deepest = max(deepest, depth)
         kind = type(node)
-        if kind not in (Number, Scientific, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, Integral, Group, Factorial, Postfix, Relation):
+        if kind not in (Number, Scientific, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, BasedLog, Integral, Group, Factorial, Postfix, Relation):
             raise ValueError("Unsupported expression node")
         if id(node) in seen:
             raise ValueError("Expression must be a tree without shared nodes")
@@ -259,6 +265,12 @@ def validate(tree: Tree, source: str) -> Validation:
                         or not node.argument.name.isascii() or not node.argument.name.isalpha()):
                     raise ValueError("Unsupported calculus quantity")
             children = (node.argument,)
+        elif kind is BasedLog:
+            if (type(node.base) is not Number or not node.base.value.isascii()
+                    or not node.base.value.isdigit() or len(node.base.value) > 4
+                    or int(node.base.value) < 2):
+                raise ValueError("Unsupported logarithm base")
+            children = (node.base, node.argument)
         elif kind is Integral:
             if parent is not None and type(parent) is not Relation:
                 raise ValueError("Integral must be a complete relation operand")
@@ -297,9 +309,9 @@ def validate(tree: Tree, source: str) -> Validation:
                 raise ValueError("Overlapping or unordered child spans")
             previous_end = child.span.end
 
-        if kind is Integral:
+        if kind in (Integral, BasedLog):
             if not span.start < children[0].span.start or children[-1].span.end != span.end:
-                raise ValueError("Invalid integral span")
+                raise ValueError("Invalid integral or logarithm span")
         elif kind in (Unary, Call):
             if not span.start < children[0].span.start or children[0].span.end != span.end:
                 raise ValueError("Invalid prefix span")
@@ -363,6 +375,8 @@ def structural_key(tree: Tree, source: str) -> tuple:
             return ("subscript", key(node.base), key(node.index))
         if kind is Call:
             return ("call", node.function.value, key(node.argument))
+        if kind is BasedLog:
+            return ("based_log", key(node.base), key(node.argument))
         if kind is Integral:
             return ("integral", key(node.integrand), None if node.differential is None else key(node.differential))
         if kind is Group:

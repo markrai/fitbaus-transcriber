@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 
 from .expression import (
-    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Integral, Number, Power, Scientific,
+    BasedLog, Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Integral, Number, Power, Scientific,
     Postfix, PostfixOp, Relation, RelationOp, Span, Subscript, Symbol, Tree, Unary, UnaryOp, validate,
 )
 from .tokenizer import Form, Kind, POSTFIX_MODIFIERS, tokenize
@@ -386,6 +386,58 @@ class _Parser:
                     raise ParseError("ambiguous_differential_symbol")
         return Call(Span(token.start, argument.span.end), Function.DIFFERENTIAL, argument)
 
+    def explicit_log_start(self, index):
+        if index >= len(self.tokens):
+            return False
+        token = self.tokens[index]
+        if token.kind is not Kind.FUNCTION or token.value not in ("log", "ln", "exp", "log_base"):
+            return False
+        if token.value == "log_base" or token.source_text.lower().split()[-1] == "of":
+            return True
+        return (index + 1 < len(self.tokens)
+                and (self.tokens[index + 1].kind is Kind.WORD and self.tokens[index + 1].value.lower() == "of"
+                     or self.tokens[index + 1].kind is Kind.GROUP and self.tokens[index + 1].value in ("(", "[")))
+
+    def log_boundary(self):
+        return (self.boundary() or (self.is_token(Kind.OPERATOR)
+                and self.peek().value in ("+", "-") and self.explicit_log_start(self.position + 1)))
+
+    def log_argument(self, token, *, based=False):
+        with self.nested():
+            if self.is_token(Kind.GROUP, "(") or self.is_token(Kind.GROUP, "["):
+                return self.group()
+            if self.is_token(Kind.FUNCTION) and self.explicit_log_start(self.position):
+                argument = self.atom()
+            elif self.is_token(Kind.OPERATOR) and self.peek().value in ("+", "-"):
+                sign = self.take()
+                operand = self.scalar()
+                argument = Unary(Span(sign.start, operand.span.end), UnaryOp(sign.value), operand)
+            else:
+                argument = self.scalar()
+                if (token.value in ("log", "ln") and type(argument) is Symbol
+                        and self.is_token(Kind.SYMBOL) and len(argument.name) == 1
+                        and latin_variable(self.peek()) and self.peek().start == argument.span.end):
+                    right = self.scalar()
+                    argument = Binary(span(argument, right), BinaryOp.MULTIPLY, argument, right)
+                elif based and type(argument) is Number and self.is_token(Kind.OPERATOR, "/"):
+                    self.take()
+                    denominator = self.scalar()
+                    if type(denominator) is not Number or not self.boundary():
+                        raise ParseError("ambiguous_log_fraction")
+                    argument = Binary(span(argument, denominator), BinaryOp.DIVIDE, argument, denominator)
+            if not self.log_boundary():
+                raise ParseError("ambiguous_log_argument")
+            return argument
+
+    def based_log(self, token):
+        base = self.scalar()
+        if (type(base) is not Number or not base.value.isascii() or not base.value.isdigit()
+                or len(base.value) > 4 or int(base.value) < 2):
+            raise ParseError("unsupported_log_base")
+        self.require(Kind.SCOPE, "log_argument")
+        argument = self.log_argument(token, based=True)
+        return BasedLog(Span(token.start, argument.span.end), base, argument)
+
     def atom(self):
         if self.explicit_notation and self.is_token(Kind.SCOPE, "quantity"):
             return self.quantity()
@@ -403,6 +455,14 @@ class _Parser:
                 return Call(Span(token.start, variable.end), Function(token.value), argument)
             if self.explicit_notation and token.value == "differential":
                 return self.differential(token)
+            if self.explicit_notation and token.value == "log_base":
+                return self.based_log(token)
+            if (self.explicit_notation and token.value in ("log", "ln", "exp")
+                    and self.explicit_log_start(self.position - 1)):
+                if self.word("of"):
+                    self.take()
+                argument = self.log_argument(token)
+                return Call(Span(token.start, argument.span.end), Function(token.value), argument)
             if self.explicit_notation and token.value in TRIG_FUNCTIONS:
                 if self.is_token(Kind.SCOPE, "trig_argument_separator"):
                     self.take()

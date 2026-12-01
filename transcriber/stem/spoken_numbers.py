@@ -207,6 +207,28 @@ def equation_product(tokens, index):
     return False
 
 
+def normalize_log_tokens(source, tokens):
+    result = []
+    for index, token in enumerate(tokens):
+        if (index >= 2 and token.kind is Kind.WORD and token.value.lower() == "of"
+                and tokens[index - 2].kind is Kind.FUNCTION and tokens[index - 2].value == "log_base"
+                and tokens[index - 1].kind is Kind.NUMBER
+                and horizontal_gap(source, tokens[index - 2], tokens[index - 1])
+                and horizontal_gap(source, tokens[index - 1], token)):
+            result.append(Token(Kind.SCOPE, "log_argument", token.form, token.start, token.end, token.source_text))
+        elif (index >= 2 and token.kind is Kind.WORD and compact_variables(token.source_text)
+              and tokens[index - 2].kind is Kind.FUNCTION and tokens[index - 2].value in ("log", "ln")
+              and tokens[index - 1].kind is Kind.WORD and tokens[index - 1].value.lower() == "of"
+              and horizontal_gap(source, tokens[index - 2], tokens[index - 1])
+              and horizontal_gap(source, tokens[index - 1], token)):
+            result.extend(Token(Kind.SYMBOL, char, Form.SYMBOLIC, token.start + offset,
+                                token.start + offset + 1, char)
+                          for offset, char in enumerate(token.source_text))
+        else:
+            result.append(token)
+    return result
+
+
 def normalize_function_tokens(source, tokens):
     result = []
     i = 0
@@ -434,7 +456,7 @@ def tokenize_explicit(source):
         i = j
     result = []
     cursor = 0
-    for token in normalize_function_tokens(source, expand_compact_products(source, normalize_calculus_tokens(source, merged))):
+    for token in normalize_log_tokens(source, normalize_function_tokens(source, expand_compact_products(source, normalize_calculus_tokens(source, merged)))):
         if token.start > cursor:
             result.append(Token(Kind.WHITESPACE, source[cursor:token.start], Form.RAW,
                                 cursor, token.start, source[cursor:token.start]))
