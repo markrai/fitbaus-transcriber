@@ -211,7 +211,7 @@ def validate(tree: Tree, source: str) -> Validation:
                 or not 0 <= span.start < span.end <= len(source)
                 or not source[span.start:span.end].strip()):
             raise ValueError("Invalid expression span")
-        if parent is not None and not parent.start <= span.start < span.end <= parent.end:
+        if parent is not None and not parent.span.start <= span.start < span.end <= parent.span.end:
             raise ValueError("Child span outside parent")
 
         children = ()
@@ -292,7 +292,7 @@ def validate(tree: Tree, source: str) -> Validation:
 
         previous_end = span.start
         for child in children:
-            visit(child, depth + 1, span)
+            visit(child, depth + 1, node)
             if child.span.start < previous_end:
                 raise ValueError("Overlapping or unordered child spans")
             previous_end = child.span.end
