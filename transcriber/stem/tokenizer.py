@@ -183,6 +183,8 @@ _EXPANDED_PHRASES = {
        for separator in (" ", "-", "‐", "‑")},
     "integral of": (Kind.FUNCTION, "integral"),
     "integral of the": (Kind.FUNCTION, "integral"),
+    "the integral of": (Kind.FUNCTION, "integral"),
+    "the integral of the": (Kind.FUNCTION, "integral"),
     "asterisk": (Kind.SYMBOL, "asterisk"),
     "exp": (Kind.FUNCTION, "exp"),
     "exponential of": (Kind.FUNCTION, "exp"),

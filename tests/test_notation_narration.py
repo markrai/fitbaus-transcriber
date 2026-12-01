@@ -152,11 +152,11 @@ class NarrationNotationTests(unittest.TestCase):
 
     def test_indefinite_integral_narration(self):
         for source, phrase, latex in (
-            ("Take the integral of x squared dx.", "integral of x squared dx", r"\int x^{2}\,dx"),
-            ("The integral of dx over x.", "integral of dx over x", r"\int\frac{dx}{x}"),
+            ("Take the integral of x squared dx.", "the integral of x squared dx", r"\int x^{2}\,dx"),
+            ("The integral of dx over x.", "The integral of dx over x", r"\int\frac{dx}{x}"),
             ("Consider the integral of the square root of the quantity 1 plus x squared, dx.",
-             "integral of the square root of the quantity 1 plus x squared, dx", r"\int\sqrt{1+x^{2}}\,dx"),
-            ("Take the integral of x to the power of m dx.", "integral of x to the power of m dx", r"\int x^{m}\,dx"),
+             "the integral of the square root of the quantity 1 plus x squared, dx", r"\int\sqrt{1+x^{2}}\,dx"),
+            ("Take the integral of x to the power of m dx.", "the integral of x to the power of m dx", r"\int x^{m}\,dx"),
         ):
             with self.subTest(source=source):
                 self.assertEqual(self.pairs(source), [(phrase, latex)])
@@ -376,11 +376,11 @@ class CueNotationTests(unittest.TestCase):
         return result.matches
 
     def test_integral_cue_provenance(self):
-        matches = self.matches("The integral of y dx", "equals integral of dx over x.")
+        matches = self.matches("The integral of y dx", "equals the integral of dx over x.")
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0].latex, r"\int y\,dx=\int\frac{dx}{x}")
         self.assertEqual([part.source_text for part in matches[0].spans],
-                         ["integral of y dx", "equals integral of dx over x"])
+                         ["The integral of y dx", "equals the integral of dx over x"])
         matches = self.matches("Take the integral of x squared,", "dx.")
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0].latex, r"\int x^{2}\,dx")

@@ -25,20 +25,17 @@ class ExplicitNotationTests(unittest.TestCase):
             ("integral of dx over x", r"\int\frac{dx}{x}"),
             ("integral of the square root of the quantity 1 plus x squared, dx", r"\int\sqrt{1+x^{2}}\,dx"),
             ("integral of x to the power of m dx", r"\int x^{m}\,dx"),
-            ("integral of y dx equals the integral of dx over x", None),
+            ("integral of y dx equals the integral of dx over x", r"\int y\,dx=\int\frac{dx}{x}"),
             ("integral of y dx equals integral of dx over x", r"\int y\,dx=\int\frac{dx}{x}"),
             ("integral of x squared dx equals one-third x cubed plus C", r"\int x^{2}\,dx=\frac{1}{3}x^{3}+C"),
         ):
             with self.subTest(source=source):
                 result = recognize_explicit(source)
-                if latex is None:
-                    self.assertIsNone(result)
-                else:
-                    self.assertIsNotNone(result)
-                    self.assertEqual(result.latex(), latex)
-                    self.assertEqual(result.source_text, source)
-                    self.assertEqual(result.tree.span, Span(0, len(source)))
-                    validate(result.tree, source)
+                self.assertIsNotNone(result)
+                self.assertEqual(result.latex(), latex)
+                self.assertEqual(result.source_text, source)
+                self.assertEqual(result.tree.span, Span(0, len(source)))
+                validate(result.tree, source)
 
     def test_integrals_abstain_on_missing_or_ambiguous_scope(self):
         for source in ("integral of x squared", "integral of dx", "integral of the problem",
