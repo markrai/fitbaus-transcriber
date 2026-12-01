@@ -21,6 +21,7 @@ Start with [ROADMAP.md](ROADMAP.md), the single active roadmap and consolidation
 ## Architecture
 
 - [Shared STEM engine](architecture/STEM-ENGINE.md)
+- [Authoritative transcript selection and retention](architecture/TRANSCRIPT-SELECTION.md)
 
 ## Operations
 
