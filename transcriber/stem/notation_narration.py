@@ -196,6 +196,11 @@ def prose_collision(run, before, after):
             t.form is Form.SPOKEN for t in run
         ):
             return True
+    if any(integral_marker(t) for t in run) and after is not None:
+        if after.kind is Kind.WORD and after.value.lower() in ("constant", "with", "from", "to", "evaluated"):
+            return True
+        if after.start == last.end and after.kind is Kind.WORD:
+            return True
     if before is not None and first.kind is Kind.SYMBOL and first.value in ("a", "A", "I"):
         if len(run) > 1 and run[1].kind in (Kind.SYMBOL, Kind.NUMBER):
             return True
