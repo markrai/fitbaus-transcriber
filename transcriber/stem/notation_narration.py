@@ -8,7 +8,7 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, tokenize_explicit, trig_token
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v13"
+NARRATION_NOTATION_VERSION = "explicit-narration-v14"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -380,8 +380,16 @@ def linked(left, right, left_tokens, right_tokens):
     boundary = len(lhs)
     if any(m.start() < boundary < m.end() for m in MASS_SPLIT.finditer(joined)):
         return True
-    return any(t.start < boundary < t.end and t.kind in MATH_KINDS
-               for t in significant(joined))
+    for token in significant(joined):
+        if not (token.start < boundary < token.end and token.kind in MATH_KINDS):
+            continue
+        if integral_marker(token) and any(
+                t.end <= token.start and t.kind in (Kind.RELATION, Kind.OPERATOR, Kind.POWER,
+                                                    Kind.POWER_HINT, Kind.EXPONENT, Kind.FUNCTION)
+                for t in left_tokens):
+            continue
+        return True
+    return False
 
 
 def join_source(cues):
@@ -445,6 +453,11 @@ def incomplete_following_cue(match, cue, next_cue):
         following = significant(next_cue.text)
         if following and starts_continuation(following[0]):
             return True
+        if following and following[0].kind is Kind.FUNCTION and following[0].value == "d_quantity":
+            parts = significant(source)
+            if (len(parts) == 2 and parts[0].kind is Kind.OPERATOR
+                    and parts[0].value in ("+", "-") and parts[1].kind is Kind.SYMBOL):
+                return True
         if incomplete_suffix(significant(source), next_cue.text):
             return True
         if cue.text.rstrip().endswith(",") and incomplete_suffix(significant(source), ", " + next_cue.text):

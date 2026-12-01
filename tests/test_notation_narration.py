@@ -375,6 +375,32 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
 
+    def test_split_integral_marker_does_not_swallow_preceding_equations(self):
+        matches = self.matches(
+            "Rewrite p equals one half times the",
+            "quantity a plus b, q equals one half times the quantity a minus b, then take the integral",
+            "of S dT equals the integral of one-fourth times the quantity U plus V d the quantity",
+            "U minus V, which equals one-fourth times the integral U dU minus U dV plus V dU minus V",
+            "dv. Continue.",
+        )
+        self.assertEqual([m.latex for m in matches],
+                         [r"p=\frac{1}{2}\times\left(a+b\right)",
+                          r"q=\frac{1}{2}\times\left(a-b\right)"])
+        self.assertEqual([s.cue_index for s in matches[0].spans], [0, 1])
+        self.assertEqual([s.cue_index for s in matches[1].spans], [1])
+
+    def test_split_integral_marker_without_prior_expression_still_joins(self):
+        matches = self.matches("Take the integral", "of x squared dx.")
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].latex, r"\int x^{2}\,dx")
+        self.assertEqual([s.source_text for s in matches[0].spans],
+                         ["the integral", "of x squared dx"])
+
+    def test_signed_symbol_followed_by_differential_is_incomplete(self):
+        self.assertEqual(self.matches("Consider minus V", "dv."), ())
+        matches = self.matches("Consider minus V.", "dv.")
+        self.assertEqual([m.latex for m in matches], ["-V"])
+
     def test_integral_cue_provenance(self):
         matches = self.matches("The integral of y dx", "equals the integral of dx over x.")
         self.assertEqual(len(matches), 1)
