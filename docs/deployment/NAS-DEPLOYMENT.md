@@ -29,7 +29,7 @@ Allow several GiB of free storage for the image, databases, optional models, tem
 
 ## Portainer (Docker Standalone)
 
-Use the existing [compose.release.yaml](../compose.release.yaml). This is the same stack used by the guided installer, without a separate Portainer-specific implementation.
+Use the existing [compose.release.yaml](../../compose.release.yaml). This is the same stack used by the guided installer, without a separate Portainer-specific implementation.
 
 1. Select the Docker Standalone environment in Portainer. Open Stacks and add a stack named `fitbaus-transcriber` (or another unique name you will keep).
 2. Paste the release Compose file into the web editor, or upload it. In the environment-variable section set the following entries individually or load a private local environment file:
@@ -50,7 +50,7 @@ For the interface, see [Portainer: Add a new stack](https://docs.portainer.io/us
 
 ## Synology Container Manager
 
-Use [compose.nas.yaml](../compose.nas.yaml) from the release. It contains literal values so the project does not depend on GUI support for .env substitution.
+Use [compose.nas.yaml](../../compose.nas.yaml) from the release. It contains literal values so the project does not depend on GUI support for .env substitution.
 
 1. In DSM, install/open Container Manager on a supported x86-64 NAS. Create a private project folder on a local volume.
 2. Open Project and create a new project. Choose its name and the project folder. Paste or upload the NAS Compose file. Replace the image tag, operator token and Audiobookshelf URL placeholders, and replace the loopback IP in the quoted port mapping with the NAS private IPv4 address for direct LAN access. Keep the source ID and volume name stable. Do not enable a public web portal.
@@ -60,7 +60,7 @@ See [Synology Container Manager: Project](https://kb.synology.com/en-global/DSM/
 
 ## UGREEN UGOS Pro
 
-Use the same [compose.nas.yaml](../compose.nas.yaml) from the release.
+Use the same [compose.nas.yaml](../../compose.nas.yaml) from the release.
 
 1. Install/open Docker from the NAS App Center on a supported x86-64 model.
 2. Open Docker, then Project, and create a named project in a private location. Paste the NAS Compose file and replace the image tag, operator token, source URL and bind IP as above. Keep the source ID and volume name unchanged.
