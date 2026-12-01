@@ -8,14 +8,14 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, tokenize_explicit, trig_token
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v11"
+NARRATION_NOTATION_VERSION = "explicit-narration-v12"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
 MAX_JOIN_CHARS = 3602
 
 MATH_KINDS = frozenset({
-    Kind.NUMBER, Kind.FRACTION, Kind.NUMERIC_INVALID, Kind.SYMBOL, Kind.OPERATOR, Kind.RELATION, Kind.POWER,
+    Kind.NUMBER, Kind.FRACTION, Kind.SCIENTIFIC, Kind.NUMERIC_INVALID, Kind.SYMBOL, Kind.OPERATOR, Kind.RELATION, Kind.POWER,
     Kind.POWER_HINT, Kind.EXPONENT, Kind.SUBSCRIPT, Kind.FUNCTION,
     Kind.GROUP, Kind.SCOPE, Kind.MODIFIER,
 })
@@ -151,6 +151,11 @@ def punctuation_continuation(tokens, first, last):
 
 def prose_collision(run, before, after):
     first, last = run[0], run[-1]
+    if any(t.kind is Kind.SCIENTIFIC for t in run):
+        if before is not None and before.value.lower() in ("model", "version", "serial", "code", "part"):
+            return True
+        if after is not None and after.start == last.end and after.kind is Kind.WORD:
+            return True
     if (before is not None and before.kind is Kind.UNKNOWN
             or after is not None and after.kind is Kind.UNKNOWN):
         return True
@@ -171,11 +176,11 @@ def prose_collision(run, before, after):
         tail = after.value.lower()
         if tail in PARTIAL_WORDS or tail in NUMERIC_TAIL_WORDS:
             return True
-        if tail == "of" and last.kind in (Kind.NUMBER, Kind.FRACTION):
+        if tail == "of" and last.kind in (Kind.NUMBER, Kind.FRACTION, Kind.SCIENTIFIC):
             return True
         if last.kind is Kind.FRACTION and compact_variables(after.source_text):
             return True
-        if last.kind in (Kind.NUMBER, Kind.FRACTION) and after.start == last.end:
+        if last.kind in (Kind.NUMBER, Kind.FRACTION, Kind.SCIENTIFIC) and after.start == last.end:
             return True
         if word(last, "square") and tail in ("meter", "meters", "metre", "metres", "feet", "foot", "inch", "inches", "mile", "miles", "centimeter", "centimeters", "kilometer", "kilometers"):
             return True
@@ -306,14 +311,14 @@ def recognize_narration(source: str) -> tuple[NarrationNotation, ...]:
         start, end = run[0].start, run[-1].end
         numeric_punctuation = (after is not None and after.source_text in (",", ".", ":")
                                and last < len(tokens) - 1 and tokens[last + 1].kind is Kind.NUMBER
-                               and run[-1].kind is Kind.NUMBER and after.start == end
+                               and run[-1].kind in (Kind.NUMBER, Kind.SCIENTIFIC) and after.start == end
                                and (after.source_text in (",", ":") or after.end == tokens[last + 1].start))
         numeric_suffix = (first >= 2 and before is not None and before.source_text in (",", ".", ":")
                           and tokens[first - 2].kind is Kind.NUMBER and tokens[first - 2].end == before.start
-                          and run[0].kind is Kind.NUMBER
+                          and run[0].kind in (Kind.NUMBER, Kind.SCIENTIFIC)
                           and (before.source_text in (",", ":") or before.end == start))
         numeric_unit = (after is not None and after.source_text in ("%", "‰", "‱")
-                        and run[-1].kind in (Kind.NUMBER, Kind.FRACTION))
+                        and run[-1].kind in (Kind.NUMBER, Kind.FRACTION, Kind.SCIENTIFIC))
         if (end - start <= MAX_PARSE_CHARS and not (numeric_punctuation or numeric_suffix or numeric_unit)
                 and not incomplete_boundary(source, tokens, first, last)
                 and not punctuation_continuation(tokens, first, last)
@@ -345,7 +350,7 @@ def linked(left, right, left_tokens, right_tokens):
         tail = left_tokens[:-1] if last.source_text == "," else left_tokens
         if compact_tail(tail) and any(t.kind is Kind.RELATION for t in tail):
             return True
-    if (last.kind in (Kind.NUMBER, Kind.FRACTION, Kind.NUMERIC_INVALID)
+    if (last.kind in (Kind.NUMBER, Kind.FRACTION, Kind.SCIENTIFIC, Kind.NUMERIC_INVALID)
             and first.source_text.lower() in NUMERIC_TAIL_WORDS):
         return True
     if MASS_PREFIX.search(lhs) and MASS_C.match(rhs):

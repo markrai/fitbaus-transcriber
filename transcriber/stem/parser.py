@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 
 from .expression import (
-    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Number, Power,
+    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Number, Power, Scientific,
     Postfix, PostfixOp, Relation, RelationOp, Span, Subscript, Symbol, Tree, Unary, UnaryOp, validate,
 )
 from .tokenizer import Form, Kind, POSTFIX_MODIFIERS, tokenize
@@ -163,7 +163,11 @@ class _Parser:
         return self.power()
 
     def power(self):
+        base_position = self.position
         base = self.atom()
+        if type(base) is Scientific and (self.is_token(Kind.POWER) or self.is_token(Kind.POWER_HINT)
+                or self.is_token(Kind.EXPONENT) or self.word("factorial") or self.is_token(Kind.PUNCTUATION, "!")):
+            raise ParseError("scientific_literal_requires_grouping")
         if self.is_token(Kind.SUBSCRIPT) or self.is_token(Kind.SCOPE, "subscript"):
             if type(base) is not Symbol:
                 raise ParseError("unsupported_subscript_base")
@@ -192,12 +196,18 @@ class _Parser:
                          Number(token_span(exponent), exponent.value))
         if self.is_token(Kind.POWER) or self.is_token(Kind.POWER_HINT):
             marker = self.take()
+            coefficient = (base_position >= 2
+                           and self.tokens[base_position - 2].kind is Kind.NUMBER
+                           and self.tokens[base_position - 1].kind is Kind.OPERATOR
+                           and self.tokens[base_position - 1].value == "*")
+            ten_product = (self.explicit_notation and type(base) is Number and base.value == "10"
+                           and coefficient and marker.kind is Kind.POWER_HINT)
             with self.nested():
-                exponent = self.exponent(marker)
+                exponent = self.exponent(marker, ten_product=ten_product)
             return Power(span(base, exponent), base, exponent)
         return base
 
-    def exponent(self, marker):
+    def exponent(self, marker, *, ten_product=False):
         if marker.form is Form.SYMBOLIC:
             return self.unary()
         if self.is_token(Kind.GROUP, "(") or self.is_token(Kind.GROUP, "["):
@@ -208,7 +218,7 @@ class _Parser:
             ending = self.require(Kind.SCOPE, "end_exponent")
             return Group(Span(opening.start, ending.end), operand)
         if self.explicit_notation:
-            return self.spoken_exponent()
+            return self.spoken_exponent(ten_product=ten_product)
         token = self.peek()
         if (token is not None and token.kind == Kind.WORD
                 and token.value.lower() in ORDINAL_POWERS):
@@ -228,7 +238,7 @@ class _Parser:
             raise ParseError("ambiguous_spoken_exponent")
         return exponent
 
-    def spoken_exponent(self):
+    def spoken_exponent(self, *, ten_product=False):
         sign = None
         if self.is_token(Kind.OPERATOR) and self.peek().value in ("+", "-"):
             sign = self.take()
@@ -252,7 +262,7 @@ class _Parser:
         if self.word("power"):
             ending = self.take()
             exponent = Group(Span(exponent.span.start, ending.end), exponent)
-        elif divided or (symbolic_ordinal or ordinal and sign is None) or not self.boundary():
+        elif divided or (symbolic_ordinal or ordinal and sign is None and not ten_product) or not self.boundary():
             raise ParseError("ambiguous_spoken_exponent")
         if sign is not None:
             exponent = Unary(Span(sign.start, exponent.span.end), UnaryOp(sign.value), exponent)
@@ -296,6 +306,9 @@ class _Parser:
         token = self.take()
         if token.kind == Kind.NUMBER:
             return Number(token_span(token), token.value)
+        if self.explicit_notation and token.kind is Kind.SCIENTIFIC:
+            mantissa, exponent = token.value.split("e")
+            return Scientific(token_span(token), mantissa, int(exponent))
         if self.explicit_notation and token.kind is Kind.FRACTION:
             numerator, denominator = token.value.split("/")
             return Fraction(token_span(token), int(numerator), int(denominator))

@@ -1,12 +1,12 @@
 from .latex_validation import validate_latex
 from .expression import (
-    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Number, Power,
+    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Number, Power, Scientific,
     Postfix, PostfixOp, Relation, RelationOp, Subscript, Symbol, Tree, Unary, UnaryOp, validate,
 )
 from .tokenizer import GREEK
 from .spoken_numbers import TRIG_FUNCTIONS, CALCULUS_QUANTITIES
 
-LATEX_VERSION = "explicit-ast-latex-v8"
+LATEX_VERSION = "explicit-ast-latex-v9"
 
 LOWER_GREEK = {name: "\\" + name for name in GREEK if name != "omicron"}
 LOWER_GREEK["omicron"] = "o"
@@ -65,6 +65,8 @@ def precedence(node):
         return 1 if node.op in (
             BinaryOp.ADD, BinaryOp.SUBTRACT, BinaryOp.PLUS_MINUS, BinaryOp.MINUS_PLUS
         ) else 2
+    if type(node) is Scientific:
+        return 2
     if type(node) is Unary:
         return 3
     if type(node) is Power:
@@ -86,6 +88,8 @@ def to_latex(tree: Tree, source: str) -> str:
         kind = type(node)
         if kind is Number:
             return node.value
+        if kind is Scientific:
+            return node.mantissa + r"\times10^{" + str(node.exponent) + "}"
         if kind is Fraction:
             return r"\frac{" + str(node.numerator) + "}{" + str(node.denominator) + "}"
         if kind is Symbol:
