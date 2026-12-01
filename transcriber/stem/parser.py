@@ -393,6 +393,8 @@ class _Parser:
             return self.group()
         if self.is_token(Kind.FUNCTION):
             token = self.take()
+            if token.value == "integral":
+                raise ParseError("integral_requires_complete_operand")
             if self.explicit_notation and token.value in CALCULUS_QUANTITIES:
                 variable = self.require(Kind.SYMBOL)
                 if not latin_variable(variable):
