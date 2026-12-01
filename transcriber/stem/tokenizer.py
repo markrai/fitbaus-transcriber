@@ -11,6 +11,7 @@ MAX_TOKENS = 8192
 class Kind(str, Enum):
     NUMBER = "number"
     FRACTION = "fraction"
+    SCIENTIFIC = "scientific"
     NUMERIC_INVALID = "numeric_invalid"
     SYMBOL = "symbol"
     WORD = "word"

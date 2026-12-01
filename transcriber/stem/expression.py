@@ -99,6 +99,12 @@ class Number(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class Scientific(Expr):
+    mantissa: str
+    exponent: int
+
+
+@dataclass(frozen=True, slots=True)
 class Fraction(Expr):
     numerator: int
     denominator: int
@@ -163,7 +169,7 @@ class Relation:
     operators: tuple[RelationOp, ...]
 
 
-Expression = Number | Fraction | Symbol | Unary | Binary | Power | Subscript | Call | Group | Factorial | Postfix
+Expression = Number | Scientific | Fraction | Symbol | Unary | Binary | Power | Subscript | Call | Group | Factorial | Postfix
 Tree = Expression | Relation
 
 
@@ -189,7 +195,7 @@ def validate(tree: Tree, source: str) -> Validation:
             raise ValueError("Expression complexity limit")
         deepest = max(deepest, depth)
         kind = type(node)
-        if kind not in (Number, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, Group, Factorial, Postfix, Relation):
+        if kind not in (Number, Scientific, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, Group, Factorial, Postfix, Relation):
             raise ValueError("Unsupported expression node")
         if id(node) in seen:
             raise ValueError("Expression must be a tree without shared nodes")
@@ -207,6 +213,11 @@ def validate(tree: Tree, source: str) -> Validation:
             if (not isinstance(node.value, str) or len(node.value) > MAX_NUMBER_CHARS
                     or not NUMBER_PATTERN.fullmatch(node.value)):
                 raise ValueError("Unsupported number")
+        elif kind is Scientific:
+            if (not isinstance(node.mantissa, str) or len(node.mantissa) > MAX_NUMBER_CHARS
+                    or not NUMBER_PATTERN.fullmatch(node.mantissa)
+                    or type(node.exponent) is not int or not -999 <= node.exponent <= 999):
+                raise ValueError("Unsupported scientific literal")
         elif kind is Fraction:
             if (type(node.numerator) is not int or not 1 <= node.numerator <= 9999
                     or type(node.denominator) is not int
@@ -309,6 +320,11 @@ def structural_key(tree: Tree, source: str) -> tuple:
         kind = type(node)
         if kind is Number:
             return ("number", node.value)
+        if kind is Scientific:
+            exponent = ("number", str(abs(node.exponent)))
+            if node.exponent < 0:
+                exponent = ("unary", "-", exponent)
+            return ("binary", "*", ("number", node.mantissa), ("power", ("number", "10"), exponent))
         if kind is Fraction:
             return ("binary", "/", ("number", str(node.numerator)), ("number", str(node.denominator)))
         if kind is Symbol:

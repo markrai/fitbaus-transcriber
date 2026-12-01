@@ -7,7 +7,7 @@ from .parser import MAX_PARSE_CHARS, ParseError, parse_tokens
 from .tokenizer import Form, GREEK, Kind, POSTFIX_MODIFIERS, Token
 from .spoken_numbers import CALCULUS_QUANTITIES, tokenize_explicit
 
-NOTATION_VERSION = "explicit-notation-v10"
+NOTATION_VERSION = "explicit-notation-v11"
 NAMED_SYMBOL_RULE = "named_math_symbol"
 NAMED_SYMBOLS = frozenset(GREEK) | frozenset(name.capitalize() for name in GREEK) | {"hbar"}
 
@@ -19,7 +19,7 @@ MASS_ENERGY = re.compile(
 MASS_ENERGY_MARKER = "mass_energy_recitation"
 EXPLICIT_MARKERS = frozenset({
     Kind.RELATION, Kind.OPERATOR, Kind.EXPONENT, Kind.POWER, Kind.POWER_HINT,
-    Kind.SUBSCRIPT, Kind.FUNCTION, Kind.FRACTION,
+    Kind.SUBSCRIPT, Kind.FUNCTION, Kind.FRACTION, Kind.SCIENTIFIC,
 })
 
 

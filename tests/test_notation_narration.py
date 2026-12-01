@@ -150,6 +150,25 @@ class NarrationNotationTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(self.pairs(source), [])
 
+    def test_scientific_literals_and_spoken_ten_products(self):
+        for source, phrase, latex in (
+            ("The result is 1.602e-19.", "1.602e-19", r"1.602\times10^{-19}"),
+            ("We have x equals 1e-3.", "x equals 1e-3", r"x=1\times10^{-3}"),
+            ("Use 2.5E+6.", "2.5E+6", r"2.5\times10^{6}"),
+            ("Consider three times ten to the eighth.", "three times ten to the eighth", r"3\times10^{8}"),
+            ("Use six point two times ten to the negative fifth.", "six point two times ten to the negative fifth", r"6.2\times10^{-5}"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [(phrase, latex)])
+        for source in ("Model 1E-3 was discontinued.", "Version 2.5e3 is available.",
+                       "We have x equals 1e-3kg.", "We have x equals 1e--3.",
+                       "We have x equals 1e-3.5.", "We have x equals 1e-1000.",
+                       "We have x equals 1,000e-3.", "We have x equals 1e-3%.",
+                       "We have x equals 1e-3,000.", "We have x equals 1e-.",
+                       "We have x equals 1E3.", "We have x to the fifth."):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
     def test_numeric_phrases_are_atomic(self):
         for source, phrase, latex in (
             ("We have pi equals three point one four.", "pi equals three point one four", r"\pi=3.14"),
@@ -167,7 +186,7 @@ class NarrationNotationTests(unittest.TestCase):
                        "We have x equals one percent.", "We have x equals a hundred.",
                        "We have x equals 1,00.", "We have x equals 1, 000.",
                        "We have x equals 3.14.15.", "We have x equals one and 1/2.",
-                       "We have x equals 1e-3.", "We have x equals 1E3.",
+                       "We have x equals 1E3.",
                        "We have x equals 1%.", "We have x equals 1:2.",
                        "We have x equals 1, 000 plus y.", "We walked one hundred miles.",
                        "One half of the audience left.", "Three quarters of the book remained.",
@@ -337,6 +356,17 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_scientific_notation_preserves_cue_provenance(self):
+        matches = self.matches("The result is x equals", "1.602e-19.")
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].latex, r"x=1.602\times10^{-19}")
+        self.assertEqual([span.source_text for span in matches[0].spans],
+                         ["x equals", "1.602e-19"])
+        self.assertEqual((matches[0].start_ms, matches[0].end_ms), (0, 2100))
+        matches = self.matches("Use three times ten to the", "eighth.")
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].latex, r"3\times10^{8}")
 
     def test_hyphenated_root_across_cues_preserves_source_spans(self):
         matches = self.matches("Take the cube-root", "of x.")

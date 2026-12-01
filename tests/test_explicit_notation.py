@@ -19,6 +19,33 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_scientific_literals_and_explicit_ten_products(self):
+        for source, symbolic, latex in (
+            ("1.602e-19", "1.602*10^-19", r"1.602\times10^{-19}"),
+            ("2.5E+6", "2.5*10^6", r"2.5\times10^{6}"),
+            ("1e−3", "1*10^-3", r"1\times10^{-3}"),
+            ("1.2e3", "1.2*10^3", r"1.2\times10^{3}"),
+            ("x equals 1e-3", "x=1*10^-3", r"x=1\times10^{-3}"),
+            ("three times ten to the eighth", "3*10^8", r"3\times10^{8}"),
+            ("six point two times ten to the negative fifth", "6.2*10^-5", r"6.2\times10^{-5}"),
+            ("ten to the power of minus three", "10^-3", "10^{-3}"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.assert_expression(source, symbolic).latex(), latex)
+        fraction = recognize_explicit("x to the negative one half")
+        self.assertIsNotNone(fraction)
+        self.assertEqual(fraction.latex(), r"x^{-\frac{1}{2}}")
+
+    def test_scientific_literals_abstain_on_malformed_and_ambiguous_forms(self):
+        for source in ("x equals 1E3", "x equals 1e-", "x equals 1e--3",
+                       "x equals 1e-3.5", "x equals 1e-3kg", "x equals 1e-3e4",
+                       "x equals 1e-1000", "x equals 1,000e-3", "x equals 1e-3x",
+                       "1e-3 squared", "x to the fifth", "ten to the eighth",
+                       "three times ten to the eighth plus two"):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+        self.assertEqual(key("1.602e-19"), key("1.602*e-19"))
+
     def test_radical_aliases_preserve_structural_identity(self):
         for alias, canonical in (("second root of five", "square root of five"),
                                  ("third-root of x", "cube root of x"),

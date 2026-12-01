@@ -28,7 +28,8 @@ DIGITS = re.compile(r"[0-9]+")
 DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 MAX_INTEGER = 999999999999999
 MAX_DECIMAL_DIGITS = 32
-SCIENTIFIC = re.compile(r"[eE][+-]?[0-9]+(?![\w.])")
+SCIENTIFIC = re.compile(r"[eE](?:[+\-−]+(?:[0-9]+(?:\.[0-9]+)*[\w]*)?|[0-9]+(?:\.[0-9]+)*[\w]*)")
+SCIENTIFIC_EXPONENT = re.compile(r"[eE]([+\-−]?)([0-9]{1,3})")
 
 
 def unit(word):
@@ -339,8 +340,15 @@ def tokenize_explicit(source):
                     j += 1
                 if significant[j - 1].end == end:
                     literal = source[first.start:end]
-                    merged.append(Token(Kind.NUMERIC_INVALID, literal, Form.SYMBOLIC,
-                                        first.start, end, literal))
+                    exponent = SCIENTIFIC_EXPONENT.fullmatch(scientific.group())
+                    if (exponent is not None and len(first.value) <= 64
+                            and (exponent.group(1) or "." in first.value)):
+                        sign, digits = exponent.groups()
+                        power = -int(digits) if sign in ("-", "−") else int(digits)
+                        kind, value = Kind.SCIENTIFIC, first.value + "e" + str(power)
+                    else:
+                        kind, value = Kind.NUMERIC_INVALID, literal
+                    merged.append(Token(kind, value, Form.SYMBOLIC, first.start, end, literal))
                     i = j
                     continue
                 j = i + 1
@@ -356,6 +364,13 @@ def tokenize_explicit(source):
             literal = source[first.start:end]
             kind, value = ((Kind.NUMBER, literal.replace(",", "")) if GROUPED.fullmatch(literal)
                            else (Kind.NUMERIC_INVALID, literal))
+            scientific = SCIENTIFIC.match(source, end)
+            if scientific is not None:
+                end = scientific.end()
+                while j < len(significant) and significant[j].end <= end:
+                    j += 1
+                literal = source[first.start:end]
+                kind, value = Kind.NUMERIC_INVALID, literal
             merged.append(Token(kind, value, Form.SYMBOLIC, first.start, end, literal))
             i = j
             continue

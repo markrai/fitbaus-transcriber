@@ -80,6 +80,7 @@ class ExplicitNotationLatexTests(unittest.TestCase):
             ("x equals one-half plus two thirds", r"x=\frac{1}{2}+\frac{2}{3}"),
             ("two fifths", r"\frac{2}{5}"),
             ("ten to the minus twenty-three", "10^{-23}"),
+            ("x equals 1e-3", r"x=1\times10^{-3}"),
             ("forty-five degrees", r"45^{\circ}"),
             ("twenty five pi", r"25\pi"),
         ):
@@ -94,7 +95,7 @@ class ExplicitNotationLatexTests(unittest.TestCase):
                        "x equals two hundred hundred", "x equals one thousand million",
                        "x equals two three", "x equals 1,00", "x equals 3.14.15",
                        "x equals one percent", "x equals one half of y",
-                       "x equals one and 1/2", "x equals 1e-3", "x equals 1E3", "x equals 1%"):
+                       "x equals one and 1/2", "x equals 1E3", "x equals 1%"):
             self.assertIsNone(recognize_explicit(source), source)
 
     def test_complete_fractional_coefficients_and_compact_products(self):
