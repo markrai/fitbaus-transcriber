@@ -28,7 +28,8 @@ Finish the bounded STEM milestone while making consolidation-compatible choices,
 | S.2I.2 | Recognition parity pass | Heavy PRs #88–90; Measurement: 7,000 cues, 112 windows, 678/678 unchanged, zero additions/removals/changes. Renderer lock hash differs; strict PNG equivalence deferred to consolidation. Semantic accuracy and playback not evaluated. |
 | S.2I.3 | Recognition parity pass | Transcriber #81, CI #658; Heavy #91, local 8/8 pass. Measurement 678/678 unchanged over 7,000 cues and 112 windows. No observed coverage increase, no render/playback qualification. |
 | S.2I.4A | Development audit complete | Heavy #92, local CI pass. Measurement 329 construct markers, 323 uncovered, 80 sampled cases; keyword occurrences are not missed-formula counts. Review favors integrals first. |
-| S.2I.4B.1 | Implementation / qualification | Indefinite integrals with explicit differential placement and complete relation operands. CI and retained comparison pending. |
+| S.2I.4B.1 | Corpus review, correction pending | Transcriber #82 CI #669 passed; Heavy #93 local core 8/8. Measurement: 691 vs 678, 16 faithful additions, 675 unchanged, 3 removals, 0 modified. Two valid equations lost; one signed variable was an incomplete differential product. |
+| S.2I.4B.1a | Implementation / qualification | Isolate split integral markers from preceding equation runs and withhold incomplete signed differential fragments. Target 693, preserve the 16 additions and recover the two equations; verify exact deltas before advancing. |
 | S.2I.4B.2 | Planned | Logarithms with explicit bases and nested functions. |
 | S.2I.4B.3 | Planned | Differential ratios, products and equations. |
 | S.2I.4B.4 | Planned | Conservative generic function application. Defer indexed summations and formal limits pending stronger evidence. |
