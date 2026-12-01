@@ -1,0 +1,59 @@
+# FitBaus Transcriber roadmap
+
+Decision recorded 2026-11-30. This is the canonical roadmap for Transcriber and the planned consolidation of [Heavy Transcriber](https://github.com/markrai/fitbaus-heavy-transcriber). Implementation, CI, deployment and physical qualification are distinct statuses.
+
+## Product direction: option C (accepted)
+
+Finish the bounded STEM milestone while making consolidation-compatible choices, then merge Heavy Transcriber into fitbaus-transcriber before another major feature initiative. One product, one repository, multiple execution modes. Heavy Transcriber's browser GUI becomes the FitBaus Transcriber Workbench, hosted by the server even if inference executes elsewhere.
+
+- Transcriber owns production recognition, rendering, transcript contracts and policy versions. Heavy receives necessary compatibility updates and critical fixes only until consolidation; no new duplicated production functionality.
+- Keep lightweight CPU-only Linux/NAS deployment first-class. GPU dependencies, model weights and research tooling are optional. One repository does not require one heavyweight image or process.
+- Preserve Workbench UX, batch jobs, checkpoints, EPUB discovery/alignment/visual enrichment and staged delivery. Make enrichment independent of transcription hardware and model, while preserving exact provenance.
+- The server owns source authorization, audio revisions, model selection and publication. Workers must not write directly to server SQLite databases. GPU execution is capability-aware and qualified; no silent CPU fallback.
+- Preserve the REST contract, pairing, existing data volume, bounded cache eviction, CPU quotas and playback priority. Remote GPU execution is optional, not a consolidation prerequisite.
+- Vega can host GUI/API and CPU work; Titan or another GPU-equipped host can execute locally or later supply remote GPU work. Server-hosted browser access needs explicit operator authentication, authorization, CSRF/origin controls, safe binding and HTTPS on untrusted networks. Do not extend the loopback-only trust assumption to LAN access.
+
+## Current milestone: STEM recognition (S.2I)
+
+| Phase | Status | Scope / gate |
+| --- | --- | --- |
+| S.2G.7 | Implemented | Shared recognition/renderer, bounded local annotation scheduling and delivery. Full hardware qualification separate. |
+| S.2H.1–3 | Implemented | Scoped STEM relevance and client preference direction; uncertainty retains default and manual overrides remain authoritative. |
+| S.2H.5A–B.3 | Merged | Exact prepared-window precedence, stale-job conflict and recovery, proactive reconciliation; PRs #73–75 and Trainer #197. |
+| S.2H.5C.1–C.2A | Merged, deployed assessment | Read-only retirement and cache inventory, PRs #76–77. |
+| S.2H.5C.2B–C.4 | Deferred | No destructive retirement, tombstone/rollback system or automatic garbage collection. Preserve bounded caches; reassess only on measured need. |
+| S.2H.5D.1 | Server boundary pass | PR #78 / CI #630; Vega 36/36 checks over nine comparable Tiny windows. Physical Trainer recovery, real resubmission, replacement transcript GET and active cancellation not qualified; deferred, not passed. |
+| S.2H.6 | Investigation complete, no engine change | Both failed Tiny windows retried successfully; one malformed tail cue rejected. Original second-window failure and actual tail speech unverified. |
+| S.2I.1 | Merged, CI pass | Radical spellings and ordinal roots, PR #79 / CI #644. Current policy explicit-notation-v10 / explicit-ast-latex-v8 / explicit-narration-v11. |
+| S.2I.2 | Next | Synchronize Heavy's pinned shared engine; compare retained Measurement corpus with unchanged renderer identity, exact spans and timing. Report additions/removals and false positives, not only count. Historical baseline 678 annotations, 411 unique PNGs. |
+| S.2I.3 | Planned | Bounded scientific notation, explicit exponents and signed powers. Abstain on ambiguity. |
+| S.2I.4 | Planned | Selected high-value explicit forms: summations, integrals, limits, derivatives, logarithms. Prioritize documented corpus misses, not exhaustive grammar coverage. |
+| S.2I.5 | Planned | Conservative ASR spelling variants with ordinary-prose negative tests. No speculative transcript correction. |
+| S.2I.6 | Planned | Precision/recall comparison on representative STEM and non-STEM narration, exact provenance/cue timing, renderer/cache policy regression and ordinary CI. Record actual measured scope. |
+
+Exit after bounded changes and comparative evaluation; defer open-ended grammar ambitions to after consolidation. A missed formula is preferable to an incorrect one. New recognition policies preserve historical staged compatibility and distinguish local cache/relevance evidence. CI alone does not prove playback.
+
+## Consolidation milestone (C)
+
+Phase IDs C.0–C.5 are planned, not implemented. Start C.0 after the bounded STEM milestone; compatibility-preserving preparation now is allowed.
+
+| Phase | Objective and exit gate |
+| --- | --- |
+| C.0 | Inventory Heavy modules, GUI/API, dependency locks, licenses, checkpoint/artifact formats and references. Establish baseline and rollback plan for CPU and GPU installs. Decide exact code and history migration mechanism. |
+| C.1 | Bring Workbench and Heavy code into canonical repository without behavior changes. Keep CPU-only startup independent of optional packages. Preserve CLI/GUI, tests and checkpoints or provide explicit migration. Remove pinned checkout and compatibility duplication only after equivalence. |
+| C.2 | Integrate server-hosted Workbench securely, maintaining operator/source authorization and browser session boundaries. Preserve EPUB enrichment and isolated untrusted parsers. Keep optional GPU image/profile separate. Qualify CPU-only deployment on Vega and GPU execution on a suitable target. |
+| C.3 | Unify orchestration/model registry and direct publication through validated server-owned interfaces. Preserve live-ASR priority, cancellation, resource admission, resumability, retention and exact profiles. Replace local SSH import only after parity; retain legacy import for transition/rollback. |
+| C.4 | Qualify existing data/checkpoint migration, upgrade and rollback, API/Trainer compatibility, Workbench parity and Linux/Windows workflows as applicable. Archive Heavy only after a supported migration path exists; preserve Git history, licenses and links. |
+| C.5 (optional) | Distributed GPU workers: Vega coordinates Titan through authenticated scoped jobs and bounded transfers. No remote database mounts or shared operator secrets. Define pairing, revocation, leasing, cancellation, validation and failure recovery first. Not a gate for C.4. |
+
+## Operational decisions retained
+
+- Compatible prepared Large-v3, Small, Base and Tiny are ranked in that order for exact source/item/revision/configured profile and window bounds. Missing coverage retains fallback. Stale job IDs return conflict, never replacement bytes under old identity.
+- Deployed inventory found 61,587 redundant logical bytes in nine ready Tiny jobs for one book. That does not justify destructive retirement complexity. Do not delete inferior transcripts automatically; ordinary bounded eviction remains. Preserve independently derived artifacts.
+- Maintain strict timing validation against actual decoded audio. Reject malformed segments rather than widening tolerance globally. Structural coverage does not prove speech completeness or accuracy.
+- Preserve authorization at cached-delivery boundaries, exact content/context digests, conservative relevance and ambiguity abstention. No whole-library automatic scans or new durable credentials merely to improve enrichment.
+- Other qualification boundaries: physical NAS/public release, ARM64, Vega renderer resource/preemption and remaining device playback checks. Prioritize when a release or migration requires them.
+
+## Roadmap maintenance
+
+Update this document when a phase is merged, qualified, deferred or replaced. Record evidence in architecture/operations documentation. Git history retains superseded wording; do not maintain competing roadmaps.
