@@ -19,6 +19,20 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_radical_aliases_preserve_structural_identity(self):
+        for alias, canonical in (("second root of five", "square root of five"),
+                                 ("third-root of x", "cube root of x"),
+                                 ("square‑root of x", "square root of x"),
+                                 ("fourth‐root of x", "fourth root of x")):
+            with self.subTest(alias=alias):
+                match = recognize_explicit(alias)
+                expected = recognize_explicit(canonical)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.key(), expected.key())
+                self.assertEqual(match.latex(), expected.latex())
+                self.assertEqual(match.source_text, alias)
+                validate(match.tree, alias)
+
     def test_mass_energy_recitation_is_always_admitted_in_supported_forms(self):
         for source in (
             "E Equals M C Square", "e equals m c squared", "E equals MC squared",
