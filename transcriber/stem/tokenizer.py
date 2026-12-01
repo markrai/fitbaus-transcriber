@@ -201,10 +201,6 @@ _EXPANDED_PHRASES = {
     "triple prime": (Kind.MODIFIER, "triple_prime"),
     "degrees": (Kind.MODIFIER, "degrees"),
     "absolute value": (Kind.FUNCTION, "abs"),
-    "nth root": (Kind.FUNCTION, "root_n"),
-    **{ordinal + " root": (Kind.FUNCTION, "root_" + str(index))
-       for index, ordinal in enumerate(("fourth", "fifth", "sixth", "seventh",
-                                       "eighth", "ninth", "tenth"), 4)},
     **{name + " " + power: (Kind.FUNCTION, canonical + exponent)
        for name, canonical in (("sine", "sin"), ("sin", "sin"), ("cosine", "cos"),
                                ("cos", "cos"), ("tangent", "tan"), ("tan", "tan"))
