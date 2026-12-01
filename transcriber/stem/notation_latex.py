@@ -1,12 +1,12 @@
 from .latex_validation import validate_latex
 from .expression import (
-    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Number, Power, Scientific,
+    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Integral, Number, Power, Scientific,
     Postfix, PostfixOp, Relation, RelationOp, Subscript, Symbol, Tree, Unary, UnaryOp, validate,
 )
 from .tokenizer import GREEK
 from .spoken_numbers import TRIG_FUNCTIONS, CALCULUS_QUANTITIES
 
-LATEX_VERSION = "explicit-ast-latex-v9"
+LATEX_VERSION = "explicit-ast-latex-v10"
 
 LOWER_GREEK = {name: "\\" + name for name in GREEK if name != "omicron"}
 LOWER_GREEK["omicron"] = "o"
@@ -133,6 +133,12 @@ def to_latex(tree: Tree, source: str) -> str:
                 PostfixOp.TRIPLE_PRIME: r"\prime\prime\prime", PostfixOp.DEGREES: r"\circ",
             }[node.op]
             return child(node.operand, 5, equal=True) + "^{" + suffix + "}"
+        if kind is Integral:
+            body = emit(node.integrand)
+            result = command_boundary(r"\int", body)
+            if node.differential is not None:
+                result += r"\," + emit(node.differential)
+            return result
         if kind is Call:
             argument = emit(unwrap(node.argument))
             if node.function is Function.DIFFERENTIAL:

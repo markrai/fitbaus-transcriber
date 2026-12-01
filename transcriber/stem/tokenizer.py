@@ -181,6 +181,7 @@ _EXPANDED_PHRASES = {
     **{phrase.replace(" ", separator): (Kind.FUNCTION, value)
        for phrase, value in _RADICAL_ALIASES.items()
        for separator in (" ", "-", "‐", "‑")},
+    "integral of": (Kind.FUNCTION, "integral"),
     "asterisk": (Kind.SYMBOL, "asterisk"),
     "exp": (Kind.FUNCTION, "exp"),
     "exponential of": (Kind.FUNCTION, "exp"),
