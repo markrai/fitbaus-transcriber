@@ -338,6 +338,14 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
 
+    def test_hyphenated_root_across_cues_preserves_source_spans(self):
+        matches = self.matches("Take the cube-root", "of x.")
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].latex, r"\sqrt[3]{x}")
+        self.assertEqual([span.source_text for span in matches[0].spans],
+                         ["cube-root", "of x"])
+        self.assertEqual(self.matches("Take the cube-root", "of x.", gap=MAX_GAP_MS + 1), ())
+
     def test_cross_cue_math_with_prose_at_both_edges(self):
         one = "Consider x squared plus"
         two = " y squared equals r squared, which is a circle."
