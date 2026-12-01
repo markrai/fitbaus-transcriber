@@ -150,6 +150,24 @@ class NarrationNotationTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(self.pairs(source), [])
 
+    def test_indefinite_integral_narration(self):
+        for source, phrase, latex in (
+            ("Take the integral of x squared dx.", "integral of x squared dx", r"\int x^{2}\,dx"),
+            ("The integral of dx over x.", "integral of dx over x", r"\int\frac{dx}{x}"),
+            ("Consider the integral of the square root of the quantity 1 plus x squared, dx.",
+             "integral of the square root of the quantity 1 plus x squared, dx", r"\int\sqrt{1+x^{2}}\,dx"),
+            ("Take the integral of x to the power of m dx.", "integral of x to the power of m dx", r"\int x^{m}\,dx"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [(phrase, latex)])
+        for source in ("The integral of x squared.", "The integral of the problem.",
+                       "The integral of x dx from zero to one.",
+                       "The integral of dx squared plus dy squared.",
+                       "The integral of x dx dy.",
+                       "The integral of x squared dx equals one-third x cubed plus constant."):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
     def test_scientific_literals_and_spoken_ten_products(self):
         for source, phrase, latex in (
             ("The result is 1.602e-19.", "1.602e-19", r"1.602\times10^{-19}"),
@@ -356,6 +374,18 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_integral_cue_provenance(self):
+        matches = self.matches("The integral of y dx", "equals integral of dx over x.")
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].latex, r"\int y\,dx=\int\frac{dx}{x}")
+        self.assertEqual([part.source_text for part in matches[0].spans],
+                         ["integral of y dx", "equals integral of dx over x"])
+        matches = self.matches("Take the integral of x squared,", "dx.")
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].latex, r"\int x^{2}\,dx")
+        self.assertEqual((matches[0].start_ms, matches[0].end_ms), (0, 2100))
+        self.assertEqual(self.matches("Take the integral of x squared,", "dx.", gap=MAX_GAP_MS + 1), ())
 
     def test_scientific_notation_preserves_cue_provenance(self):
         matches = self.matches("The result is x equals", "1.602e-19.")

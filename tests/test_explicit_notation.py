@@ -19,6 +19,39 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_indefinite_integrals_have_explicit_differential_scope(self):
+        for source, latex in (
+            ("integral of x squared dx", r"\int x^{2}\,dx"),
+            ("integral of dx over x", r"\int\frac{dx}{x}"),
+            ("integral of the square root of the quantity 1 plus x squared, dx", r"\int\sqrt{1+x^{2}}\,dx"),
+            ("integral of x to the power of m dx", r"\int x^{m}\,dx"),
+            ("integral of y dx equals the integral of dx over x", None),
+            ("integral of y dx equals integral of dx over x", r"\int y\,dx=\int\frac{dx}{x}"),
+            ("integral of x squared dx equals one-third x cubed plus C", r"\int x^{2}\,dx=\frac{1}{3}x^{3}+C"),
+        ):
+            with self.subTest(source=source):
+                result = recognize_explicit(source)
+                if latex is None:
+                    self.assertIsNone(result)
+                else:
+                    self.assertIsNotNone(result)
+                    self.assertEqual(result.latex(), latex)
+                    self.assertEqual(result.source_text, source)
+                    self.assertEqual(result.tree.span, Span(0, len(source)))
+                    validate(result.tree, source)
+
+    def test_integrals_abstain_on_missing_or_ambiguous_scope(self):
+        for source in ("integral of x squared", "integral of dx", "integral of the problem",
+                       "integral of x dx from zero to one", "integral of x dx plus y",
+                       "integral of x dx dy", "integral of dx squared plus dy squared",
+                       "integral of x, plus y dx", "integral of x squared dx equals one-third x cubed plus constant",
+                       "integral of integral of x dx dy", "two times integral of x dx",
+                       "integral of dx over x plus y"):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+        with self.assertRaises(ParseError):
+            parse_expression("integral of x squared dx")
+
     def test_scientific_literals_and_explicit_ten_products(self):
         for source, symbolic, latex in (
             ("1.602e-19", "1.602*10^-19", r"1.602\times10^{-19}"),
