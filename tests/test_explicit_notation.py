@@ -44,8 +44,7 @@ class ExplicitNotationTests(unittest.TestCase):
                        "three times ten to the eighth plus two"):
             with self.subTest(source=source):
                 self.assertIsNone(recognize_explicit(source))
-        with self.assertRaises(ParseError):
-            parse_expression("1.602e-19")
+        self.assertEqual(key("1.602e-19"), key("1.602*e-19"))
 
     def test_radical_aliases_preserve_structural_identity(self):
         for alias, canonical in (("second root of five", "square root of five"),
