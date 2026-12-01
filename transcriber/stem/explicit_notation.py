@@ -7,7 +7,7 @@ from .parser import MAX_PARSE_CHARS, ParseError, parse_tokens
 from .tokenizer import Form, GREEK, Kind, POSTFIX_MODIFIERS, Token
 from .spoken_numbers import CALCULUS_QUANTITIES, tokenize_explicit
 
-NOTATION_VERSION = "explicit-notation-v9"
+NOTATION_VERSION = "explicit-notation-v10"
 NAMED_SYMBOL_RULE = "named_math_symbol"
 NAMED_SYMBOLS = frozenset(GREEK) | frozenset(name.capitalize() for name in GREEK) | {"hbar"}
 
