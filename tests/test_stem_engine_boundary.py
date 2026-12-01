@@ -12,10 +12,10 @@ from transcriber.stem.notation_narration import NARRATION_NOTATION_VERSION, reco
 
 
 class StemEngineBoundaryTests(unittest.TestCase):
-    def test_existing_policy_tuple(self):
+    def test_current_policy_tuple(self):
         self.assertEqual(
             (NOTATION_VERSION, LATEX_VERSION, NARRATION_NOTATION_VERSION),
-            ("explicit-notation-v9", "explicit-ast-latex-v8", "explicit-narration-v10"),
+            ("explicit-notation-v10", "explicit-ast-latex-v8", "explicit-narration-v11"),
         )
 
     def test_partial_book_window_needs_no_model_or_full_book(self):

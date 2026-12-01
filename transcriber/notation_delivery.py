@@ -26,6 +26,7 @@ POLICY_V7 = ("explicit-notation-v7", "explicit-ast-latex-v6", "explicit-narratio
 POLICY_V8 = ("explicit-notation-v8", "explicit-ast-latex-v7", "explicit-narration-v8")
 POLICY_V9 = ("explicit-notation-v8", "explicit-ast-latex-v7", "explicit-narration-v9")
 POLICY_V10 = ("explicit-notation-v9", "explicit-ast-latex-v8", "explicit-narration-v10")
+POLICY_V11 = ("explicit-notation-v10", "explicit-ast-latex-v8", "explicit-narration-v11")
 MAX_CUES = 100000
 MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 MAX_JOIN_CUES = 3
@@ -42,7 +43,7 @@ def valid_text(value, limit):
 def validate_policy(policy):
     require_keys(policy, "recognition latex narration renderer")
     version = (policy["recognition"], policy["latex"], policy["narration"])
-    if version not in (POLICY_V1, POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10):
+    if version not in (POLICY_V1, POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10, POLICY_V11):
         raise DeliveryError("Unsupported notation recognition policy")
     renderer = policy["renderer"]
     require_keys(renderer, "policy lock_sha256 worker_sha256")
