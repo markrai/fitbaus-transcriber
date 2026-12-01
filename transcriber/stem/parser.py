@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 
 from .expression import (
-    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Number, Power, Scientific,
+    Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Integral, Number, Power, Scientific,
     Postfix, PostfixOp, Relation, RelationOp, Span, Subscript, Symbol, Tree, Unary, UnaryOp, validate,
 )
 from .tokenizer import Form, Kind, POSTFIX_MODIFIERS, tokenize
@@ -84,16 +84,55 @@ class _Parser:
                 or (self.explicit_notation and self.is_token(Kind.SCOPE, "end_quantity")))
 
     def tree(self):
-        operands = [self.sum()]
+        operands = [self.relation_operand()]
         operators = []
         while self.is_token(Kind.RELATION):
             operators.append(RelationOp(self.take().value))
-            operands.append(self.sum())
+            operands.append(self.relation_operand())
         if self.peek() is not None:
             raise ParseError("unconsumed_tokens")
         if not operators:
             return operands[0]
         return Relation(span(operands[0], operands[-1]), tuple(operands), tuple(operators))
+
+    def relation_operand(self):
+        if self.explicit_notation and self.is_token(Kind.FUNCTION, "integral"):
+            return self.integral()
+        return self.sum()
+
+    def integral(self):
+        marker = self.take()
+        start = self.position
+        while self.peek() is not None and not self.is_token(Kind.RELATION):
+            self.take()
+        tokens = self.tokens[start:self.position]
+        if not tokens or any(t.kind is Kind.FUNCTION and t.value == "integral" for t in tokens):
+            raise ParseError("incomplete_integral")
+        if (len(tokens) == 4 and tokens[0].kind is Kind.FUNCTION and tokens[0].value == "d_quantity"
+                and latin_variable(tokens[1]) and tokens[2].kind is Kind.OPERATOR and tokens[2].value == "/"
+                and latin_variable(tokens[3])):
+            body = _Parser(tokens, explicit_notation=True).tree()
+            return Integral(Span(marker.start, body.span.end), body, None)
+        if (len(tokens) < 3 or tokens[-2].kind is not Kind.FUNCTION
+                or tokens[-2].value != "d_quantity" or not latin_variable(tokens[-1])):
+            raise ParseError("integral_requires_trailing_differential")
+        differential = _Parser(tokens[-2:], explicit_notation=True).tree()
+        body_tokens = tokens[:-2]
+        if body_tokens and body_tokens[-1].kind is Kind.PUNCTUATION and body_tokens[-1].value == ",":
+            body_tokens = body_tokens[:-1]
+        if not body_tokens or any(t.kind is Kind.FUNCTION and t.value in CALCULUS_QUANTITIES
+                                  for t in body_tokens):
+            raise ParseError("ambiguous_integral_differential")
+        if (len(body_tokens) >= 4 and body_tokens[0].kind is Kind.FUNCTION
+                and body_tokens[0].value == "sqrt" and body_tokens[1].kind is Kind.WORD
+                and body_tokens[1].value.lower() == "of" and body_tokens[2].kind is Kind.SCOPE
+                and body_tokens[2].value == "quantity"
+                and not any(t.kind is Kind.SCOPE and t.value == "end_quantity" for t in body_tokens)):
+            argument = _Parser(body_tokens[3:], explicit_notation=True).tree()
+            body = Call(Span(body_tokens[0].start, argument.span.end), Function.SQRT, argument)
+        else:
+            body = _Parser(body_tokens, explicit_notation=True).tree()
+        return Integral(Span(marker.start, differential.span.end), body, differential)
 
     def sum(self):
         left, division = self.product()
@@ -354,6 +393,8 @@ class _Parser:
             return self.group()
         if self.is_token(Kind.FUNCTION):
             token = self.take()
+            if token.value == "integral":
+                raise ParseError("integral_requires_complete_operand")
             if self.explicit_notation and token.value in CALCULUS_QUANTITIES:
                 variable = self.require(Kind.SYMBOL)
                 if not latin_variable(variable):

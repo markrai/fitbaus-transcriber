@@ -26,8 +26,12 @@ Finish the bounded STEM milestone while making consolidation-compatible choices,
 | S.2H.6 | Investigation complete, no engine change | Both failed Tiny windows retried successfully; one malformed tail cue rejected. Original second-window failure and actual tail speech unverified. |
 | S.2I.1 | Merged, CI pass | Radical spellings and ordinal roots, PR #79 / CI #644. Policy explicit-notation-v10 / explicit-ast-latex-v8 / explicit-narration-v11. |
 | S.2I.2 | Recognition parity pass | Heavy PRs #88–90; Measurement: 7,000 cues, 112 windows, 678/678 unchanged, zero additions/removals/changes. Renderer lock hash differs; strict PNG equivalence deferred to consolidation. Semantic accuracy and playback not evaluated. |
-| S.2I.3 | Implementation / qualification | Bounded compact scientific literals and unambiguous coefficient-times-ten ordinal powers. Existing signed spoken exponents retained; spaced E plus/minus not reinterpreted. CI and corpus comparison pending. |
-| S.2I.4 | Planned | Selected high-value explicit forms: summations, integrals, limits, derivatives, logarithms. Prioritize documented corpus misses, not exhaustive grammar coverage. |
+| S.2I.3 | Recognition parity pass | Transcriber #81, CI #658; Heavy #91, local 8/8 pass. Measurement 678/678 unchanged over 7,000 cues and 112 windows. No observed coverage increase, no render/playback qualification. |
+| S.2I.4A | Development audit complete | Heavy #92, local CI pass. Measurement 329 construct markers, 323 uncovered, 80 sampled cases; keyword occurrences are not missed-formula counts. Review favors integrals first. |
+| S.2I.4B.1 | Implementation / qualification | Indefinite integrals with explicit differential placement and complete relation operands. CI and retained comparison pending. |
+| S.2I.4B.2 | Planned | Logarithms with explicit bases and nested functions. |
+| S.2I.4B.3 | Planned | Differential ratios, products and equations. |
+| S.2I.4B.4 | Planned | Conservative generic function application. Defer indexed summations and formal limits pending stronger evidence. |
 | S.2I.5 | Planned | Conservative ASR spelling variants with ordinary-prose negative tests. No speculative transcript correction. |
 | S.2I.6 | Planned | Precision/recall comparison on representative STEM and non-STEM narration, exact provenance/cue timing, renderer/cache policy regression and ordinary CI. Record actual measured scope. |
 

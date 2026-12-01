@@ -7,7 +7,7 @@ from .parser import MAX_PARSE_CHARS, ParseError, parse_tokens
 from .tokenizer import Form, GREEK, Kind, POSTFIX_MODIFIERS, Token
 from .spoken_numbers import CALCULUS_QUANTITIES, tokenize_explicit
 
-NOTATION_VERSION = "explicit-notation-v11"
+NOTATION_VERSION = "explicit-notation-v12"
 NAMED_SYMBOL_RULE = "named_math_symbol"
 NAMED_SYMBOLS = frozenset(GREEK) | frozenset(name.capitalize() for name in GREEK) | {"hbar"}
 
@@ -86,6 +86,8 @@ def supported_calculus_context(tokens):
     quantities = [t for t in tokens if t.kind is Kind.FUNCTION and t.value in CALCULUS_QUANTITIES]
     if not quantities:
         return True
+    if any(t.kind is Kind.FUNCTION and t.value == "integral" for t in tokens):
+        return True
     if any(t.value == "d_quantity" for t in quantities):
         return (any(t.kind is Kind.RELATION for t in tokens)
                 and (len(quantities) >= 2 or any(t.kind is Kind.FUNCTION and
@@ -115,7 +117,9 @@ def recognize_explicit(source: str) -> ExplicitNotation | None:
         named = named_symbol_tokens(tokens)
         if not named and not has_explicit_marker(tokens):
             return None
-        if any(token.kind in (Kind.UNKNOWN, Kind.PUNCTUATION, Kind.NUMERIC_INVALID)
+        integral = any(t.kind is Kind.FUNCTION and t.value == "integral" for t in tokens)
+        if any(token.kind in (Kind.UNKNOWN, Kind.NUMERIC_INVALID)
+               or (token.kind is Kind.PUNCTUATION and not (integral and token.value == ","))
                for token in tokens):
             return None
         tree = parse_tokens(text, tokens, explicit_notation=True)

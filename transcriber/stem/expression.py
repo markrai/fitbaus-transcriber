@@ -147,6 +147,12 @@ class Call(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class Integral(Expr):
+    integrand: Expr
+    differential: Call | None
+
+
+@dataclass(frozen=True, slots=True)
 class Group(Expr):
     operand: Expr
 
@@ -169,7 +175,7 @@ class Relation:
     operators: tuple[RelationOp, ...]
 
 
-Expression = Number | Scientific | Fraction | Symbol | Unary | Binary | Power | Subscript | Call | Group | Factorial | Postfix
+Expression = Number | Scientific | Fraction | Symbol | Unary | Binary | Power | Subscript | Call | Integral | Group | Factorial | Postfix
 Tree = Expression | Relation
 
 
@@ -195,7 +201,7 @@ def validate(tree: Tree, source: str) -> Validation:
             raise ValueError("Expression complexity limit")
         deepest = max(deepest, depth)
         kind = type(node)
-        if kind not in (Number, Scientific, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, Group, Factorial, Postfix, Relation):
+        if kind not in (Number, Scientific, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, Integral, Group, Factorial, Postfix, Relation):
             raise ValueError("Unsupported expression node")
         if id(node) in seen:
             raise ValueError("Expression must be a tree without shared nodes")
@@ -205,7 +211,7 @@ def validate(tree: Tree, source: str) -> Validation:
                 or not 0 <= span.start < span.end <= len(source)
                 or not source[span.start:span.end].strip()):
             raise ValueError("Invalid expression span")
-        if parent is not None and not parent.start <= span.start < span.end <= parent.end:
+        if parent is not None and not parent.span.start <= span.start < span.end <= parent.span.end:
             raise ValueError("Child span outside parent")
 
         children = ()
@@ -253,6 +259,21 @@ def validate(tree: Tree, source: str) -> Validation:
                         or not node.argument.name.isascii() or not node.argument.name.isalpha()):
                     raise ValueError("Unsupported calculus quantity")
             children = (node.argument,)
+        elif kind is Integral:
+            if parent is not None and type(parent) is not Relation:
+                raise ValueError("Integral must be a complete relation operand")
+            if node.differential is None:
+                if (type(node.integrand) is not Binary or node.integrand.op is not BinaryOp.DIVIDE
+                        or type(node.integrand.left) is not Call
+                        or node.integrand.left.function is not Function.DIFFERENTIAL_QUANTITY
+                        or type(node.integrand.right) is not Symbol):
+                    raise ValueError("Unsupported integral differential placement")
+                children = (node.integrand,)
+            else:
+                if (type(node.differential) is not Call
+                        or node.differential.function is not Function.DIFFERENTIAL_QUANTITY):
+                    raise ValueError("Integral requires an explicit differential")
+                children = (node.integrand, node.differential)
         elif kind is Postfix:
             if type(node.op) is not PostfixOp or (node.op is PostfixOp.DEGREES and type(node.operand) is not Number) or (node.op is not PostfixOp.DEGREES and type(node.operand) not in (Symbol, Subscript)):
                 raise ValueError("Unsupported postfix operand")
@@ -271,12 +292,15 @@ def validate(tree: Tree, source: str) -> Validation:
 
         previous_end = span.start
         for child in children:
-            visit(child, depth + 1, span)
+            visit(child, depth + 1, node)
             if child.span.start < previous_end:
                 raise ValueError("Overlapping or unordered child spans")
             previous_end = child.span.end
 
-        if kind in (Unary, Call):
+        if kind is Integral:
+            if not span.start < children[0].span.start or children[-1].span.end != span.end:
+                raise ValueError("Invalid integral span")
+        elif kind in (Unary, Call):
             if not span.start < children[0].span.start or children[0].span.end != span.end:
                 raise ValueError("Invalid prefix span")
         elif kind is Group:
@@ -339,6 +363,8 @@ def structural_key(tree: Tree, source: str) -> tuple:
             return ("subscript", key(node.base), key(node.index))
         if kind is Call:
             return ("call", node.function.value, key(node.argument))
+        if kind is Integral:
+            return ("integral", key(node.integrand), None if node.differential is None else key(node.differential))
         if kind is Group:
             return key(node.operand)
         if kind is Factorial:

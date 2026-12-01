@@ -8,7 +8,7 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, tokenize_explicit, trig_token
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v12"
+NARRATION_NOTATION_VERSION = "explicit-narration-v13"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -111,6 +111,10 @@ def mathematical(token, previous):
     return False
 
 
+def integral_marker(token):
+    return token.kind is Kind.FUNCTION and token.value == "integral"
+
+
 def significant(source):
     return tuple(t for t in tokenize_explicit(source) if t.kind is not Kind.WHITESPACE)
 
@@ -191,6 +195,11 @@ def prose_collision(run, before, after):
         if all(t.kind in (Kind.NUMBER, Kind.OPERATOR) for t in run) and all(
             t.form is Form.SPOKEN for t in run
         ):
+            return True
+    if any(integral_marker(t) for t in run) and after is not None:
+        if after.kind is Kind.WORD and after.value.lower() in ("constant", "with", "from", "to", "evaluated"):
+            return True
+        if after.start == last.end and after.kind is Kind.WORD:
             return True
     if before is not None and first.kind is Kind.SYMBOL and first.value in ("a", "A", "I"):
         if len(run) > 1 and run[1].kind in (Kind.SYMBOL, Kind.NUMBER):
@@ -302,7 +311,12 @@ def recognize_narration(source: str) -> tuple[NarrationNotation, ...]:
         last = first + 1
         while last < len(tokens):
             gap = source[tokens[last - 1].end:tokens[last].start]
-            if any(c not in " \t" for c in gap) or not mathematical(tokens[last], tokens[last - 1]):
+            comma_before_differential = (
+                tokens[last].source_text == "," and last + 2 < len(tokens)
+                and tokens[last + 1].kind is Kind.FUNCTION and tokens[last + 1].value == "d_quantity"
+                and any(integral_marker(t) for t in tokens[first:last]))
+            if any(c not in " \t" for c in gap) or not (
+                    comma_before_differential or mathematical(tokens[last], tokens[last - 1])):
                 break
             last += 1
         run = tokens[first:last]
@@ -345,6 +359,9 @@ def linked(left, right, left_tokens, right_tokens):
         return False
     last, first = left_tokens[-1], right_tokens[0]
     if starts_continuation(first) or ends_continuation(last):
+        return True
+    if (not lhs.endswith(SENTENCE_END) and any(integral_marker(t) for t in left_tokens)
+            and first.kind is Kind.FUNCTION and first.value == "d_quantity"):
         return True
     if not lhs.endswith(SENTENCE_END) and trig_token(first):
         tail = left_tokens[:-1] if last.source_text == "," else left_tokens
