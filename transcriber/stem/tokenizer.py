@@ -167,8 +167,19 @@ _PHRASE_PATTERNS = tuple(
 )
 
 
+_RADICAL_ALIASES = {
+    "square root": "sqrt", "cube root": "cbrt",
+    "second root": "sqrt", "third root": "cbrt", "nth root": "root_n",
+    **{ordinal + " root": "root_" + str(index)
+       for index, ordinal in enumerate(("fourth", "fifth", "sixth", "seventh",
+                                       "eighth", "ninth", "tenth"), 4)},
+}
+
 _EXPANDED_PHRASES = {
     **_PHRASES,
+    **{phrase.replace(" ", separator): (Kind.FUNCTION, value)
+       for phrase, value in _RADICAL_ALIASES.items()
+       for separator in (" ", "-", "‐", "‑")},
     "asterisk": (Kind.SYMBOL, "asterisk"),
     "exp": (Kind.FUNCTION, "exp"),
     "exponential of": (Kind.FUNCTION, "exp"),
