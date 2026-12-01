@@ -136,6 +136,22 @@ class NotationDeliveryTests(unittest.TestCase):
         with self.assertRaises(DeliveryError):
             self.stage()
 
+    def test_v11_and_v12_named_symbol_admission(self):
+        row = self.value["annotations"][0]
+        row.update(start_ms=2100, end_ms=3000, latex=r"\pi", rule="named_math_symbol",
+                   spans=[{"cue_index": 2, "start": 5, "end": 7, "start_ms": 2100,
+                           "end_ms": 3000, "source_text": "pi"}])
+        for recognition, latex, narration in (
+            ("explicit-notation-v10", "explicit-ast-latex-v8", "explicit-narration-v11"),
+            ("explicit-notation-v11", "explicit-ast-latex-v9", "explicit-narration-v12"),
+        ):
+            self.value["policy"].update(recognition=recognition, latex=latex, narration=narration)
+            self.assertFalse(self.stage()["reused"])
+            self.assertTrue(self.stage()["reused"])
+        self.value["policy"]["latex"] = "explicit-ast-latex-v8"
+        with self.assertRaises(DeliveryError):
+            self.stage()
+
     def test_v3_policy_requires_complete_tuple(self):
         self.stage()
         original = copy.deepcopy(self.value)

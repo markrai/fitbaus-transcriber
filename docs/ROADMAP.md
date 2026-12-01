@@ -24,9 +24,9 @@ Finish the bounded STEM milestone while making consolidation-compatible choices,
 | S.2H.5C.2B–C.4 | Deferred | No destructive retirement, tombstone/rollback system or automatic garbage collection. Preserve bounded caches; reassess only on measured need. |
 | S.2H.5D.1 | Server boundary pass | PR #78 / CI #630; Vega 36/36 checks over nine comparable Tiny windows. Physical Trainer recovery, real resubmission, replacement transcript GET and active cancellation not qualified; deferred, not passed. |
 | S.2H.6 | Investigation complete, no engine change | Both failed Tiny windows retried successfully; one malformed tail cue rejected. Original second-window failure and actual tail speech unverified. |
-| S.2I.1 | Merged, CI pass | Radical spellings and ordinal roots, PR #79 / CI #644. Current policy explicit-notation-v10 / explicit-ast-latex-v8 / explicit-narration-v11. |
-| S.2I.2 | Next | Synchronize Heavy's pinned shared engine; compare retained Measurement corpus with unchanged renderer identity, exact spans and timing. Report additions/removals and false positives, not only count. Historical baseline 678 annotations, 411 unique PNGs. |
-| S.2I.3 | Planned | Bounded scientific notation, explicit exponents and signed powers. Abstain on ambiguity. |
+| S.2I.1 | Merged, CI pass | Radical spellings and ordinal roots, PR #79 / CI #644. Policy explicit-notation-v10 / explicit-ast-latex-v8 / explicit-narration-v11. |
+| S.2I.2 | Recognition parity pass | Heavy PRs #88–90; Measurement: 7,000 cues, 112 windows, 678/678 unchanged, zero additions/removals/changes. Renderer lock hash differs; strict PNG equivalence deferred to consolidation. Semantic accuracy and playback not evaluated. |
+| S.2I.3 | Implementation / qualification | Bounded compact scientific literals and unambiguous coefficient-times-ten ordinal powers. Existing signed spoken exponents retained; spaced E plus/minus not reinterpreted. CI and corpus comparison pending. |
 | S.2I.4 | Planned | Selected high-value explicit forms: summations, integrals, limits, derivatives, logarithms. Prioritize documented corpus misses, not exhaustive grammar coverage. |
 | S.2I.5 | Planned | Conservative ASR spelling variants with ordinary-prose negative tests. No speculative transcript correction. |
 | S.2I.6 | Planned | Precision/recall comparison on representative STEM and non-STEM narration, exact provenance/cue timing, renderer/cache policy regression and ordinary CI. Record actual measured scope. |
