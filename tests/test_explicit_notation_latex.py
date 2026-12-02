@@ -152,6 +152,28 @@ class ExplicitNotationLatexTests(unittest.TestCase):
                        "fourth root of x squared plus y", "x to the 11th power"):
             self.assertIsNone(recognize_explicit(spoken), spoken)
 
+    def test_bounded_differential_equations_and_ratios(self):
+        for spoken, expected in (
+            ("dA over dy equals 2x", r"\frac{dA}{dy}=2x"),
+            ("dA equals 4x squared dx", "dA=4x^{2}dx"),
+            ("dx over dy", r"\frac{dx}{dy}"),
+            ("dx times dy", r"dx\times dy"),
+            ("dA equals LdW", "dA=LdW"),
+            ("udv plus vdu equals 0", "udv+vdu=0"),
+            ("dc equals 2da plus db", "dc=2da+db"),
+        ):
+            with self.subTest(spoken=spoken):
+                result = recognize_explicit(spoken)
+                self.assertIsNotNone(result)
+                self.assertEqual(result.source_text, spoken)
+                self.assertEqual(result.latex(), expected)
+                self.assertEqual(validate_latex(expected), expected)
+        for source in ("dx", "dx dy", "dx plus dy", "da", "LdW", "udv",
+                       "da equals 1", "dA equals LdQ", "dV equals zero",
+                       "x equals 2dL", "dx over dy plus dz",
+                       "ads equals zero", "differential of x plus y"):
+            self.assertIsNone(recognize_explicit(source), source)
+
     def test_function_composition_and_differential_scope(self):
         for spoken, expected in (
             ("c-squared equals a-squared plus b-squared minus 2ab cosine capital C",

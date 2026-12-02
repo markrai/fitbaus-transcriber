@@ -295,7 +295,26 @@ def latin_variable(token):
             and token.value.isascii() and token.value.isalpha())
 
 
+EQUATION_DIFFERENTIALS = frozenset({"da", "db", "dc", "dC", "dB"})
+EQUATION_DIFFERENTIAL_PRODUCTS = frozenset({"udv", "vdu"})
+
+
+def equation_differential_word(token):
+    if token.kind is not Kind.WORD:
+        return False
+    text = token.source_text
+    if text in COMPACT_DIFFERENTIALS or text in EQUATION_DIFFERENTIALS:
+        return True
+    if text in EQUATION_DIFFERENTIAL_PRODUCTS:
+        return True
+    return (len(text) == 3 and text[0].isascii() and text[0].isupper()
+            and text[1:] in COMPACT_DIFFERENTIALS | EQUATION_DIFFERENTIALS
+            and text[2].isupper())
+
+
 def normalize_calculus_tokens(source, tokens):
+    equation_context = (any(t.kind is Kind.RELATION and t.value == "=" for t in tokens)
+                        and sum(equation_differential_word(t) for t in tokens) >= 2)
     result = []
     i = 0
     while i < len(tokens):
@@ -311,11 +330,18 @@ def normalize_calculus_tokens(source, tokens):
                                 token.start + 1, token.end, variable))
             i += 1
             continue
-        if token.kind is Kind.WORD and token.source_text in COMPACT_DIFFERENTIALS:
+        if (token.kind is Kind.WORD and token.source_text in COMPACT_DIFFERENTIALS
+                or equation_context and equation_differential_word(token)):
+            text = token.source_text
+            start = token.start
+            if len(text) == 3:
+                result.append(Token(Kind.SYMBOL, text[0], Form.SYMBOLIC,
+                                    start, start + 1, text[0]))
+                start += 1
             result.append(Token(Kind.FUNCTION, "d_quantity", Form.SYMBOLIC,
-                                token.start, token.start + 1, "d"))
-            result.append(Token(Kind.SYMBOL, token.source_text[1], Form.SYMBOLIC,
-                                token.start + 1, token.end, token.source_text[1]))
+                                start, start + 1, "d"))
+            result.append(Token(Kind.SYMBOL, text[-1], Form.SYMBOLIC,
+                                start + 1, token.end, text[-1]))
             i += 1
             continue
         delta_index = i

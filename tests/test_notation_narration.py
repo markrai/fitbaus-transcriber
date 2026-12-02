@@ -401,6 +401,18 @@ class CueNotationTests(unittest.TestCase):
         matches = self.matches("Consider minus V.", "dv.")
         self.assertEqual([m.latex for m in matches], ["-V"])
 
+    def test_bounded_differential_cue_provenance(self):
+        matches = self.matches("We obtain dA equals", "LdW.")
+        self.assertEqual([m.latex for m in matches], ["dA=LdW"])
+        self.assertEqual([s.source_text for s in matches[0].spans], ["dA equals", "LdW"])
+        self.assertEqual(self.matches("We obtain dA equals", "LdW.", gap=MAX_GAP_MS + 1), ())
+        matches = self.matches("Consider dx over dy.")
+        self.assertEqual([m.latex for m in matches], [r"\frac{dx}{dy}"])
+        matches = self.matches("Then udv plus vdu equals 0.")
+        self.assertEqual([m.latex for m in matches], ["udv+vdu=0"])
+        for text in ("The code is LdW.", "The ads equals zero.", "We have dx plus dy."):
+            self.assertEqual(self.matches(text), ())
+
     def test_explicit_logarithm_cue_provenance(self):
         matches = self.matches("Take log base 5", "of 1 over 25 equals negative 2.")
         self.assertEqual(len(matches), 1)

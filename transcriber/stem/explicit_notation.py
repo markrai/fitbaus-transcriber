@@ -5,9 +5,9 @@ from .expression import Tree, structural_key
 from .notation_latex import to_latex
 from .parser import MAX_PARSE_CHARS, ParseError, parse_tokens
 from .tokenizer import Form, GREEK, Kind, POSTFIX_MODIFIERS, Token
-from .spoken_numbers import CALCULUS_QUANTITIES, tokenize_explicit
+from .spoken_numbers import CALCULUS_QUANTITIES, latin_variable, tokenize_explicit
 
-NOTATION_VERSION = "explicit-notation-v13"
+NOTATION_VERSION = "explicit-notation-v14"
 NAMED_SYMBOL_RULE = "named_math_symbol"
 NAMED_SYMBOLS = frozenset(GREEK) | frozenset(name.capitalize() for name in GREEK) | {"hbar"}
 
@@ -89,6 +89,13 @@ def supported_calculus_context(tokens):
     if any(t.kind is Kind.FUNCTION and t.value == "integral" for t in tokens):
         return True
     if any(t.value == "d_quantity" for t in quantities):
+        significant = tuple(t for t in tokens if t.kind is not Kind.WHITESPACE)
+        if (len(significant) == 5
+                and all(significant[i].kind is Kind.FUNCTION and significant[i].value == "d_quantity"
+                        for i in (0, 3))
+                and all(latin_variable(significant[i]) for i in (1, 4))
+                and significant[2].kind is Kind.OPERATOR and significant[2].value in ("/", "*")):
+            return True
         return (any(t.kind is Kind.RELATION for t in tokens)
                 and (len(quantities) >= 2 or any(t.kind is Kind.FUNCTION and
                      t.value == "differential" for t in tokens)))
