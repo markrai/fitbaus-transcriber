@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+finish() {
+    local result=$1
+    trap - EXIT
+    if [[ "${FITBAUS_CI_TOC_SUPPRESS:-0}" != 1 ]]; then
+        LC_ALL=C date '+TOC: %-m/%-d/%Y - %-I:%M %p' || true
+    fi
+    exit "$result"
+}
+trap 'finish "$?"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
 usage() {
@@ -25,9 +37,9 @@ if [[ "$mode" == all ]]; then
     container=0
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    bash ./ci.sh tests || tests=$?
+    FITBAUS_CI_TOC_SUPPRESS=1 bash ./ci.sh tests || tests=$?
     if [[ "$tests" == 130 || "$tests" == 143 ]]; then exit "$tests"; fi
-    bash ./ci.sh container </dev/null || container=$?
+    FITBAUS_CI_TOC_SUPPRESS=1 bash ./ci.sh container </dev/null || container=$?
     printf '\n=== CI SUMMARY ===\n'
     if [[ "$tests" == 0 ]]; then printf 'PASS  tests\n'; else printf 'FAIL  tests (%s)\n' "$tests"; fi
     if [[ "$container" == 0 ]]; then printf 'PASS  container\n'; else printf 'FAIL  container (%s)\n' "$container"; fi
@@ -58,8 +70,8 @@ scratch=$(mktemp -d)
 cleanup() {
     local result=$?
     trap - EXIT
-    rm -rf -- "$scratch"
-    exit "$result"
+    rm -rf -- "$scratch" || result=1
+    finish "$result"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -130,8 +142,8 @@ cleanup_container() {
     python scripts/ci-command.py 60 docker compose --project-name "fitbaus-nas-test-$run_id" --env-file /dev/null -f compose.release.yaml down -v --remove-orphans || result=1
     python scripts/ci-command.py 30 docker image rm "$TRANSCRIBER_IMAGE" >/dev/null 2>&1 || true
     cd /
-    rm -rf -- "$scratch"
-    exit "$result"
+    rm -rf -- "$scratch" || result=1
+    finish "$result"
 }
 trap cleanup_container EXIT
 
