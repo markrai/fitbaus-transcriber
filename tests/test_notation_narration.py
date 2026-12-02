@@ -401,6 +401,24 @@ class CueNotationTests(unittest.TestCase):
         matches = self.matches("Consider minus V.", "dv.")
         self.assertEqual([m.latex for m in matches], ["-V"])
 
+    def test_compound_function_cue_provenance(self):
+        matches = self.matches("We get x to the power of m equals", "exponentiation of m times log of x.")
+        self.assertEqual([m.latex for m in matches], [r"x^{m}=\exp\left(m\times\log\left(x\right)\right)"])
+        self.assertEqual([s.source_text for s in matches[0].spans],
+                         ["x to the power of m equals", "exponentiation of m times log of x"])
+        self.assertEqual(self.matches("We get x to the power of m equals",
+                                      "exponentiation of m times log of x.", gap=MAX_GAP_MS + 1), ())
+        matches = self.matches("Then log of exponentiation of x equals exponentiation of log of x",
+                               "which equals x", "because the operations are inverse.")
+        self.assertEqual([m.latex for m in matches],
+                         [r"\log\left(\exp\left(x\right)\right)=\exp\left(\log\left(x\right)\right)=x"])
+        self.assertEqual([s.cue_index for s in matches[0].spans], [0, 1])
+        matches = self.matches("Consider L of ab equals L of a plus L of b.")
+        self.assertEqual([m.latex for m in matches], [r"L\left(ab\right)=L\left(a\right)+L\left(b\right)"])
+        for text in ("The log of x plus y.", "Consider exponentiation of m times log of x.",
+                     "We use L of ab."):
+            self.assertEqual(self.matches(text), ())
+
     def test_bounded_differential_cue_provenance(self):
         matches = self.matches("We obtain dA equals", "LdW.")
         self.assertEqual([m.latex for m in matches], ["dA=LdW"])

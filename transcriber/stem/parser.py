@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 
 from .expression import (
-    BasedLog, Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Integral, Number, Power, Scientific,
+    BasedLog, Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Integral, NamedCall, Number, Power, Scientific,
     Postfix, PostfixOp, Relation, RelationOp, Span, Subscript, Symbol, Tree, Unary, UnaryOp, validate,
 )
 from .tokenizer import Form, Kind, POSTFIX_MODIFIERS, tokenize
@@ -83,7 +83,75 @@ class _Parser:
                 or self.is_token(Kind.SCOPE, "end_exponent")
                 or (self.explicit_notation and self.is_token(Kind.SCOPE, "end_quantity")))
 
+    def bounded_function_relation(self):
+        tokens = self.tokens
+        v = Kind.SYMBOL
+        f = Kind.FUNCTION
+        w = Kind.WORD
+        p = Kind.POWER
+        o = Kind.OPERATOR
+        r = Kind.RELATION
+
+        def matches(pattern):
+            if len(tokens) != len(pattern):
+                return False
+            captures = {}
+            for token, (kind, value) in zip(tokens, pattern):
+                if token.kind is not kind:
+                    return False
+                if kind is v:
+                    if not latin_variable(token) or captures.setdefault(value, token.value) != token.value:
+                        return False
+                elif token.value.lower() != value:
+                    return False
+                if kind is p and (token.form is not Form.SPOKEN or token.source_text.lower() not in
+                                  ("to the power of", "raised to the power of")):
+                    return False
+                if kind is f and value == "exp" and token.source_text.lower().split()[-1] != "of":
+                    return False
+            return True
+
+        def symbol(i):
+            return Symbol(token_span(tokens[i]), tokens[i].value)
+
+        def call(i, function, argument):
+            return Call(Span(tokens[i].start, argument.span.end), function, argument)
+
+        def binary(op, left, right):
+            return Binary(span(left, right), op, left, right)
+
+        def equality(left, right):
+            self.position = len(tokens)
+            return Relation(span(left, right), (left, right), (RelationOp.EQUAL,))
+
+        if matches(((f, "log"), (w, "of"), (v, "x"), (p, "^"), (v, "m"),
+                    (r, "="), (v, "m"), (o, "*"), (f, "log"), (w, "of"), (v, "x"))):
+            base, exponent = symbol(2), symbol(4)
+            left = call(0, Function.LOG, Power(span(base, exponent), base, exponent))
+            right = binary(BinaryOp.MULTIPLY, symbol(6), call(8, Function.LOG, symbol(10)))
+            return equality(left, right)
+
+        prefix = ((v, "x"), (p, "^"), (v, "m"), (r, "="), (f, "exp"),
+                  (v, "m"), (o, "*"), (f, "log"))
+        if matches(prefix + ((w, "of"), (v, "x"))) or matches(prefix + ((v, "x"),)):
+            base, exponent = symbol(0), symbol(2)
+            left = Power(span(base, exponent), base, exponent)
+            argument = binary(BinaryOp.MULTIPLY, symbol(5), call(7, Function.LOG, symbol(len(tokens) - 1)))
+            return equality(left, call(4, Function.EXP, argument))
+
+        if matches(((f, "exp"), (v, "x"), (o, "+"), (v, "y"), (r, "="),
+                    (f, "exp"), (v, "x"), (o, "*"), (f, "exp"), (v, "y"))):
+            left = call(0, Function.EXP, binary(BinaryOp.ADD, symbol(1), symbol(3)))
+            right = binary(BinaryOp.MULTIPLY, call(5, Function.EXP, symbol(6)),
+                           call(8, Function.EXP, symbol(9)))
+            return equality(left, right)
+        return None
+
     def tree(self):
+        if self.explicit_notation:
+            scoped = self.bounded_function_relation()
+            if scoped is not None:
+                return scoped
         operands = [self.relation_operand()]
         operators = []
         while self.is_token(Kind.RELATION):
@@ -445,6 +513,19 @@ class _Parser:
             return self.group()
         if self.is_token(Kind.FUNCTION):
             token = self.take()
+            if self.explicit_notation and token.value.startswith("named:"):
+                name = token.value[6:]
+                argument = self.scalar()
+                if (type(argument) is Symbol and self.is_token(Kind.SYMBOL)
+                        and latin_variable(self.peek()) and self.peek().start == argument.span.end):
+                    right = self.scalar()
+                    argument = Binary(span(argument, right), BinaryOp.MULTIPLY, argument, right)
+                if not (self.boundary() or (self.is_token(Kind.OPERATOR)
+                        and self.peek().value in ("+", "*") and self.position + 1 < len(self.tokens)
+                        and self.tokens[self.position + 1].kind is Kind.FUNCTION
+                        and self.tokens[self.position + 1].value == token.value)):
+                    raise ParseError("ambiguous_named_function_argument")
+                return NamedCall(Span(token.start, argument.span.end), name, argument)
             if token.value == "integral":
                 raise ParseError("integral_requires_complete_operand")
             if self.explicit_notation and token.value in CALCULUS_QUANTITIES:

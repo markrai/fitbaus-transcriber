@@ -8,7 +8,7 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, tokenize_explicit, trig_token
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v16"
+NARRATION_NOTATION_VERSION = "explicit-narration-v17"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -385,6 +385,9 @@ def linked(left, right, left_tokens, right_tokens):
     if any(m.start() < boundary < m.end() for m in MASS_SPLIT.finditer(joined)):
         return True
     for token in significant(joined):
+        if (not lhs.endswith(SENTENCE_END) and token.start == boundary + 1
+                and token.kind is Kind.RELATION and token.source_text.lower().split() == ["which", "equals"]):
+            return True
         if not (token.start < boundary < token.end and token.kind in MATH_KINDS):
             continue
         if integral_marker(token) and any(
