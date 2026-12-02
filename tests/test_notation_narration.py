@@ -438,7 +438,9 @@ class CueNotationTests(unittest.TestCase):
             ("We have log-base two of eight equals three.", "log-base two of eight equals three",
              r"\log_{2}\left(8\right)=3"),
         ):
-            self.assertEqual(self.pairs(source), [(phrase, latex)])
+            matches = self.matches(source)
+            self.assertEqual([m.latex for m in matches], [latex])
+            self.assertEqual([part.source_text for part in matches[0].spans], [phrase])
         matches = self.matches("Take logarithm‑base 5", "of 1 over 25 equals negative 2.")
         self.assertEqual([m.latex for m in matches], [r"\log_{5}\left(\frac{1}{25}\right)=-2"])
         self.assertEqual([part.source_text for part in matches[0].spans],
