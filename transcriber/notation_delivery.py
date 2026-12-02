@@ -33,6 +33,7 @@ POLICY_V14 = ("explicit-notation-v12", "explicit-ast-latex-v10", "explicit-narra
 POLICY_V15 = ("explicit-notation-v13", "explicit-ast-latex-v11", "explicit-narration-v15")
 POLICY_V16 = ("explicit-notation-v14", "explicit-ast-latex-v11", "explicit-narration-v16")
 POLICY_V17 = ("explicit-notation-v15", "explicit-ast-latex-v12", "explicit-narration-v17")
+POLICY_V18 = ("explicit-notation-v16", "explicit-ast-latex-v12", "explicit-narration-v18")
 MAX_CUES = 100000
 MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 MAX_JOIN_CUES = 3
@@ -49,7 +50,7 @@ def valid_text(value, limit):
 def validate_policy(policy):
     require_keys(policy, "recognition latex narration renderer")
     version = (policy["recognition"], policy["latex"], policy["narration"])
-    if version not in (POLICY_V1, POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10, POLICY_V11, POLICY_V12, POLICY_V13, POLICY_V14, POLICY_V15, POLICY_V16, POLICY_V17):
+    if version not in (POLICY_V1, POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10, POLICY_V11, POLICY_V12, POLICY_V13, POLICY_V14, POLICY_V15, POLICY_V16, POLICY_V17, POLICY_V18):
         raise DeliveryError("Unsupported notation recognition policy")
     renderer = policy["renderer"]
     require_keys(renderer, "policy lock_sha256 worker_sha256")
@@ -57,7 +58,7 @@ def validate_policy(policy):
         raise DeliveryError("Unsupported notation renderer policy")
     digest(renderer["lock_sha256"])
     digest(renderer["worker_sha256"])
-    return RULES | {"named_math_symbol"} if version in (POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10, POLICY_V11, POLICY_V12, POLICY_V13, POLICY_V14, POLICY_V15, POLICY_V16, POLICY_V17) else RULES
+    return RULES | {"named_math_symbol"} if version in (POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10, POLICY_V11, POLICY_V12, POLICY_V13, POLICY_V14, POLICY_V15, POLICY_V16, POLICY_V17, POLICY_V18) else RULES
 
 
 def validate_pngs(images):

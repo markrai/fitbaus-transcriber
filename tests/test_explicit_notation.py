@@ -124,6 +124,30 @@ class ExplicitNotationTests(unittest.TestCase):
                 self.assertIsNone(recognize_explicit(source))
         self.assertEqual(key("1.602e-19"), key("1.602*e-19"))
 
+    def test_log_orthographic_aliases_preserve_structural_identity(self):
+        for alias, canonical in (
+            ("natural log of x", "natural logarithm of x"),
+            ("natural-log of x", "natural logarithm of x"),
+            ("natural‐logarithm of x", "natural logarithm of x"),
+            ("natural‑log of x", "natural logarithm of x"),
+            ("logarithm of x", "log of x"),
+            ("log-base 5 of 1 over 25 equals negative 2", "log base 5 of 1 over 25 equals negative 2"),
+            ("logarithm‑base two of eight equals three", "log base two of eight equals three"),
+        ):
+            with self.subTest(alias=alias):
+                match = recognize_explicit(alias)
+                expected = recognize_explicit(canonical)
+                self.assertIsNotNone(match)
+                self.assertIsNotNone(expected)
+                self.assertEqual(match.key(), expected.key())
+                self.assertEqual(match.latex(), expected.latex())
+                self.assertEqual(match.source_text, alias)
+                validate(match.tree, alias)
+        for source in ("natural log of data", "logarithm of x plus y", "natural-log of x squared",
+                       "log-base 1 of x", "logarithm-base x of y", "log-base 5 of 1 over 25 plus x",
+                       "natural-logarithmic", "log-based model", "sign of x", "pie squared"):
+            self.assertIsNone(recognize_explicit(source), source)
+
     def test_radical_aliases_preserve_structural_identity(self):
         for alias, canonical in (("second root of five", "square root of five"),
                                  ("third-root of x", "cube root of x"),
