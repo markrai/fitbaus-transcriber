@@ -19,6 +19,33 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_bounded_compound_function_relations(self):
+        for source, latex in (
+            ("L of ab equals L of a plus L of b", r"L\left(ab\right)=L\left(a\right)+L\left(b\right)"),
+            ("F of xy equals F of x times F of y", r"F\left(xy\right)=F\left(x\right)\times F\left(y\right)"),
+            ("log of x to the power of m equals m times log of x", r"\log\left(x^{m}\right)=m\times\log\left(x\right)"),
+            ("x to the power of m equals exponentiation of m times log of x", r"x^{m}=\exp\left(m\times\log\left(x\right)\right)"),
+            ("a to the power of b equals exponentiation of b times log a", r"a^{b}=\exp\left(b\times\log\left(a\right)\right)"),
+            ("exponentiation of x plus y equals exponentiation of x times exponentiation of y",
+             r"\exp\left(x+y\right)=\exp\left(x\right)\times\exp\left(y\right)"),
+            ("log of exponentiation of x equals exponentiation of log of x which equals x",
+             r"\log\left(\exp\left(x\right)\right)=\exp\left(\log\left(x\right)\right)=x"),
+        ):
+            with self.subTest(source=source):
+                result = recognize_explicit(source)
+                self.assertIsNotNone(result)
+                self.assertEqual(result.source_text, source)
+                self.assertEqual(result.latex(), latex)
+                validate(result.tree, source)
+        for source in ("L of ab", "L of ab equals M of a plus L of b",
+                       "L of ab equals L of a plus L of c", "A of ab equals A of a plus A of b",
+                       "log of x squared", "log of x plus y", "exponentiation of m times log of x",
+                       "x to the power of m equals exponentiation of n times log of x",
+                       "log of x to the power of m equals n times log of x",
+                       "exponentiation of x plus y equals exponentiation of x times exponentiation of z",
+                       "log of exponentiation of x equals exponentiation of log of x which equals y"):
+            self.assertIsNone(recognize_explicit(source), source)
+
     def test_explicit_logarithms_and_nested_functions(self):
         for source, latex in (
             ("log base 5 of 1 over 25 equals negative 2", r"\log_{5}\left(\frac{1}{25}\right)=-2"),

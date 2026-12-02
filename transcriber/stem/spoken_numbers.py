@@ -207,6 +207,69 @@ def equation_product(tokens, index):
     return False
 
 
+def normalize_named_functions(source, tokens):
+    result = []
+    i = 0
+    while i < len(tokens):
+        row = tokens[i:i + 11]
+        if (len(row) == 11 and latin_variable(row[0]) and row[0].value.isupper()
+                and row[0].value not in "AID"
+                and all(row[j].kind is Kind.SYMBOL and row[j].value == row[0].value for j in (4, 8))
+                and all(row[j].kind is Kind.WORD and row[j].value.lower() == "of" for j in (1, 5, 9))
+                and row[2].kind is Kind.WORD and compact_variables(row[2].source_text)
+                and latin_variable(row[6]) and latin_variable(row[10])
+                and row[2].source_text == row[6].value + row[10].value
+                and row[3].kind is Kind.RELATION and row[3].value == "="
+                and row[7].kind is Kind.OPERATOR and row[7].value in ("+", "*")
+                and all(horizontal_gap(source, left, right) for left, right in zip(row, row[1:]))):
+            def marker(j):
+                return Token(Kind.FUNCTION, "named:" + row[j].value, Form.SPOKEN,
+                             row[j].start, row[j + 1].end, source[row[j].start:row[j + 1].end])
+            product = row[2]
+            result.extend((marker(0),
+                           Token(Kind.SYMBOL, product.source_text[0], Form.SYMBOLIC,
+                                 product.start, product.start + 1, product.source_text[0]),
+                           Token(Kind.SYMBOL, product.source_text[1], Form.SYMBOLIC,
+                                 product.start + 1, product.end, product.source_text[1]),
+                           row[3], marker(4), row[6], row[7], marker(8), row[10]))
+            i += 11
+            continue
+        result.append(tokens[i])
+        i += 1
+    return result
+
+
+def normalize_inverse_continuation(source, tokens):
+    result = []
+    i = 0
+    while i < len(tokens):
+        row = tokens[i:i + 12]
+        if (len(row) == 12
+                and row[0].kind is Kind.FUNCTION and row[0].value == "log"
+                and row[1].kind is Kind.WORD and row[1].value.lower() == "of"
+                and row[2].kind is Kind.FUNCTION and row[2].value == "exp"
+                and row[2].source_text.lower().split()[-1] == "of"
+                and latin_variable(row[3]) and row[4].kind is Kind.RELATION and row[4].value == "="
+                and row[5].kind is Kind.FUNCTION and row[5].value == "exp"
+                and row[5].source_text.lower().split()[-1] == "of"
+                and row[6].kind is Kind.FUNCTION and row[6].value == "log"
+                and row[7].kind is Kind.WORD and row[7].value.lower() == "of"
+                and latin_variable(row[8]) and row[8].value == row[3].value
+                and row[9].kind is Kind.WORD and row[9].value.lower() == "which"
+                and row[10].kind is Kind.RELATION and row[10].value == "="
+                and latin_variable(row[11]) and row[11].value == row[3].value
+                and all(horizontal_gap(source, left, right) for left, right in zip(row, row[1:]))):
+            result.extend(row[:9])
+            result.append(Token(Kind.RELATION, "=", Form.SPOKEN, row[9].start,
+                                row[10].end, source[row[9].start:row[10].end]))
+            result.append(row[11])
+            i += 12
+            continue
+        result.append(tokens[i])
+        i += 1
+    return result
+
+
 def normalize_log_tokens(source, tokens):
     result = []
     for index, token in enumerate(tokens):
@@ -482,7 +545,12 @@ def tokenize_explicit(source):
         i = j
     result = []
     cursor = 0
-    for token in normalize_log_tokens(source, normalize_function_tokens(source, expand_compact_products(source, normalize_calculus_tokens(source, merged)))):
+    normalized = normalize_calculus_tokens(source, merged)
+    normalized = expand_compact_products(source, normalized)
+    normalized = normalize_function_tokens(source, normalized)
+    normalized = normalize_log_tokens(source, normalized)
+    normalized = normalize_named_functions(source, normalized)
+    for token in normalize_inverse_continuation(source, normalized):
         if token.start > cursor:
             result.append(Token(Kind.WHITESPACE, source[cursor:token.start], Form.RAW,
                                 cursor, token.start, source[cursor:token.start]))

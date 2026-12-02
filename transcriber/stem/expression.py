@@ -147,6 +147,12 @@ class Call(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class NamedCall(Expr):
+    name: str
+    argument: Expr
+
+
+@dataclass(frozen=True, slots=True)
 class BasedLog(Expr):
     base: Number
     argument: Expr
@@ -181,7 +187,7 @@ class Relation:
     operators: tuple[RelationOp, ...]
 
 
-Expression = Number | Scientific | Fraction | Symbol | Unary | Binary | Power | Subscript | Call | BasedLog | Integral | Group | Factorial | Postfix
+Expression = Number | Scientific | Fraction | Symbol | Unary | Binary | Power | Subscript | Call | NamedCall | BasedLog | Integral | Group | Factorial | Postfix
 Tree = Expression | Relation
 
 
@@ -207,7 +213,7 @@ def validate(tree: Tree, source: str) -> Validation:
             raise ValueError("Expression complexity limit")
         deepest = max(deepest, depth)
         kind = type(node)
-        if kind not in (Number, Scientific, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, BasedLog, Integral, Group, Factorial, Postfix, Relation):
+        if kind not in (Number, Scientific, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, NamedCall, BasedLog, Integral, Group, Factorial, Postfix, Relation):
             raise ValueError("Unsupported expression node")
         if id(node) in seen:
             raise ValueError("Expression must be a tree without shared nodes")
@@ -265,6 +271,11 @@ def validate(tree: Tree, source: str) -> Validation:
                         or not node.argument.name.isascii() or not node.argument.name.isalpha()):
                     raise ValueError("Unsupported calculus quantity")
             children = (node.argument,)
+        elif kind is NamedCall:
+            if (type(node.name) is not str or len(node.name) != 1
+                    or not node.name.isascii() or not node.name.isupper() or node.name in "AID"):
+                raise ValueError("Unsupported named function")
+            children = (node.argument,)
         elif kind is BasedLog:
             if (type(node.base) is not Number or not node.base.value.isascii()
                     or not node.base.value.isdigit() or len(node.base.value) > 4
@@ -312,6 +323,10 @@ def validate(tree: Tree, source: str) -> Validation:
         if kind in (Integral, BasedLog):
             if not span.start < children[0].span.start or children[-1].span.end != span.end:
                 raise ValueError("Invalid integral or logarithm span")
+        elif kind is NamedCall:
+            if (not span.start < children[0].span.start or children[0].span.end != span.end
+                    or re.fullmatch(node.name + r"[ \t]+(?i:of)[ \t]*", source[span.start:children[0].span.start]) is None):
+                raise ValueError("Invalid named function span")
         elif kind in (Unary, Call):
             if not span.start < children[0].span.start or children[0].span.end != span.end:
                 raise ValueError("Invalid prefix span")
@@ -375,6 +390,8 @@ def structural_key(tree: Tree, source: str) -> tuple:
             return ("subscript", key(node.base), key(node.index))
         if kind is Call:
             return ("call", node.function.value, key(node.argument))
+        if kind is NamedCall:
+            return ("named_call", node.name, key(node.argument))
         if kind is BasedLog:
             return ("based_log", key(node.base), key(node.argument))
         if kind is Integral:
