@@ -9,6 +9,20 @@ def math_tokens(text):
 
 
 class TokenizerTests(unittest.TestCase):
+    def test_expanded_log_orthographic_aliases_preserve_raw_tokens(self):
+        for source, value in (("natural log", "ln"), ("natural‑logarithm", "ln"),
+                              ("logarithm of", "log"), ("log-base", "log_base")):
+            with self.subTest(source=source):
+                expanded = tokenize(source, expanded=True)
+                self.assertEqual(len(expanded), 1)
+                self.assertEqual((expanded[0].kind, expanded[0].value), (Kind.FUNCTION, value))
+                self.assertEqual((expanded[0].start, expanded[0].end, expanded[0].source_text),
+                                 (0, len(source), source))
+                legacy = tokenize(source)
+                self.assertEqual("".join(t.source_text for t in legacy), source)
+                self.assertFalse(len(legacy) == 1 and legacy[0].kind is Kind.FUNCTION
+                                 and legacy[0].value == value)
+
     def test_spoken_and_symbolic_numbers_and_powers(self):
         self.assertEqual(math_tokens("x squared plus one equals zero"), math_tokens("x² + 1 = 0"))
         self.assertEqual(math_tokens("x cubed"), math_tokens("x³"))

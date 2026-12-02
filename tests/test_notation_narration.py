@@ -431,6 +431,27 @@ class CueNotationTests(unittest.TestCase):
         for text in ("The code is LdW.", "The ads equals zero.", "We have dx plus dy."):
             self.assertEqual(self.matches(text), ())
 
+    def test_log_orthographic_aliases_preserve_cue_provenance(self):
+        for source, phrase, latex in (
+            ("Consider natural‑log of x.", "natural‑log of x", r"\ln\left(x\right)"),
+            ("Take logarithm of x.", "logarithm of x", r"\log\left(x\right)"),
+            ("We have log-base two of eight equals three.", "log-base two of eight equals three",
+             r"\log_{2}\left(8\right)=3"),
+        ):
+            matches = self.matches(source)
+            self.assertEqual([m.latex for m in matches], [latex])
+            self.assertEqual([part.source_text for part in matches[0].spans], [phrase])
+        matches = self.matches("Take logarithm‑base 5", "of 1 over 25 equals negative 2.")
+        self.assertEqual([m.latex for m in matches], [r"\log_{5}\left(\frac{1}{25}\right)=-2"])
+        self.assertEqual([part.source_text for part in matches[0].spans],
+                         ["logarithm‑base 5", "of 1 over 25 equals negative 2"])
+        self.assertEqual(self.matches("Take logarithm‑base 5", "of 1 over 25 equals negative 2.",
+                                      gap=MAX_GAP_MS + 1), ())
+        for source in ("Keep a natural log of data.", "The logarithm of the value.",
+                       "A natural-logarithmic scale.", "The log-based model is ready.",
+                       "The natural log of x plus y.", "The sign of x.", "The pie is delicious."):
+            self.assertEqual(self.matches(source), ())
+
     def test_explicit_logarithm_cue_provenance(self):
         matches = self.matches("Take log base 5", "of 1 over 25 equals negative 2.")
         self.assertEqual(len(matches), 1)

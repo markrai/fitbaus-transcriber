@@ -176,8 +176,20 @@ _RADICAL_ALIASES = {
                                        "eighth", "ninth", "tenth"), 4)},
 }
 
+_LOG_ORTHOGRAPHIC_ALIASES = {
+    "natural log": (Kind.FUNCTION, "ln"),
+    "natural logarithm": (Kind.FUNCTION, "ln"),
+    "log base": (Kind.FUNCTION, "log_base"),
+    "logarithm base": (Kind.FUNCTION, "log_base"),
+}
+
+
 _EXPANDED_PHRASES = {
     **_PHRASES,
+    **{phrase.replace(" ", separator): entry
+       for phrase, entry in _LOG_ORTHOGRAPHIC_ALIASES.items()
+       for separator in (" ", "-", "‐", "‑")},
+    "logarithm of": (Kind.FUNCTION, "log"),
     **{phrase.replace(" ", separator): (Kind.FUNCTION, value)
        for phrase, value in _RADICAL_ALIASES.items()
        for separator in (" ", "-", "‐", "‑")},
@@ -186,8 +198,6 @@ _EXPANDED_PHRASES = {
     "the integral of": (Kind.FUNCTION, "integral"),
     "the integral of the": (Kind.FUNCTION, "integral"),
     "asterisk": (Kind.SYMBOL, "asterisk"),
-    "log base": (Kind.FUNCTION, "log_base"),
-    "logarithm base": (Kind.FUNCTION, "log_base"),
     "exponentiation of": (Kind.FUNCTION, "exp"),
     "exp": (Kind.FUNCTION, "exp"),
     "exponential of": (Kind.FUNCTION, "exp"),
