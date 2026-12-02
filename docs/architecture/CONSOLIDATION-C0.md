@@ -1,0 +1,60 @@
+# C.0: Consolidation inventory and migration gates
+
+Status: source inventory and proposed migration design, not migration approval or physical qualification. Source snapshots: canonical Transcriber `e3890598289762ef8162fd5c28122fe18d5f7276` (TOC #88, CI #697 passed); Heavy `ba1fe6cf272839dea1cb49c032f92bec50217cd4` (development reference #100; preceding evaluation #99 CI #218 passed). Heavy pins canonical `651cd6ae1939d4f7258952c9fbd2ef6a45b94c37` (CI #693). The later canonical change is CI-only; no pin change is needed for the inventory. References below are source paths in these snapshots.
+
+## Existing ownership and migration inventory
+
+| Capability | Heavy source | Canonical source / target ownership | C.1 treatment |
+| --- | --- | --- | --- |
+| Workbench browser UI and routes | app.py, web/index.html, app.js, style.css, review.html, review.js | proposed transcriber/workbench package and static assets | preserve loopback server, route semantics and startup asset loading; no LAN exposure |
+| ABS login and catalog, covers | abs_auth.py; heavy.py Library | transcriber/audiobookshelf.py; server source authorization | preserve interactive session behavior initially; unify authorization only later |
+| GPU transcription, decode, batch jobs | heavy.py GpuEngine, process_book, decode | transcriber/engine.py, inference_process.py, runner.py, dispatcher.py, background.py, model.py | isolate optional GPU backend; preserve Large-v3 profile and fail-closed CUDA behavior |
+| Shared transcript and notation | Heavy imports transcriber.contract, transcriber.engine; stem compatibility modules alias transcriber.stem | transcriber/contract.py, transcriber/stem | keep canonical definitions; eliminate pin and aliases only after import and behavior parity |
+| Companion and EPUB inspection | companions.py, epub_inventory.py, epub_assets.py, epub_vector.py | new workbench enrichment package; visual_delivery.py and visual_retrieval.py remain receivers | preserve limits, file identities and parser isolation; no broader access |
+| Alignment, timing, enrichment | epub_alignment.py, epub_timing.py, epub_enrichment.py, epub_delivery.py, visual_review.py | optional workbench enrichment; canonical receivers unchanged | preserve exact artifacts, review flow and render policy |
+| Notation candidate building and publication | stem/notation_artifact.py, notation_publish.py, notation_compare.py | canonical recognition/render; new workbench candidate preparation | preserve CLI and schemas; no new engine grammar |
+| Research and evaluation | stem/corpus, acquisition, conversion, dictionary, matcher, hybrid, independent_review, failure_inventory, qualification modules; tools/export_retained_transcripts.py | optional research tooling, outside server runtime import closure | keep corpus, fixtures, provenance and independent suites; do not ship bulk research data in CPU image |
+| Receiver transport | heavy.py TranscriberServer, SSH to Docker Compose CLI | transcriber/__main__.py, heavy_import.py, notation_delivery.py, visual_delivery.py | retain transport through C.1/C.2; replace in C.3 after parity |
+| CI and launchers | ci.py, ci.bat, ci.sh, test_suite.py, setup.ps1, run.bat | canonical ci.sh/ci.bat and workflows | retain separate core/STEM/renderer and CPU/container stages; avoid launcher name collision |
+
+The source trees contain 50 canonical and 47 Heavy paths matching tests/test_*. These are file counts, not executed test counts. Heavy test_suite.py separates research by test_stem prefix. Preserve all test coverage and namespace colliding tests rather than overwriting them.
+
+## Dependency, build and licensing inventory
+
+Canonical Dockerfile uses Python 3.12 slim, Node 24 renderer build, faster-whisper 1.2.1, Pillow 13.0.0, ffmpeg, libgomp1, openssl; bundles default model, installs renderer dependencies and runs as UID/GID 10001. Compose defaults: loopback host bind, port 8765, named transcriber-data volume at /data, read-only filesystem, 16 MiB tmpfs, 2 CPU and 2 GiB defaults, no added capabilities, no-new-privileges and 128 PID limit. Release/NAS compose variants and release image verification must remain supported.
+
+Heavy requirements.txt pins faster-whisper 1.2.1 and ctranslate2 4.9.1; requirements-delivery.txt pins Pillow 13.0.0. setup.ps1 creates .venv and verifies a CUDA device. README requires Windows OpenSSH, FFmpeg, NVIDIA driver, CUDA 12 cuBLAS and cuDNN 9. Preserve explicit GPU requirement (no silent fallback). Heavy core CI uses Windows, Python 3.12, Node 24; research and renderer have separate workflows. Heavy .upstream clone is a build/setup mechanism, not a persisted transcript dependency. Both Heavy renderer package manifests pin MathJax 4.1.3, newcm font 4.1.3 and resvg 2.6.2; do not assume byte-equivalent generated npm locks or renderer identities across layouts. Preserve renderer policy hashes and historical candidates until qualified.
+
+Canonical LICENSE is AGPLv3; Whisper model notice is copied from licenses/whisper-MIT.txt. Heavy snapshot has no root LICENSE in the inspected tree. This is a migration gate, not evidence that all Heavy assets may be relicensed. Obtain maintainer confirmation of rights and intended licensing; inventory corpus source registry, upstream data and asset notices, model and third-party package licenses, and preserve applicable notices. No automatic license replacement or external data redistribution. Record actual dependency resolution and lock provenance before a release; source requirements are not a complete SBOM.
+
+## Persistent data and contract compatibility
+
+- Canonical /data: existing model/cache/job/background/annotation/visual/summary and pairing state. Keep volume and database ownership; do not mount them into an independent worker. Inventory actual deployed schema/version and sizes read-only before migration.
+- Heavy work directory (default repository/work; override --work-dir): history.json keyed by ABS item; per-book checkpoint directories keyed by AudioIdentity.cache_key() and 16-character SHA-256 profile key, canonical window files by start_ms. Preserve source/item/audio revision, language/profile, exact coverage, cue offsets and times. Keep work root configurable; never infer titles from cache hashes.
+- Heavy delivery and review directories, notation candidates, enrichment artifacts, private stem-qualification reports: inventory exact path names, schemas, checksums and dependencies locally; keep raw content, credentials and book identifiers out of Git. Known schemas include fitbaus.heavy-transcript/v1 (32 MiB maximum bundle), fitbaus.epub-enrichment/v1, fitbaus.epub-delivery-candidate/v1, fitbaus.notation-annotation-candidate/v1. Canonical receiver rechecks source manifest and exact profile/coverage, transactional replacement and quotas. Preserve immutable artifact IDs, source fingerprints and old policy admission. No destructive cache retirement.
+- The Heavy source pins Large-v3 FP16 model revision edaa852ec7e145841d8ffdb056a99866b5f0a478, beam5 segments-v1 and language suffix. Do not rename or silently reinterpret profile strings. Keep 300,000 ms window contract; duration/partial final windows and existing resource limits remain authoritative.
+- Freeze Measurement development reference: 703 recognized, 7,000 cues, 112 windows, evidence SHA-256 7e4ebcb59d9cab7ad13790cd741caf22939d566a1881e5695867cb2e669818a0, transcript SHA-256 80e0f655ea578d2c274da0d5d2ac30e92e90e7fd0dab78506373cd7c6c18bdeb, policy v16/v12/v18. Original immutable baseline 678 remains untouched. Recognition delta review does not qualify renderer bytes, end-to-end semantic accuracy or playback. Heavy #99 independent tooling exists; actual holdout scoring remains pending.
+
+## Proposed history-preserving migration
+
+Prefer merging the Heavy history on a dedicated integration branch, with a relocation commit that moves Heavy sources/tests/static assets into a collision-free namespace before merging histories. Preserve original commit ancestry and authorship; do not squash-import the historical tree. Candidate layout: transcriber/workbench/ for runtime code, tests/workbench/ for behavior tests, tools/stem-research/ or a distinct optional package for research. Exact package names and CLI wrappers are provisional until import graph and entrypoint review. First verify licensing and rehearse against disposable clones; compare complete trees and verify both ancestor heads. Keep canonical Dockerfile, compose, CI scripts and production API as the baseline. Add compatible Windows Workbench launcher and optional GPU setup; use same shared production modules rather than a second copy. No production deployment from migration branch. Keep original Heavy repo available until C.4. History may contain data that cannot be redistributed; inspect before importing; if blocked, retain history in the original private archive with explicitly approved migration mechanism instead.
+
+## Baselines and rollback evidence required before implementation
+
+| Gate | Evidence | Status |
+| --- | --- | --- |
+| Source ownership and dependency inventory | above map, pinned trees, complete local data manifest and resolved dependency/license review | source-level draft, local inventory pending |
+| Independent recognition | two unseen retained books, blinded labels, per-title precision/recall and FP rate; decide bounded exit explicitly | pending, not passed |
+| CPU baseline (Vega) | current image digest/tag, git revision, compose configuration with secrets redacted, health/readiness, model availability, paired API contract checks; disposable verified backup/restore of data; existing limits | not collected in C.0 |
+| GPU baseline (Titan) | current checkout + engine pin, local CI core and applicable research/render suites, real CUDA model/device readiness and bounded transcription benchmark, representative Workbench/EPUB and staged artifact operations in disposable scope | not collected in C.0 |
+| Renderer parity | same input, explicit policy, dependency/worker hashes, output validation and provenance; do not bless lock differences from recognition-only result | pending |
+| Migration rehearsal | disposable clones, complete ancestor checks, no path collisions, preserve schemas and entrypoints, same tests, CPU startup without GPU imports, local GPU launcher parity | pending |
+| Rollback | immutable old revisions/images, validated volume backup and separate work backup, restore dry run, legacy import still available; document irreversible changes before they exist | pending |
+
+Preserve existing installs and data until rehearsal passes. Use new disposable volumes and work roots for qualification, never point both writers at production data. If C.1 breaks parity, revert the integration branch or return to old checkout and existing image; if a later schema changes, restore from verified pre-upgrade backup, not blind downgrade. Do not delete checkpoints, archive Heavy, touch production credentials or migrate the live volume in C.0.
+
+C.2 is a separate security gate: current Workbench binds 127.0.0.1:8780 with interactive ABS credentials and host checks. Local trust cannot be extended to LAN by changing bind address. Require authenticated operator sessions, source authorization, CSRF/origin controls, secure transport and bounded browser API; keep passwords out of browser/worker/CLI and logs. C.3 direct publication must retain manifest rechecks and server-owned transactions, admission, live playback priority, cancellation and recovery. C.5 remote GPU remains optional.
+
+## Decision / next action
+
+C.0 static preparation is compatible with unresolved S.2I.6. No runtime change in this PR. Complete the bounded independent evaluation or explicitly agree to defer it with an evidence limitation before C.1. Confirm the Heavy licensing and history approach; collect read-only runtime baseline and sanitized inventory on both hosts; then implement a disposable migration rehearsal. No measured resource improvement, deployment or physical qualification claimed.

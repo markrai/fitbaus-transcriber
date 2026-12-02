@@ -33,18 +33,18 @@ Finish the bounded STEM milestone while making consolidation-compatible choices,
 | S.2I.4B.2 | Development delta-review pass | Transcriber #84 CI #677 passed; Heavy #95 local core pass. Measurement 692: 16 integral additions retained; 5 new logarithmic annotations (4 upgrades, 1 new), 2 justified incomplete-fragment removals, no unintended losses identified in reviewed deltas. Compound function scope remains incomplete. |
 | S.2I.4B.3 | Development delta-review pass | Transcriber #85 CI #683 and Heavy #96 CI #212 passed. Measurement 695: three faithful differential additions, all 21 earlier additions retained with identical spans/rules/LaTeX, no new removals or modifications. Local CI confirmation and independent qualification separate. |
 | S.2I.4B.4 | Development delta-review pass | Transcriber #86 CI #687 and Heavy #97 CI #214 passed. Measurement 699: all six compound-function targets recovered, two justified replacements, 23 earlier additions unchanged, no unresolved regressions identified in reviewed deltas. |
-| S.2I.5 | Implementation / qualification | Explicit logarithm lexical and hyphenation aliases with synthetic equivalence, provenance and ordinary-prose negative fixtures. No evidence-supported new homophone substitutions established; defer those rather than guess. Compare against reviewed 699-expression result. |
-| S.2I.6 | Planned | Precision/recall comparison on representative STEM and non-STEM narration, exact provenance/cue timing, renderer/cache policy regression and ordinary CI. Record actual measured scope. |
+| S.2I.5 | Development delta-review pass | Transcriber #87 CI #693, Heavy #98 CI #216 and #100 merged. Measurement 703 recognized; four new logarithm spans reviewed, previous 29 addition span hashes preserved, eight prior removals unchanged. Policy v16/v12/v18. No speculative homophones or independent semantic/playback claim. |
+| S.2I.6 | Infrastructure merged; evidence pending | Heavy #99 CI #218 passed. Blind full-window sampling and exact span/LaTeX scoring available. Select unseen STEM and non-STEM books, freeze complete independent labels, report measured precision/recall and false positives. Renderer/cache and ordinary CI qualification separate. |
 
 Exit after bounded changes and comparative evaluation; defer open-ended grammar ambitions to after consolidation. A missed formula is preferable to an incorrect one. New recognition policies preserve historical staged compatibility and distinguish local cache/relevance evidence. CI alone does not prove playback.
 
 ## Consolidation milestone (C)
 
-Phase IDs C.0–C.5 are planned, not implemented. Start C.0 after the bounded STEM milestone; compatibility-preserving preparation now is allowed.
+Phase IDs C.0–C.5 remain the migration sequence. C.0 source inventory and baseline planning are underway: [consolidation inventory](architecture/CONSOLIDATION-C0.md). Read-only preparation is allowed while S.2I.6 evidence is pending; do not claim STEM qualification or start behavior-changing migration until the gate is resolved.
 
 | Phase | Objective and exit gate |
 | --- | --- |
-| C.0 | Inventory Heavy modules, GUI/API, dependency locks, licenses, checkpoint/artifact formats and references. Establish baseline and rollback plan for CPU and GPU installs. Decide exact code and history migration mechanism. |
+| C.0 | Source inventory drafted; verify licensing, measured CPU/GPU baselines, retained-data inventory and rollback plan. Decide and rehearse exact history migration mechanism. |
 | C.1 | Bring Workbench and Heavy code into canonical repository without behavior changes. Keep CPU-only startup independent of optional packages. Preserve CLI/GUI, tests and checkpoints or provide explicit migration. Remove pinned checkout and compatibility duplication only after equivalence. |
 | C.2 | Integrate server-hosted Workbench securely, maintaining operator/source authorization and browser session boundaries. Preserve EPUB enrichment and isolated untrusted parsers. Keep optional GPU image/profile separate. Qualify CPU-only deployment on Vega and GPU execution on a suitable target. |
 | C.3 | Unify orchestration/model registry and direct publication through validated server-owned interfaces. Preserve live-ASR priority, cancellation, resource admission, resumability, retention and exact profiles. Replace local SSH import only after parity; retain legacy import for transition/rollback. |
