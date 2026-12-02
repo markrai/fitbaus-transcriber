@@ -155,7 +155,7 @@ class ExplicitNotationLatexTests(unittest.TestCase):
     def test_bounded_differential_equations_and_ratios(self):
         for spoken, expected in (
             ("dA over dy equals 2x", r"\frac{dA}{dy}=2x"),
-            ("dA equals 4x squared dx", r"dA=4x^{2}\times dx"),
+            ("dA equals 4x squared dx", "dA=4x^{2}dx"),
             ("dx over dy", r"\frac{dx}{dy}"),
             ("dx times dy", r"dx\times dy"),
             ("dA equals LdW", "dA=LdW"),
