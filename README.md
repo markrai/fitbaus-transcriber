@@ -121,7 +121,7 @@ On the first successful publication, verify the package is public in GitHub pack
 
 ## Run CI locally
 
-The root launchers run the same two jobs as [GitHub Actions CI](.github/workflows/ci.yml), using the current working tree, including uncommitted changes.
+The root launchers expose the three [ordinary CI jobs](.github/workflows/ci.yml) and the two [STEM research qualification jobs](.github/workflows/research.yml), using the current working tree, including uncommitted changes. The existing default and `all` remain production-only for compatibility; `full` explicitly runs all five suites.
 
 Linux (or WSL2):
 
@@ -129,6 +129,10 @@ Linux (or WSL2):
 ./ci.sh
 ./ci.sh tests
 ./ci.sh container
+./ci.sh workbench
+./ci.sh stem
+./ci.sh renderer
+./ci.sh full
 ```
 
 Windows Command Prompt or PowerShell:
@@ -137,9 +141,13 @@ Windows Command Prompt or PowerShell:
 ci.bat
 ci.bat tests
 ci.bat container
+ci.bat workbench
+ci.bat stem
+ci.bat renderer
+ci.bat full
 ```
 
-Windows uses the default WSL2 distribution rather than native Python, because the tests require Linux facilities such as PTYs and file locks. Install Python 3.12 in that distribution and enable Docker Desktop WSL integration or configure a local Linux AMD64 Docker engine. On Linux, install Python 3.12, Bash, Docker Engine with Compose v2, curl, espeak-ng and standard coreutils. On Ubuntu 24.04, the non-Docker dependencies can be installed with `sudo apt-get install python3.12 curl espeak-ng`. The scripts do not install dependencies or request elevated privileges.
+On Windows, production tests and container qualification use the default WSL2 distribution because the tests require Linux facilities such as PTYs and file locks. Install Python 3.12 in that distribution and enable Docker Desktop WSL integration or configure a local Linux AMD64 Docker engine. On Linux, install Python 3.12, Bash, Docker Engine with Compose v2, curl, espeak-ng and standard coreutils. On Ubuntu 24.04, the non-Docker dependencies can be installed with `sudo apt-get install python3.12 curl espeak-ng`. The production scripts do not install host dependencies or request elevated privileges. Workbench (`core` is an alias), STEM and renderer use native Windows Python 3.12 when invoked via ci.bat; on Linux they use Python 3.12 on the host. Workbench and renderer need Node.js 24 and npm and install their existing pinned decoder/renderer dependencies as applicable. STEM tests do not need Node.js. No CUDA runtime, credentials or model weights are required for these three suites. Research and renderer remain separate from ordinary CI. Full mode continues after ordinary failures and returns nonzero if any suite fails; interrupts stop the run. Each root invocation emits one aggregate RESULT and TOC, colored in supported terminals. Existing legacy-heavy launchers and their core default and all selector remain available.
 
 With no argument, both jobs run sequentially and the final exit status is nonzero if either fails. The tests job runs the complete unittest discovery, Python compilation and shell checks. The container job builds and deploys the source image, checks health, readiness, pairing and capabilities, then builds the release image and runs the existing synthetic-speech, offline CPU, API, persistence and NAS Compose verification scripts. The release-image build and verification share a 15-minute Docker-command deadline (bounded cleanup is separate). CI Docker probes close stdin, use bounded execution and emit stage headings. Short pairing and exec checks time out after 30 seconds; HTTP checks time out after 15 seconds. Release publishing, registry authentication and pushes are deliberately not part of CI.
 

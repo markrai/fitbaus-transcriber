@@ -3,7 +3,9 @@ set -eu
 completion() {
     result=$?
     trap - EXIT
-    LC_ALL=C date '+TOC: %-m/%-d/%Y - %-I:%M %p' || true
+    if [ "${FITBAUS_CI_TOC_SUPPRESS:-0}" != 1 ]; then
+        LC_ALL=C date '+TOC: %-m/%-d/%Y - %-I:%M %p' || true
+    fi
     exit "$result"
 }
 trap completion EXIT

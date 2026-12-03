@@ -57,3 +57,53 @@ class CICompletionTests(unittest.TestCase):
                     if tests != 130:
                         self.assertIn("PASS  tests" if tests == 0 else "FAIL  tests", result.stdout)
                         self.assertIn("PASS  container" if container == 0 else "FAIL  container", result.stdout)
+
+    def test_full_dispatch_and_single_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stub = Path(directory) / "bash"
+            log = Path(directory) / "calls"
+            stub.write_text("#!/bin/sh\n"
+                            'test "$FITBAUS_CI_TOC_SUPPRESS" = 1 || exit 99\n'
+                            'printf "%s\\n" "$2" >> "$CI_CALLS"\n'
+                            'case "$2" in\n'
+                            'stem) exit "$STEM_STATUS" ;;\n'
+                            'container) exit "$CONTAINER_STATUS" ;;\n'
+                            'tests|workbench|renderer) exit 0 ;;\n'
+                            '*) exit 98 ;;\n'
+                            'esac\n', encoding="utf-8")
+            stub.chmod(0o755)
+            for stem, container, expected, calls in (
+                (0, 0, 0, ["tests", "container", "workbench", "stem", "renderer"]),
+                (7, 0, 1, ["tests", "container", "workbench", "stem", "renderer"]),
+                (0, 143, 143, ["tests", "container"]),
+            ):
+                with self.subTest(stem=stem, container=container):
+                    log.write_text("", encoding="utf-8")
+                    result = self.invoke("full", env={
+                        "PATH": directory + os.pathsep + os.environ["PATH"],
+                        "CI_CALLS": str(log), "STEM_STATUS": str(stem),
+                        "CONTAINER_STATUS": str(container), "NO_COLOR": "1",
+                    })
+                    self.assert_completion(result, expected)
+                    self.assertEqual(log.read_text().splitlines(), calls)
+                    self.assertEqual(sum(line.startswith("RESULT: ") for line in result.stdout.splitlines()), 1)
+                    self.assertIn(f"RESULT: {'PASS' if expected == 0 else 'FAIL'} (exit code {expected})", result.stdout)
+
+    def test_optional_dispatch_preserves_native_suite_and_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stub = Path(directory) / "bash"
+            stub.write_text("#!/bin/sh\n"
+                            'test "$FITBAUS_CI_TOC_SUPPRESS" = 1 || exit 99\n'
+                            'test "$1" = legacy-heavy/ci.sh || exit 98\n'
+                            'test "$2" = "$EXPECTED_SUITE" || exit 97\n'
+                            'exit 7\n', encoding="utf-8")
+            stub.chmod(0o755)
+            for mode, suite in (("workbench", "core"), ("core", "core"),
+                                ("stem", "stem"), ("renderer", "renderer")):
+                with self.subTest(mode=mode):
+                    result = self.invoke(mode, env={
+                        "PATH": directory + os.pathsep + os.environ["PATH"],
+                        "EXPECTED_SUITE": suite, "NO_COLOR": "1",
+                    })
+                    self.assert_completion(result, 7)
+                    self.assertIn("RESULT: FAIL (exit code 7)", result.stdout)
