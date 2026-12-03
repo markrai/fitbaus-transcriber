@@ -25,7 +25,7 @@ Canonical Dockerfile uses Python 3.12 slim, Node 24 renderer build, faster-whisp
 
 Heavy requirements.txt pins faster-whisper 1.2.1 and ctranslate2 4.9.1; requirements-delivery.txt pins Pillow 13.0.0. setup.ps1 creates .venv and verifies a CUDA device. README requires Windows OpenSSH, FFmpeg, NVIDIA driver, CUDA 12 cuBLAS and cuDNN 9. Preserve explicit GPU requirement (no silent fallback). Heavy core CI uses Windows, Python 3.12, Node 24; research and renderer have separate workflows. Heavy .upstream clone is a build/setup mechanism, not a persisted transcript dependency. Both Heavy renderer package manifests pin MathJax 4.1.3, newcm font 4.1.3 and resvg 2.6.2; do not assume byte-equivalent generated npm locks or renderer identities across layouts. Preserve renderer policy hashes and historical candidates until qualified.
 
-Canonical LICENSE is AGPLv3; Whisper model notice is copied from licenses/whisper-MIT.txt. Heavy snapshot had no root LICENSE in the inspected tree. Maintainer confirmed matching AGPLv3 on 2026-12-02; Heavy PR #101 records the same LICENSE and README notice, merge pending. Project license alignment is confirmed; inventory corpus source registry, upstream data and asset notices, model and third-party package licenses, and preserve applicable notices. No automatic license replacement or external data redistribution. Record actual dependency resolution and lock provenance before a release; source requirements are not a complete SBOM.
+Canonical LICENSE is AGPLv3; Whisper model notice is copied from licenses/whisper-MIT.txt. Heavy snapshot had no root LICENSE in the inspected tree. Maintainer confirmed matching AGPLv3 on 2026-12-02; Heavy PR #101 merged at 4754322ca1fceb273fb7f3822118790a4de34d26 (CI #222 passed), recording the same LICENSE and README notice. Project license alignment is confirmed; inventory corpus source registry, upstream data and asset notices, model and third-party package licenses, and preserve applicable notices. No automatic license replacement or external data redistribution. Record actual dependency resolution and lock provenance before a release; source requirements are not a complete SBOM.
 
 ## Persistent data and contract compatibility
 
@@ -48,7 +48,7 @@ Prefer merging the Heavy history on a dedicated integration branch, with a reloc
 | CPU baseline (Vega) | current image digest/tag, git revision, compose configuration with secrets redacted, health/readiness, model availability, paired API contract checks; disposable verified backup/restore of data; existing limits | read-only runtime metadata collected; remaining evidence pending |
 | GPU baseline (Titan) | current checkout + engine pin, local CI core and applicable research/render suites, real CUDA model/device readiness and bounded transcription benchmark, representative Workbench/EPUB and staged artifact operations in disposable scope | read-only runtime metadata and CUDA enumeration collected; remaining evidence pending |
 | Renderer parity | same input, explicit policy, dependency/worker hashes, output validation and provenance; do not bless lock differences from recognition-only result | pending |
-| Migration rehearsal | disposable clones, complete ancestor checks, no path collisions, preserve schemas and entrypoints, same tests, CPU startup without GPU imports, local GPU launcher parity | pending |
+| Migration rehearsal | disposable clones, complete ancestor checks, no path collisions, preserve schemas and entrypoints, same tests, CPU startup without GPU imports, local GPU launcher parity | history/tree rehearsal passed; runtime parity pending |
 | Rollback | immutable old revisions/images, validated volume backup and separate work backup, restore dry run, legacy import still available; document irreversible changes before they exist | pending |
 
 Preserve existing installs and data until rehearsal passes. Use new disposable volumes and work roots for qualification, never point both writers at production data. If C.1 breaks parity, revert the integration branch or return to old checkout and existing image; if a later schema changes, restore from verified pre-upgrade backup, not blind downgrade. Do not delete checkpoints, archive Heavy, touch production credentials or migrate the live volume in C.0.
@@ -83,7 +83,7 @@ Use actual configured work root if overridden. Review output before sharing. The
 
 ## C.0 operator baseline evidence (2026-12-02)
 
-Vega checkout `f1d21acc3c06b7a5eaae3931affae4e2c4e026fe`; running Linux AMD64 image ID prefix `e61dfb2612f6` (1.88 GB as reported by Compose), healthy for two days. The checkout is not proof of the running image's source revision. Python 3.12.16; metadata scan 61 entries, 724360242 bytes (logical file sizes), no read errors, skipped links or truncation. Titan Heavy checkout `ba1fe6cf272839dea1cb49c032f92bec50217cd4`, shared engine `651cd6ae1939d4f7258952c9fbd2ef6a45b94c37`, both tracked-clean; Windows AMD64 Python 3.12.10, one CUDA device enumerated. Metadata scan 10,136 entries, 372828028 bytes, 175 checkpoint files, 9 notation files, 3 delivery files, 3 enrichment files, 18 qualification files. Other group 345358977 bytes: preserve it without guessing contents. Both environments report identical six inspected dependency versions: faster-whisper 1.2.1, ctranslate2 4.9.1, Pillow 13.0.0, av 19.0.2, huggingface-hub 2.5.0, tokenizers 0.23.3. This is non-atomic metadata, not verified backup, actual inference or renderer parity. Transcriber #90 merged with CI #705 pass. Heavy #101 CI #222 pass, merge outstanding at the check preceding this change.
+Vega checkout `f1d21acc3c06b7a5eaae3931affae4e2c4e026fe`; running Linux AMD64 image ID prefix `e61dfb2612f6` (1.88 GB as reported by Compose), healthy for two days. The checkout is not proof of the running image's source revision. Python 3.12.16; metadata scan 61 entries, 724360242 bytes (logical file sizes), no read errors, skipped links or truncation. Titan Heavy checkout `ba1fe6cf272839dea1cb49c032f92bec50217cd4`, shared engine `651cd6ae1939d4f7258952c9fbd2ef6a45b94c37`, both tracked-clean; Windows AMD64 Python 3.12.10, one CUDA device enumerated. Metadata scan 10,136 entries, 372828028 bytes, 175 checkpoint files, 9 notation files, 3 delivery files, 3 enrichment files, 18 qualification files. Other group 345358977 bytes: preserve it without guessing contents. Both environments report identical six inspected dependency versions: faster-whisper 1.2.1, ctranslate2 4.9.1, Pillow 13.0.0, av 19.0.2, huggingface-hub 2.5.0, tokenizers 0.23.3. This is non-atomic metadata, not verified backup, actual inference or renderer parity. Transcriber #90 merged with CI #705 pass. Heavy #101 CI #222 passed and has merged.
 
 ## Disposable history/tree rehearsal
 
@@ -99,3 +99,29 @@ py -3.12 .\scripts\consolidation-rehearsal.py --canonical . --heavy $heavy
 ```
 
 Expected verdict HISTORY_TREE_REHEARSAL_PASS. No runtime files or backup copied. Record the report and proceed only after actual backup/restore planning and outstanding S.2I.6 exit decision. Git SHA-1 full history and matching root license are required; failed preconditions must be corrected, not bypassed.
+
+## History rehearsal evidence
+
+Operator report: HISTORY_TREE_REHEARSAL_PASS on Titan. Canonical `9f706f3548034d376d417d85ccdeaa4462b481a4`, Heavy `4754322ca1fceb273fb7f3822118790a4de34d26`; 162 + 248 = 410 tracked files, combined tree `3c86abe759451cf03d956c73d8c5583503564c81`, both histories reachable, license identical, temporary repo removed, no publication. History rights review, runtime parity and backup remain unqualified.
+
+## C.0 cold backup and restore rehearsal
+
+The existing release installer backup procedure remains supported. Its tar listing alone is not restoration evidence. The new standalone verifier accepts a private cold uncompressed tar, refuses links, special files, traversal, path collisions, incomplete parents and oversized input, extracts ordinary files into a fresh disposable directory without invoking archived code, hashes every restored file, and verifies CPU SQLite integrity on the disposable copy. It does not preserve or qualify ownership, ACLs, modes, application startup or off-host durability. For Titan capture it also compares exact file paths, bytes and SHA-256 to the stopped source before and after capture and verification. No data or filename manifest is printed. The archive hash and aggregate counts are safe for the operator to review before sharing. Keep backup contents private; partial archives are not qualified. Run only with trusted cold source and private backup directory, no concurrent maintenance/writers. No automated deletion of backups.
+
+Vega source Compose deployment only, during an idle maintenance window: the helper confirms one running container with a named /data volume and no other running container using it, records image ID and checkout separately, privately copies .env and compose.yaml, stops the exact container, captures tar through the same local image with a read-only volume and no network, and restarts that same container before verification. No new image pulled or service recreated; an EXIT trap attempts restart on failure, but cannot guarantee restart after host failure or forced termination. Check service health and resume any interrupted authorized jobs. Custom overrides, release and NAS deployments should use their existing cold backup procedure and verify-cpu against its completed data.tar. Ensure sufficient private disk space for archive and scratch. Do not run while cycling or preparing books. A locally retained image ID alone is not an image backup; keep original image and separately save it to private backup storage before migration. Capture any external configuration/secrets separately without exposing contents.
+
+```bash
+bash scripts/consolidation-vega-backup.sh --confirm-stop
+```
+
+Titan: close Heavy Workbench and wait for all transcription/enrichment writers to finish. Use actual configured work root if different. Run from canonical checkout. Use a fresh filename in a private user directory on a drive with adequate free space; Windows ACLs inherit from parent and are not independently validated.
+
+```powershell
+$heavy = 'C:\dev\project\fitbaus-heavy-transcriber'
+$backup = Join-Path $env:LOCALAPPDATA 'FitBaus\backups'
+New-Item -ItemType Directory -Force $backup | Out-Null
+$archive = Join-Path $backup ('work-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.tar')
+py -3.12 .\scripts\consolidation-backup.py capture-gpu --source "$heavy\work" --archive $archive --confirm-workbench-stopped
+```
+
+Expected DATA_RESTORE_REHEARSAL_PASS for each role. Share JSON summaries only. Copy qualified archives to separate protected storage and verify the recorded SHA-256 there. Separate application startup/rollback rehearsal with old image and restored volume, permissions verification and model cache outside the work root remain pending. This is not a live restore or migration authorization.
