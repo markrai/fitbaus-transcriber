@@ -42,7 +42,7 @@ def core_steps():
         ("[Core] Delivery renderer Node.js 24", require_node),
         ("[Core] Delivery renderer dependencies", lambda: run(
             npm_command(), "install", "--ignore-scripts", "--no-audit", "--no-fund",
-            cwd=ROOT / "delivery_renderer")),
+            cwd=ROOT.parent / "transcriber" / "enrichment" / "delivery_renderer")),
         ("[Core] Shared notation renderer dependencies", lambda: run(
             npm_command(), "install", "--ignore-scripts", "--no-audit", "--no-fund",
             cwd=ROOT.parent / "transcriber" / "stem" / "delivery_renderer")),

@@ -12,3 +12,6 @@ backups/
 
 /transcriber/stem/delivery_renderer/node_modules/
 /transcriber/stem/delivery_renderer/package-lock.json
+
+/transcriber/enrichment/delivery_renderer/node_modules/
+/transcriber/enrichment/delivery_renderer/package-lock.json
