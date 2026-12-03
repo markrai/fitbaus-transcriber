@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 
-from heavy import MAX_BOOK_MS, PROFILE_PREFIX, ROOT as REPO_ROOT
+from transcriber.workbench.coordinator import MAX_BOOK_MS, PROFILE_PREFIX, ROOT as REPO_ROOT
 from transcriber.contract import AudioIdentity, Cue, MAX_WINDOW_MS, TranscriptWindow
 
 from .compiler import canonical_bytes

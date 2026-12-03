@@ -88,7 +88,7 @@ class CIDriverTests(unittest.TestCase):
             self.assertEqual(ci.execute("renderer", ci.renderer_steps()), 0)
         self.assertEqual(run.call_args_list, [
             call("npm-test", "install", "--ignore-scripts", "--no-audit", "--no-fund",
-                 cwd=ci.ROOT / "stem" / "renderer"),
+                 cwd=ci.ROOT.parent / "research" / "stem" / "renderer"),
             call(sys.executable, "-m", "unittest", "discover", "-s", "tests",
                  "-p", "test_stem_qualify_render.py", "-v"),
             call(sys.executable, "-m", "stem.renderer_smoke"),
@@ -132,7 +132,7 @@ class CIDriverTests(unittest.TestCase):
         prepare.assert_called_once_with()
         core.assert_not_called()
         self.assertEqual(run.call_args_list, [
-            call(sys.executable, "-m", "compileall", "-q", "stem",
+            call(sys.executable, "-m", "compileall", "-q", str(ci.ROOT.parent / "research" / "stem"),
                  *(str(path.relative_to(ci.ROOT)) for path in ci.test_paths("stem"))),
             call(sys.executable, "-m", "stem.corpus_model"),
             call(sys.executable, "test_suite.py", "stem"),

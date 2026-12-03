@@ -1,0 +1,42 @@
+name: STEM research qualification
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'research/**'
+      - 'legacy-heavy/stem/**'
+      - 'legacy-heavy/ci.py'
+      - 'legacy-heavy/tests/test_stem*.py'
+      - '.github/workflows/research.yml'
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: legacy-heavy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python ci.py stem
+  renderer:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: legacy-heavy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: python ci.py renderer

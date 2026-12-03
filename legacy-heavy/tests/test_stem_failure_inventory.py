@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 from pathlib import Path
 import json
@@ -32,7 +33,7 @@ class FailureInventoryTests(unittest.TestCase):
 
     def test_actual_baseline_and_independent_review_queues(self):
         windows = [window(0, ("F of pi.", "F of x.", "Ordinary prose.",
-                              "x squared equals four.", "<script>alert(1)</script>",
+                              "At this point x squared.", "HTML example: <script>alert(1)</script>",
                               "F of pi equals to zero."))]
         pack, _ = build(SCOPE, windows, incident=True)
         self.assertEqual(pack["counts"]["scanned_cues"], 6)
@@ -43,6 +44,7 @@ class FailureInventoryTests(unittest.TestCase):
         self.assertIn("function_application", by_anchor[0]["hints"])
         self.assertEqual(by_anchor[1]["category"], "hint_without_match")
         self.assertEqual(by_anchor[3]["category"], "hint_with_expression")
+        self.assertEqual([row["latex"] for row in by_anchor[3]["baseline"]], ["x^{2}"])
         self.assertIsNone(by_anchor[2]["category"])
         self.assertIn("function_application", by_anchor[5]["hints"])
         self.assertFalse(any(match["latex"].endswith("=0") for match in by_anchor[5]["baseline"]))
@@ -57,6 +59,16 @@ class FailureInventoryTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             save(pack, "review", self.root)
         self.assertEqual(len(list(self.root.iterdir())), 2)
+
+    def test_html_like_continuation_preserves_baseline_abstention(self):
+        windows = [window(0, ("At this point x squared.", "<script>alert(1)</script>"))]
+        pack, _ = build(SCOPE, windows, incident=True)
+        by_anchor = {case["cue_index"]: case for case in pack["cases"]}
+        self.assertEqual(by_anchor[0]["category"], "hint_without_match")
+        self.assertEqual(by_anchor[0]["baseline"], [])
+        page = report_html(pack)
+        self.assertNotIn(b"<script>", page)
+        self.assertIn(b"&lt;script&gt;", page)
 
     def test_construct_focus_samples_each_marker_and_not_unrelated_prose(self):
         source = ["The integral of x.", "The derivative of y.", "The limit approaches zero.",
@@ -86,7 +98,7 @@ class FailureInventoryTests(unittest.TestCase):
         raw = canonical(first.to_json())
         binding = {"source_id": "home", "item_id": "book", "audio_revision": "a" * 64,
                    "profile": "tiny:test:auto", "duration_ms": W,
-                   "transcript_sha256": hashlib.sha256(raw + b"\\n").hexdigest()}
+                   "transcript_sha256": hashlib.sha256(raw + b"\n").hexdigest()}
         candidate = {"identity": binding, "annotations": [],
                      "source_windows": [{"start_ms": 0, "end_ms": W,
                                          "sha256": hashlib.sha256(raw).hexdigest(), "cue_count": 1}]}
@@ -131,7 +143,7 @@ class FailureInventoryTests(unittest.TestCase):
         queue = self.root / "queue"
         queue.mkdir()
         path = queue / "jobs.sqlite3"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("""CREATE TABLE jobs (source_id TEXT, item_id TEXT, revision TEXT, profile TEXT,
                 state TEXT, start_ms INTEGER, end_ms INTEGER, result_bytes INTEGER, result TEXT)""")
             for profile, text, state in (("tiny:test:auto", "F of pi equals to zero.", "ready"),
@@ -158,7 +170,7 @@ class FailureInventoryTests(unittest.TestCase):
         folder = self.root / "background"
         folder.mkdir()
         parent = "c" * 64
-        with sqlite3.connect(folder / "background.sqlite3") as db:
+        with closing(sqlite3.connect(folder / "background.sqlite3")) as db, db:
             db.execute("""CREATE TABLE books(id TEXT,source_id TEXT,item_id TEXT,revision TEXT,
                 profile TEXT,duration_ms INTEGER,cursor_ms INTEGER)""")
             db.execute("""CREATE TABLE windows(parent_id TEXT,start_ms INTEGER,end_ms INTEGER,
@@ -184,7 +196,7 @@ class FailureInventoryTests(unittest.TestCase):
         checked = []
         self.assertEqual(read_cache(path, key, checked.append)[0]["state"], "missing_database")
         self.assertFalse(path.exists())
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE entries (key TEXT PRIMARY KEY,payload BLOB,sha256 TEXT,size INTEGER,touched INTEGER)")
             db.execute("INSERT INTO entries VALUES (?,?,?,?,?)",
                        (key, raw, hashlib.sha256(raw).hexdigest(), len(raw), 42))
@@ -195,7 +207,7 @@ class FailureInventoryTests(unittest.TestCase):
         self.assertEqual(checked, [value])
         self.assertEqual(read_cache(path, "0" * 64, checked.append)[0]["state"], "missing_entry")
         self.assertEqual(path.read_bytes(), before)
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("UPDATE entries SET sha256=?", ("0" * 64,))
         self.assertEqual(read_cache(path, key, checked.append)[0]["state"], "invalid_payload")
         self.assertEqual(len(checked), 1)

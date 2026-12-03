@@ -8,7 +8,7 @@ from stem.corpus_model import load_corpus, mathematical_digest
 from stem.dictionary import Dictionary, Entry, normalize_alias
 from stem.matcher import recognize
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[2] / "research" / "stem" / "fixtures"
 
 
 class RecitationReviewTests(unittest.TestCase):

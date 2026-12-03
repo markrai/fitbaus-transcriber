@@ -5,9 +5,9 @@ import re
 from pathlib import Path
 import sys
 
-from heavy import ROOT
+from transcriber.workbench.coordinator import ROOT
 from transcriber.contract import AudioIdentity
-from epub_enrichment import canonical, store_artifact
+from transcriber.enrichment.epub_enrichment import canonical, store_artifact
 
 from .notation_artifact import SCHEMA as ARTIFACT_SCHEMA, build_artifact, collect_recognition, retained_windows
 from .notation_publish import read_candidate, verify_retained
