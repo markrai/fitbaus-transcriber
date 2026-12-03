@@ -49,7 +49,7 @@ Prefer merging the Heavy history on a dedicated integration branch, with a reloc
 | GPU baseline (Titan) | current checkout + engine pin, local CI core and applicable research/render suites, real CUDA model/device readiness and bounded transcription benchmark, representative Workbench/EPUB and staged artifact operations in disposable scope | read-only runtime metadata and CUDA enumeration collected; remaining evidence pending |
 | Renderer parity | same input, explicit policy, dependency/worker hashes, output validation and provenance; do not bless lock differences from recognition-only result | pending |
 | Migration rehearsal | disposable clones, complete ancestor checks, no path collisions, preserve schemas and entrypoints, same tests, CPU startup without GPU imports, local GPU launcher parity | history/tree rehearsal passed; runtime parity pending |
-| Rollback | immutable old revisions/images, validated volume backup and separate work backup, restore dry run, legacy import still available; document irreversible changes before they exist | pending |
+| Rollback | immutable old revisions/images, validated volume backup and separate work backup, restore dry run, legacy import still available; document irreversible changes before they exist | data restoration passed on both hosts; startup, permissions and off-host durability pending |
 
 Preserve existing installs and data until rehearsal passes. Use new disposable volumes and work roots for qualification, never point both writers at production data. If C.1 breaks parity, revert the integration branch or return to old checkout and existing image; if a later schema changes, restore from verified pre-upgrade backup, not blind downgrade. Do not delete checkpoints, archive Heavy, touch production credentials or migrate the live volume in C.0.
 
@@ -125,3 +125,23 @@ py -3.12 .\scripts\consolidation-backup.py capture-gpu --source "$heavy\work" --
 ```
 
 Expected DATA_RESTORE_REHEARSAL_PASS for each role. Share JSON summaries only. Copy qualified archives to separate protected storage and verify the recorded SHA-256 there. Separate application startup/rollback rehearsal with old image and restored volume, permissions verification and model cache outside the work root remain pending. This is not a live restore or migration authorization.
+
+## Cold backup evidence (2026-12-03)
+
+Transcriber #92 merged at `4e398318bb3d236994ae65873d45b8b58eb95608`, CI #713 passed. Operator reports DATA_RESTORE_REHEARSAL_PASS on both hosts. Titan: archive 390963200 bytes, SHA-256 `98cd84879edfa3966261c994b32a173f81c5afe59bd563f58881ab8bec6df6ca`, 10105 files, 31 directories, 372828028 restored bytes; exact cold-source comparison passed. Vega: archive 724408320 bytes, SHA-256 `13fc7b1c6375214a8f9a6df11437f6b391a3da6c55c0192ccedd356d0b2b8cf5`, 40 files, 21 directories, 724360242 restored bytes, eight SQLite integrity checks passed; original service healthy after restart. Vega did not compare every source file to the archive independently. Both match earlier logical-size baselines, verify restored file hashes and remove scratch directories. Retain private archives. Application startup against restored data, ownership/ACL, off-host copies, image retention and full rollback remain unqualified.
+
+## Heavy history content review
+
+The current Heavy source registry distinguishes independently authored mathematical facts and aliases, reference-only bibliographic admission, and candidate/pending content sources. No permission to redistribute third-party textbook prose, illustrations or datasets follows from project AGPLv3 alignment. Current .gitignore excludes work, .upstream, .venv and .env; this does not prove their absence from old commits. The inspected recitation calculus fixture contains authored formula/alias/negative examples, not a retained transcript; this single example is not a full corpus review.
+
+Run the new local heuristic scanner from the canonical repository. It enumerates all unique objects reachable from exact Heavy HEAD, including deleted historical blobs and tree entries, not unrelated refs or reflogs (which are not part of the planned merge ancestry). It refuses shallow repositories, missing objects or an excessive scan budget; does not fetch, checkout, rewrite or execute imported content. It flags likely credentials, private-data names, structured retained artifacts, binary/non-UTF-8 blobs and uninspected oversized objects. Commit messages are included in credential heuristics. It prints counts only and creates a private exclusive report outside the Heavy checkout with object IDs and rule labels, no excerpts, filenames or matched values. The report hash binds the triage list; report contents are not intended for Git. Run in a private directory, share only stdout. The report may include false positives, especially synthetic credential tests. A zero exit code means scan completed, not history cleared. Oversized uninspected objects give nonzero status. No automatic allowlist or approval.
+
+```powershell
+$heavy = 'C:\dev\project\fitbaus-heavy-transcriber'
+$review = Join-Path $env:LOCALAPPDATA 'FitBaus\history-review'
+New-Item -ItemType Directory -Force $review | Out-Null
+$report = Join-Path $review ('heavy-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
+py -3.12 .\scripts\consolidation-history-audit.py --heavy $heavy --report $report
+```
+
+Review each flagged object locally (use git -C <Heavy> cat-file -t <object-id> and git -C <Heavy> cat-file -p <object-id> privately; never paste secret values or copyrighted excerpts). For a tree, inspect flagged path components and the commits/paths referencing it. Document reason, object ID and disposition without content. Rotate any actual exposed credential; do not merge an offending history unchanged. Resolve third-party corpus and asset provenance separately; heuristic scanning cannot detect all secrets, private prose, or license conflicts. If history cannot safely be published, preserve the original repository privately and agree on a sanitized import rather than publishing the original ancestry. Freeze the audited commit for the actual migration. No publication authorization from this tool. S.2I.6 independent evaluation exit remains pending before C.1.
