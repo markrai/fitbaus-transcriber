@@ -1,0 +1,36 @@
+# C.1: Behavior-preserving codebase consolidation
+
+Approved direction: one product, one repository, optional execution modes. Freeze grammar at reviewed 703-expression development reference. S.2I.6 independent measurement deferred until after consolidation, not passed. Preserve its infrastructure and private evidence. No new features during initial import.
+
+## C.0 handoff
+
+Canonical inspected `dc705fb9fa3f12138123d3f0d9241c21986dddcb`, Heavy exact audited `4754322ca1fceb273fb7f3822118790a4de34d26`. Operator reports 1803 reachable objects (948 blobs, 279 commits, 576 trees), 11226427 bytes, all inspected, zero heuristic findings, private report SHA-256 `71502e49162f5ecb40e957593a58ac3eff2f7533773f610e10ad534c6149fc40`. Matches prior history rehearsal HEAD. Both projects public; project license AGPLv3 identical. Heuristic scan is not rights clearance or proof of absence of secrets/private prose. Source registry distinguishes independently authored facts/aliases and bibliography-only references; pending third-party content remains unapproved. Operator must confirm historical material and third-party notices are suitable for redistribution before pushing original history to canonical public repository. If unresolved, retain local integration only; do not rewrite or publish history automatically. Data restore checks passed on both hosts; image retention, off-host copies, restored runtime startup and permissions remain C.1D/C.4 gates.
+
+## C.1A local history import
+
+The existing rehearsal now supports retaining a verified integration ref in a new separate local directory. Require exact audited Heavy HEAD, full history, matching licenses, exact union of canonical tree and Heavy tree under legacy-heavy/, no case collisions, connectivity and ordered parent checks. Only committed objects, no live files. Use operator's configured Git identity for the two new commits; prior ancestry and authorship untouched. No network fetch, automatic push, checkout, deployment or main update. The new directory must not exist; on failure keep for local investigation or choose a fresh directory. No generated files under either source checkout. Local creation does not authorize publication.
+
+On TITAN from canonical repo after merging the preparation PR:
+
+```powershell
+git pull --ff-only
+$heavy = 'C:\dev\project\fitbaus-heavy-transcriber'
+$stage = 'C:\dev\project\fitbaus-c1a-integration'
+py -3.12 .\scripts\consolidation-rehearsal.py --canonical . --heavy $heavy --retain-dir $stage --expected-heavy 4754322ca1fceb273fb7f3822118790a4de34d26
+```
+
+Expected LOCAL_HISTORY_IMPORT_READY. Review output and resolve provenance gate before any push. Only after approval, use the canonical remote URL and non-force push of the specific integration ref (never --all, --mirror, or main). Open PR to canonical main and merge using a merge commit, not squash/rebase; verify audited Heavy HEAD remains ancestor of main after merge. CI must pass; nested legacy workflows not active at repository root. Keep canonical runtime/build unchanged and Heavy repository intact.
+
+## C.1B package relocation
+
+Provisional mapping: legacy-heavy/app.py and web assets to transcriber/workbench; heavy.py's GPU backend into optional transcriber/backends/cuda.py, library/SSH/checkpoint logic into workbench modules, companions and EPUB pipeline into transcriber/enrichment; research corpus and evaluator into research/stem, keep shared canonical transcriber/stem. Keep existing path/CLI compatibility where practical. Inventory each ROOT/__file__, imports, subprocess worker paths and static asset references; explicit --work-dir must preserve existing work data. Remove .upstream only after exact shared source/policy equivalence with pin 651cd6ae1939d4f7258952c9fbd2ef6a45b94c37. No duplicate engine, no schema change, no new network binding. Preserve old launch and SSH publication semantics, all profile strings and content digests. Ensure CPU Docker context excludes research assets, optional dependency installs and local work; no mandatory CUDA.
+
+## C.1C CI and launchers
+
+Keep core server and container qualification, Windows Workbench tests, separate research and renderer suites, existing local CI RESULT/TOC semantics. Resolve same-named tests without overwriting. Real GPU inference separate from ordinary CI. No accidental publication of nested legacy workflow or release artifacts. Node24 and pinned renderer dependency identities reviewed rather than silently regenerated. Add appropriate ignore rules before local runtime use.
+
+## C.1D behavior qualification
+
+Verify CPU startup and API parity on disposable volume, no GPU imports required; Titan Workbench loopback and GPU FP16 capability/inference, retained checkpoints and EPUB delivery, SSH staging, 703-expression reference with exact recognition evidence, renderer/cache policy equivalence, unchanged source authorization and legacy import. Validate actual restored runtime using matching old image/config and protected scratch data; retain verified old software/image and off-host backup, validate ownership/ACL. Report separate physical qualification and limits; no production cutover before C.4. If failure, keep original deployments and revert integration changes, no destructive data conversion.
+
+C.2 secure server-hosted UI then backend-independent enrichment and optional GPU deployment. C.3 unified registry/orchestration and validated direct publication. C.4 migration/release qualification and archive Heavy only after supported rollback. C.5 optional distributed GPU. See canonical roadmap.

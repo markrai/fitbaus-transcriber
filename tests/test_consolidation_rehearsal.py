@@ -76,3 +76,27 @@ class ConsolidationRehearsalTests(unittest.TestCase):
                 REHEARSAL.validate_paths(dict.fromkeys(paths))
         with self.assertRaises(ValueError):
             REHEARSAL.rehearsal(self.canonical, self.canonical)
+
+    def test_retained_import_uses_audited_head_and_operator_identity(self):
+        from unittest.mock import patch
+        heavy_head = REHEARSAL.source_head(self.heavy)
+        canonical_head = REHEARSAL.source_head(self.canonical)
+        stage = self.root / "integration"
+        with self.assertRaisesRegex(ValueError, "audited"):
+            REHEARSAL.prepare_import(self.canonical, self.heavy, stage, "0" * 40)
+        self.assertFalse(stage.exists())
+        identity = {"GIT_AUTHOR_NAME": "Operator", "GIT_AUTHOR_EMAIL": "operator@example.invalid",
+                    "GIT_COMMITTER_NAME": "Operator", "GIT_COMMITTER_EMAIL": "operator@example.invalid"}
+        with patch.object(REHEARSAL, "operator_identity", return_value=identity):
+            report = REHEARSAL.prepare_import(self.canonical, self.heavy, stage, heavy_head)
+        self.assertEqual(report["verdict"], "LOCAL_HISTORY_IMPORT_READY")
+        self.assertEqual(REHEARSAL.sha(stage, "rev-parse", report["integration_ref"]), report["integration_commit"])
+        self.assertEqual(REHEARSAL.line(stage, "show", "-s", "--format=%an", report["integration_commit"]), "Operator")
+        self.assertEqual(report["combined_files"], 7)
+        self.assertFalse(report["published"])
+        self.assertFalse(report["history_rights_reviewed"])
+        self.assertEqual(REHEARSAL.source_head(self.canonical), canonical_head)
+        self.assertEqual(REHEARSAL.source_head(self.heavy), heavy_head)
+        self.assertFalse((stage / "legacy-heavy").exists())
+        with patch.object(REHEARSAL, "operator_identity", return_value=identity), self.assertRaises(FileExistsError):
+            REHEARSAL.prepare_import(self.canonical, self.heavy, stage, heavy_head)
