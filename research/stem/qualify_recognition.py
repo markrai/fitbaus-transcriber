@@ -11,7 +11,7 @@ from .corpus_model import ROOT, digest, load_corpus, mathematical_digest, read_j
 from .dictionary import Dictionary, Entry, normalize_alias
 from .matcher import MATCHER_VERSION, recognize
 
-FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 FIXTURE_SCHEMA = "fitbaus.stem.recitation-review-fixture/v1"
 OBSERVED_SCHEMA = "fitbaus.stem.recognition-observations/v1"
 REPORT_SCHEMA = "fitbaus.stem.recognition-qualification/v1"

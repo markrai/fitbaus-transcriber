@@ -15,3 +15,8 @@ backups/
 
 /transcriber/enrichment/delivery_renderer/node_modules/
 /transcriber/enrichment/delivery_renderer/package-lock.json
+
+/research/stem/renderer/node_modules/
+/research/stem/renderer/package-lock.json
+/research/work/
+/work/

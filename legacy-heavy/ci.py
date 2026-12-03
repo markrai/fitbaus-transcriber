@@ -56,7 +56,7 @@ def core_steps():
 def stem_steps():
     return [
         ("[STEM] Python compilation", lambda: run(
-            sys.executable, "-m", "compileall", "-q", "stem",
+            sys.executable, "-m", "compileall", "-q", str(ROOT.parent / "research" / "stem"),
             *(str(path.relative_to(ROOT)) for path in test_paths("stem")))),
         ("[STEM] Corpus validation", lambda: run(sys.executable, "-m", "stem.corpus_model")),
         ("[STEM] Unit tests", lambda: run(sys.executable, "test_suite.py", "stem")),
@@ -83,7 +83,7 @@ def renderer_steps():
         ("[Renderer] Node.js 24 and npm", require_node),
         ("[Renderer] Install dependencies", lambda: run(
             npm_command(), "install", "--ignore-scripts", "--no-audit", "--no-fund",
-            cwd=ROOT / "stem" / "renderer")),
+            cwd=ROOT.parent / "research" / "stem" / "renderer")),
         ("[Renderer] Policy tests", lambda: run(
             sys.executable, "-m", "unittest", "discover", "-s", "tests",
             "-p", "test_stem_qualify_render.py", "-v")),

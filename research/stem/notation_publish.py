@@ -7,11 +7,11 @@ from pathlib import Path
 import sys
 import subprocess
 
-from abs_auth import authenticate
-from heavy import MAX_BOOK_MS, ROOT, NotationReceiverError, SourceError, TranscriberServer, valid_bearer
+from transcriber.workbench.abs_auth import authenticate
+from transcriber.workbench.coordinator import MAX_BOOK_MS, ROOT, NotationReceiverError, SourceError, TranscriberServer, valid_bearer
 from transcriber.contract import AudioIdentity
 
-from epub_enrichment import DIGEST, MAX_ARTIFACT_BYTES, canonical
+from transcriber.enrichment.epub_enrichment import DIGEST, MAX_ARTIFACT_BYTES, canonical
 
 from .notation_artifact import SCHEMA, MAX_CUES, MAX_TRANSCRIPT_BYTES, profile_valid, retained_windows
 

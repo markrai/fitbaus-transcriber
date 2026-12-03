@@ -8,11 +8,11 @@ from pathlib import Path
 import re
 import sys
 
-from heavy import MAX_BOOK_MS, PROFILE_PREFIX, ROOT, checkpoint_directory, read_window
+from transcriber.workbench.coordinator import MAX_BOOK_MS, PROFILE_PREFIX, ROOT, checkpoint_directory, read_window
 from transcriber.contract import AudioIdentity, Cue, MAX_WINDOW_MS, TranscriptWindow
 
-from epub_delivery import MAX_ASSETS, MAX_TOTAL_PNG, png_dimensions
-from epub_enrichment import canonical, store_artifact, MAX_ARTIFACT_BYTES
+from transcriber.enrichment.epub_delivery import MAX_ASSETS, MAX_TOTAL_PNG, png_dimensions
+from transcriber.enrichment.epub_enrichment import canonical, store_artifact, MAX_ARTIFACT_BYTES
 
 from .explicit_notation import NOTATION_VERSION
 from .notation_latex import LATEX_VERSION
