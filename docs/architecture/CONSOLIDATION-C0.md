@@ -25,7 +25,7 @@ Canonical Dockerfile uses Python 3.12 slim, Node 24 renderer build, faster-whisp
 
 Heavy requirements.txt pins faster-whisper 1.2.1 and ctranslate2 4.9.1; requirements-delivery.txt pins Pillow 13.0.0. setup.ps1 creates .venv and verifies a CUDA device. README requires Windows OpenSSH, FFmpeg, NVIDIA driver, CUDA 12 cuBLAS and cuDNN 9. Preserve explicit GPU requirement (no silent fallback). Heavy core CI uses Windows, Python 3.12, Node 24; research and renderer have separate workflows. Heavy .upstream clone is a build/setup mechanism, not a persisted transcript dependency. Both Heavy renderer package manifests pin MathJax 4.1.3, newcm font 4.1.3 and resvg 2.6.2; do not assume byte-equivalent generated npm locks or renderer identities across layouts. Preserve renderer policy hashes and historical candidates until qualified.
 
-Canonical LICENSE is AGPLv3; Whisper model notice is copied from licenses/whisper-MIT.txt. Heavy snapshot has no root LICENSE in the inspected tree. This is a migration gate, not evidence that all Heavy assets may be relicensed. Obtain maintainer confirmation of rights and intended licensing; inventory corpus source registry, upstream data and asset notices, model and third-party package licenses, and preserve applicable notices. No automatic license replacement or external data redistribution. Record actual dependency resolution and lock provenance before a release; source requirements are not a complete SBOM.
+Canonical LICENSE is AGPLv3; Whisper model notice is copied from licenses/whisper-MIT.txt. Heavy snapshot had no root LICENSE in the inspected tree. Maintainer confirmed matching AGPLv3 on 2026-12-02; Heavy PR #101 records the same LICENSE and README notice, merge pending. Project license alignment is confirmed; inventory corpus source registry, upstream data and asset notices, model and third-party package licenses, and preserve applicable notices. No automatic license replacement or external data redistribution. Record actual dependency resolution and lock provenance before a release; source requirements are not a complete SBOM.
 
 ## Persistent data and contract compatibility
 
@@ -57,4 +57,26 @@ C.2 is a separate security gate: current Workbench binds 127.0.0.1:8780 with int
 
 ## Decision / next action
 
-C.0 static preparation is compatible with unresolved S.2I.6. No runtime change in this PR. Complete the bounded independent evaluation or explicitly agree to defer it with an evidence limitation before C.1. Confirm the Heavy licensing and history approach; collect read-only runtime baseline and sanitized inventory on both hosts; then implement a disposable migration rehearsal. No measured resource improvement, deployment or physical qualification claimed.
+C.0 static preparation is compatible with unresolved S.2I.6. No runtime change in this PR. Complete the bounded independent evaluation or explicitly agree to defer it with an evidence limitation before C.1. Heavy project license is confirmed; third-party rights and history review remain required. Collect read-only runtime baseline and sanitized inventory on both hosts; then implement a disposable migration rehearsal. No measured resource improvement, deployment or physical qualification claimed.
+
+## Read-only C.0 baseline collector
+
+The standalone stdlib collector scripts/consolidation-baseline.py reports runtime package versions, optionally sanitized checkout revisions and tracked dirty status, and bounded aggregate filesystem metadata. It reads no transcript/SQLite/credential contents, follows no discovered symlinks or reparse points, emits no arbitrary filenames or book IDs, and never writes to the data root. Run only against trusted existing directories; this is not an atomic snapshot, content hash manifest, hostile filesystem sandbox or backup. An optional GPU probe queries ctranslate2 device count without loading the model. A zero device count or failed probe does not authorize CPU fallback. Files outside recognized groups are counted as other. Incomplete scans report nonzero exit status; none of these results qualify migration, backup or physical inference.
+
+On Vega in the canonical repository, stream the collector through the existing container (do not install dependencies or restart it):
+
+```sh
+git rev-parse HEAD
+docker compose ps
+docker compose images
+docker compose exec -T transcriber python - --role cpu --data-root /data < scripts/consolidation-baseline.py
+```
+
+On Titan in the canonical repository, run using the Heavy virtual environment and existing work directory:
+
+```powershell
+$heavy = 'C:\dev\project\fitbaus-heavy-transcriber'
+& "$heavy\.venv\Scripts\python.exe" .\scripts\consolidation-baseline.py --role gpu --data-root "$heavy\work" --repo-root "$heavy" --probe-cuda
+```
+
+Use actual configured work root if overridden. Review output before sharing. These commands establish only metadata/package/CUDA enumeration and observed container state. Separate verified backup/restore, resolved license/dependency review, GPU transcription and renderer qualification, and rehearsal remain outstanding.
