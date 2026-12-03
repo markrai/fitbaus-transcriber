@@ -1,0 +1,56 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "statistics.normal_density",
+  "name": "Normal probability density",
+  "discipline": "mathematics",
+  "subject": "statistics",
+  "tags": [
+    "distributions"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "f(x)=\\frac{1}{\\sigma\\sqrt{2\\pi}}e^{-\\frac{(x-\\mu)^2}{2\\sigma^2}}",
+      "conditions": [
+        "x and mu real; sigma strictly positive; f is a density, not a point probability."
+      ],
+      "symbols": {
+        "f": "Probability density",
+        "x": "Evaluation point",
+        "\\mu": "Mean",
+        "\\sigma": "Standard deviation",
+        "e": "Base of natural logarithms",
+        "\\pi": "Pi"
+      },
+      "spoken_aliases": [
+        "f of x equals one divided by open parenthesis sigma times the square root of open parenthesis two times pi close parenthesis close parenthesis times e raised to the power of open parenthesis negative of the fraction with numerator open parenthesis x minus mu close parenthesis squared and denominator two times sigma squared close parenthesis",
+        "the density f of x equals the reciprocal of the product of sigma and the square root of the quantity two pi multiplied by e raised to the power of negative open parenthesis the square of the difference of x and mu divided by open parenthesis two times sigma squared close parenthesis close parenthesis end exponent"
+      ],
+      "references": [
+        {
+          "source_id": "nist_statistics_handbook_reference",
+          "locator": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda3661.htm"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "522976f5e22104583cde9005d54d1635277136053e4671ec2bd85a2d89a1836a",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "For a standard normal variable Z the density is exp(-z^2/2)/sqrt(2 pi), normalized by the Gaussian integral. Set X=mu+sigma Z, sigma>0. The change-of-variable factor 1/sigma gives the displayed density. The mean of Z is zero by symmetry and its second moment is one by integration by parts, so X has mean mu and standard deviation sigma.",
+          "Reference cross-check: https://www.itl.nist.gov/div898/handbook/eda/section3/eda3661.htm. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "algebra.geometric_series",
+  "name": "Geometric series",
+  "discipline": "mathematics",
+  "subject": "algebra",
+  "tags": [
+    "sequences"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\sum_{k=0}^{n}r^k=\\frac{1-r^{n+1}}{1-r}",
+      "conditions": [
+        "n nonnegative integer; r not equal to one; zeroth power interpreted as one."
+      ],
+      "symbols": {
+        "k": "Summation index",
+        "n": "Last exponent",
+        "r": "Common ratio"
+      },
+      "spoken_aliases": [
+        "the sum from k equals zero to n of r raised to the power k equals open parenthesis one minus r raised to the power of open parenthesis n plus one close parenthesis close parenthesis divided by open parenthesis one minus r close parenthesis",
+        "the sum of r to the power k for k from zero through n equals the fraction with numerator one minus r raised to the power of the quantity n plus one end exponent and denominator one minus r"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_2_reference",
+          "locator": "https://openstax.org/books/calculus-volume-2/pages/5-2-infinite-series"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "28d0c6edca0a3f30b50c7f61287130e9413bf0c3af780e8bc51310a1282136d6",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Write S=1+r+...+r^n. Subtract rS from S to cancel all intermediate powers, obtaining (1-r)S=1-r^(n+1). Divide by 1-r, which is nonzero.",
+          "Reference cross-check of the standard identity: https://openstax.org/books/calculus-volume-2/pages/5-2-infinite-series. Checked 2026-11-27. Approval is a maintainer review candidate, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    },
+    {
+      "id": "infinite",
+      "latex": "\\sum_{k=0}^{\\infty}r^k=\\frac{1}{1-r}",
+      "conditions": [
+        "Absolute value of real or complex r strictly less than one; zeroth power is one."
+      ],
+      "symbols": {
+        "k": "Summation index",
+        "r": "Common ratio"
+      },
+      "spoken_aliases": [
+        "the sum from k equals zero to infinity of r to the power k equals one divided by open parenthesis one minus r close parenthesis",
+        "the sum of r raised to the power k for k from zero to infinity equals the fraction with numerator one and denominator one minus r"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_2_reference",
+          "locator": "https://openstax.org/books/calculus-volume-2/pages/5-2-infinite-series"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "b1b9dd144d4cece0c8cb27f7e15d9c3513ad98434487d5ea02dc814d9d97d88a",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The finite identity gives S_n=(1-r^(n+1))/(1-r). Since |r|<1, r^(n+1) tends to zero, including for complex r. The denominator is nonzero and the limit is 1/(1-r).",
+          "Reference cross-check of the standard identity: https://openstax.org/books/calculus-volume-2/pages/5-2-infinite-series. Checked 2026-11-27. Approval is a maintainer review candidate, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

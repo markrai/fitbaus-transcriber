@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.bernoulli",
+  "name": "Bernoulli's equation",
+  "discipline": "physics",
+  "subject": "fluid_dynamics",
+  "tags": [
+    "fluids"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "p+\\frac{1}{2}\\rho v^2+\\rho gh=\\mathrm{constant}",
+      "conditions": [
+        "Steady inviscid flow of constant positive density along a streamline in uniform gravity; no external mechanical energy addition or loss; h increases upward."
+      ],
+      "symbols": {
+        "p": "Static pressure",
+        "\\rho": "Fluid mass density",
+        "v": "Local flow speed",
+        "g": "Gravitational acceleration magnitude",
+        "h": "Elevation relative to a datum"
+      },
+      "spoken_aliases": [
+        "p plus one half times rho times v squared plus rho times g times h equals a constant",
+        "static pressure plus one half times fluid density times flow speed squared plus fluid density times gravitational acceleration magnitude times elevation equals a constant"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_1_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-1/pages/14-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "24849a48bb3cbabfb8f573037d74e9911be6ee932c78741e6b9094551349316d",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Along a streamline, steady inviscid Euler flow gives v dv+dp/rho+g dh=0. For constant density and uniform gravity integrate to obtain the three-term conserved quantity. Each term has pressure units.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-1/pages/14-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

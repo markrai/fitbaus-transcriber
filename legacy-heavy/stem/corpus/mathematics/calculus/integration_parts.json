@@ -1,0 +1,54 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "calculus.integration_parts",
+  "name": "Integration by parts",
+  "discipline": "mathematics",
+  "subject": "calculus",
+  "tags": [
+    "integration"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\int u\\,dv=uv-\\int v\\,du",
+      "conditions": [
+        "Real u and v continuously differentiable on the same interval; du=u' dx and dv=v' dx for a shared real variable x. Indefinite integrals are interpreted up to an additive constant."
+      ],
+      "symbols": {
+        "u": "First function",
+        "v": "Second function",
+        "du": "Differential of u",
+        "dv": "Differential of v"
+      },
+      "spoken_aliases": [
+        "the integral of u d v equals u times v minus the integral of v d u",
+        "the integral of u with respect to v equals the product of u and v minus the integral of v with respect to u"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_2_reference",
+          "locator": "https://openstax.org/books/calculus-volume-2/pages/3-1-integration-by-parts"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "ecfcbc343731babdbaacea6fff9d64f6a0374fa62668e8c87387c515f2836c5c",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The product rule gives d(uv)=u dv+v du. Rearrange and integrate on the interval. Differentiating the right-hand side recovers u v', so the two antiderivatives differ by at most a constant.",
+          "Reference cross-check: https://openstax.org/books/calculus-volume-2/pages/3-1-integration-by-parts. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

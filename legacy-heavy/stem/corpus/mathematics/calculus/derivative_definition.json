@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "calculus.derivative_definition",
+  "name": "Derivative definition",
+  "discipline": "mathematics",
+  "subject": "calculus",
+  "tags": [
+    "differentiation"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "f'(x)=\\lim_{h\\to0}\\frac{f(x+h)-f(x)}{h}",
+      "conditions": [
+        "f defined on an open interval containing x; finite two-sided limit exists."
+      ],
+      "symbols": {
+        "f": "Function",
+        "x": "Evaluation point",
+        "h": "Increment"
+      },
+      "spoken_aliases": [
+        "f prime of x equals the limit as h approaches zero of the fraction with numerator f of open parenthesis x plus h close parenthesis minus f of x and denominator h",
+        "the derivative of f at x equals the limit as h tends to zero of open parenthesis f of the quantity x plus h minus f of x close parenthesis all divided by h"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_1_reference",
+          "locator": "https://openstax.org/books/calculus-volume-1/pages/3-1-defining-the-derivative"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "5fb53ef2df360839f39fa0195ddd212ae29b00cf3de403dba6d9fa9b9c60d985",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "This is the definition of a finite ordinary two-sided derivative: the limit of the slopes between (x,f(x)) and (x+h,f(x+h)) as nonzero h tends to zero. The open interval and finite-limit conditions ensure that this definition applies.",
+          "Reference cross-check: https://openstax.org/books/calculus-volume-1/pages/3-1-defining-the-derivative. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

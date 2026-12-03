@@ -1,0 +1,54 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.energy_momentum",
+  "name": "Relativistic energy-momentum relation",
+  "discipline": "physics",
+  "subject": "relativity",
+  "tags": [
+    "special_relativity"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "E^2=p^2c^2+m^2c^4",
+      "conditions": [
+        "Free particle in special relativity; E is total energy on the positive-energy branch, p is momentum magnitude, m is nonnegative invariant mass, measured in compatible units."
+      ],
+      "symbols": {
+        "E": "Total relativistic energy",
+        "p": "Momentum magnitude",
+        "c": "Speed of light in vacuum",
+        "m": "Invariant mass"
+      },
+      "spoken_aliases": [
+        "e squared equals p squared times c squared plus m squared times c to the fourth power",
+        "total energy squared equals momentum magnitude squared times the speed of light squared plus invariant mass squared times the speed of light to the fourth power"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_3_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-3/pages/6-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "5467c22ba599c4ef083da1057eba2cc33f0f465cdee122734e120443fdd5db5b",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The invariant squared norm of four-momentum in the (+---) metric is m^2 c^2. Writing its time component E/c and spatial part p gives E^2/c^2-|p|^2=m^2 c^2. Multiply by c^2 and rearrange. The massless case reduces to E=pc on the positive-energy branch.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-3/pages/6-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

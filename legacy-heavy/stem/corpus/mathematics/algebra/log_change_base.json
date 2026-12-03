@@ -1,0 +1,52 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "algebra.log_change_base",
+  "name": "Logarithm change of base",
+  "discipline": "mathematics",
+  "subject": "algebra",
+  "tags": [
+    "logarithms"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\log_b x=\\frac{\\ln x}{\\ln b}",
+      "conditions": [
+        "Real x and b positive; b not equal to one."
+      ],
+      "symbols": {
+        "x": "Argument",
+        "b": "Logarithm base"
+      },
+      "spoken_aliases": [
+        "log base b of x equals the natural logarithm of x divided by the natural logarithm of b",
+        "the logarithm of x to base b equals the fraction with numerator natural log of x and denominator natural log of b"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_college_algebra_2e_reference",
+          "locator": "https://openstax.org/books/college-algebra-2e/pages/6-5-logarithmic-properties"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "9aa294b959a1f0318fa74f49bf4632113eebe2d57c912b7d545c3094f0e80546",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Set y=log_b x. Then b^y=x, so taking natural logarithms gives y ln b=ln x. The excluded base b=1 ensures ln b is nonzero.",
+          "Reference cross-check of the standard identity: https://openstax.org/books/college-algebra-2e/pages/6-5-logarithmic-properties. Checked 2026-11-27. Approval is a maintainer review candidate, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

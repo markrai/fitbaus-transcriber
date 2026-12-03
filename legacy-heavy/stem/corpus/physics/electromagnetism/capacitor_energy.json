@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.capacitor_energy",
+  "name": "Energy stored in a capacitor",
+  "discipline": "physics",
+  "subject": "electromagnetism",
+  "tags": [
+    "circuits"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "U=\\frac{1}{2}CV^2",
+      "conditions": [
+        "Ideal linear capacitor with fixed positive capacitance and zero stored-energy reference at zero charge."
+      ],
+      "symbols": {
+        "U": "Stored electrostatic energy",
+        "C": "Capacitance",
+        "V": "Voltage across capacitor"
+      },
+      "spoken_aliases": [
+        "u equals one half times c times v squared",
+        "stored electrostatic energy equals half the capacitance times the square of the voltage across the capacitor"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_2_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-2/pages/8-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "715a61c027d4a13818d2916ce399c7ce1ff2487d440589105c9d784348e6845c",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "To charge an ideal linear capacitor reversibly from zero charge to Q, integrate the incremental work V(q)dq=(q/C)dq. The result is Q^2/(2C); substituting Q=CV gives CV^2/2.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-2/pages/8-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "algebra.binomial_theorem",
+  "name": "Binomial theorem",
+  "discipline": "mathematics",
+  "subject": "algebra",
+  "tags": [
+    "polynomials"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "(a+b)^n=\\sum_{k=0}^{n}\\binom{n}{k}a^{n-k}b^k",
+      "conditions": [
+        "n is a nonnegative integer; a and b commute; zero powers in the polynomial are interpreted as one."
+      ],
+      "symbols": {
+        "a": "First summand",
+        "b": "Second summand",
+        "n": "Exponent",
+        "k": "Summation index"
+      },
+      "spoken_aliases": [
+        "open parenthesis a plus b close parenthesis raised to the power n equals the sum from k equals zero to n of n choose k times a raised to the power open parenthesis n minus k close parenthesis times b raised to the power k",
+        "the quantity a plus b raised to the power n equals the sum from k equals zero to n of the product of n choose k and a raised to the power of open parenthesis n minus k close parenthesis and b raised to the power k"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/11-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "65190083de2e50ba82e66c7febf86f6b03d58d4b1c87186bd8f37917fb982dfb",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Expand n factors (a+b). Choosing b in exactly k factors gives a^(n-k)b^k with multiplicity C(n,k); sum over k. The empty product for n=0 is one.",
+          "Reference cross-check of the standard identity: https://openstax.org/books/precalculus-2e/pages/11-key-equations. Checked 2026-11-27. Approval is a maintainer review candidate, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

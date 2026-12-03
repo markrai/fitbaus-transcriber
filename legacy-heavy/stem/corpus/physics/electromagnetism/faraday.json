@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.faraday",
+  "name": "Faraday's law of induction",
+  "discipline": "physics",
+  "subject": "electromagnetism",
+  "tags": [
+    "magnetism"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\mathcal E=-\\frac{d\\Phi_B}{dt}",
+      "conditions": [
+        "Single stationary conducting loop or fixed closed contour; magnetic flux through its spanning surface; loop orientation follows the right-hand rule for surface normal."
+      ],
+      "symbols": {
+        "\\mathcal E": "Induced electromotive force",
+        "\\Phi_B": "Oriented magnetic flux",
+        "t": "Time"
+      },
+      "spoken_aliases": [
+        "electromotive force equals negative the time derivative of magnetic flux",
+        "script e equals negative the derivative of phi sub capital b with respect to t"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_2_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-2/pages/13-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "f436a0c54d3959218fc59c622a165dccbd582b0c0650679b5d10c921bc14062f",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "For a stationary closed contour, Maxwell-Faraday gives curl E=-partial B/partial t. Apply Stokes' theorem on a fixed spanning surface and interchange time derivative and surface integral for regular fields. The circulation of E equals the negative rate of change of magnetic flux, with matching orientation.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-2/pages/13-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

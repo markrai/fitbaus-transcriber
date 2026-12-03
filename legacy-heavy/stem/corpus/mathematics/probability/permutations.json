@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "probability.permutations",
+  "name": "Ordered selections without replacement",
+  "discipline": "mathematics",
+  "subject": "probability",
+  "tags": [
+    "counting"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "P(n,k)=\\frac{n!}{(n-k)!}",
+      "conditions": [
+        "Integers n and k satisfy 0 <= k <= n; distinct items, no replacement."
+      ],
+      "symbols": {
+        "P": "Number of ordered selections",
+        "n": "Number of available items",
+        "k": "Number selected"
+      },
+      "spoken_aliases": [
+        "the number of permutations of n items taken k at a time equals n factorial divided by the factorial of the quantity n minus k",
+        "p of n comma k equals the fraction with numerator n factorial and denominator open parenthesis n minus k close parenthesis factorial"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/11-5-counting-principles"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "5d627c87a64e06307c27418ea0ff958b496d8a611913d762a7d46848e1a301b9",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The first position has n choices, the second n-1, and the kth n-k+1. The multiplication principle gives their product, n!/(n-k)!. For k=0 the empty product is one, including n=0.",
+          "Reference cross-check: https://openstax.org/books/precalculus-2e/pages/11-5-counting-principles. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

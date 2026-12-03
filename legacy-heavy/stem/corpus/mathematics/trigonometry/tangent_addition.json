@@ -1,0 +1,52 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "trigonometry.tangent_addition",
+  "name": "Tangent addition identity",
+  "discipline": "mathematics",
+  "subject": "trigonometry",
+  "tags": [
+    "identities"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\tan(a+b)=\\frac{\\tan a+\\tan b}{1-\\tan a\\tan b}",
+      "conditions": [
+        "Real angles with cos(a), cos(b), and cos(a+b) nonzero."
+      ],
+      "symbols": {
+        "a": "First angle",
+        "b": "Second angle"
+      },
+      "spoken_aliases": [
+        "tangent of open parenthesis a plus b close parenthesis equals the fraction with numerator tangent of a plus tangent of b and denominator one minus tangent of a times tangent of b",
+        "tangent of the sum of a and b equals open parenthesis tangent of a plus tangent of b close parenthesis divided by open parenthesis one minus the product of tangent of a and tangent of b close parenthesis"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/7-2-sum-and-difference-identities"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "8fd0c147bc0882f3ee1309366c353db8144037d72843e1f0302e26163593098a",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Divide the sine addition identity by the cosine addition identity, then divide numerator and denominator by cos(a)cos(b). The stated nonzero cosine conditions justify both divisions and imply 1-tan(a)tan(b) is nonzero.",
+          "Reference cross-check of the standard relationship: https://openstax.org/books/precalculus-2e/pages/7-2-sum-and-difference-identities. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FitBaus Visual Review</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/review.js"></script>
+</head>
+<body>
+<main class="review-main">
+<header><div class="brand">FITBAUS / GPU WORKBENCH</div><div class="section-header"><h1>Visual review</h1><a class="review-link" href="/">Back to library</a></div><p>Inspect original book illustrations as normalized for delivery, alongside retained narration. Reviews are local observations, not playback approval.</p></header>
+<section>
+<label for="artifact">Local delivery artifact</label>
+<div class="review-open"><select id="artifact"><option value="">Loading artifacts…</option></select><button id="open" disabled>Open</button></div>
+<p id="error" role="alert"></p><p id="summary" aria-live="polite"></p>
+<div id="stage-panel" hidden><button id="stage" disabled>Stage visuals on server</button><p class="muted">Stores this exact candidate for the matching imported transcript. It is not available for playback yet.</p><p id="stage-status" role="status"></p></div>
+<div id="source-book" hidden><a id="book-link" class="review-link" target="_blank" rel="noopener noreferrer">Open original book in Audiobookshelf ↗</a><p class="muted">Click Read and place the reader alongside this gallery. Select the matching companion if multiple ebooks are attached. Reading position is independent.</p><p id="source-file" class="muted"></p></div>
+</section>
+<section id="review-panel" hidden>
+<div class="section-header"><h2 id="position">Illustration</h2><span id="counts" class="muted"></span></div>
+<progress id="review-progress"></progress>
+<div class="review-picture"><img id="visual" alt="Normalized original ebook illustration"></div>
+<p id="interval" class="review-time"></p><p id="method" class="muted review-center"></p>
+<div id="narration" class="review-narration" aria-live="polite"></div>
+<p id="ebook-location" class="muted"></p><button id="copy-passage" class="secondary" disabled>Copy supporting narration</button><p id="copy-status" class="muted" role="status"></p>
+<div class="review-classify" aria-label="Classification"><button id="correct" class="secondary" aria-pressed="false">Correct</button><button id="incorrect" class="secondary" aria-pressed="false">Incorrect</button><button id="unreviewed" class="secondary" aria-pressed="false">Unreviewed</button></div>
+<div class="section-header review-navigation"><button id="previous" class="secondary">Previous</button><button id="next" class="secondary">Next</button></div>
+</section>
+<section id="review-grid" hidden>
+<div class="section-header"><h2>Illustrations</h2><label>Filter <select id="filter"><option value="all">All</option><option value="recovered">Recovered across cue gaps</option><option value="unreviewed">Unreviewed</option><option value="correct">Correct</option><option value="incorrect">Incorrect</option></select></label></div>
+<div id="thumbnails" class="review-thumbnails"></div>
+<div class="section-header"><button id="page-prev" class="secondary">Previous page</button><span id="page-label" class="muted"></span><button id="page-next" class="secondary">Next page</button></div>
+</section>
+<footer>Historical local artifact; edition and playback are not verified. Audio playback is not available in this review screen.</footer>
+</main>
+</body>
+</html>

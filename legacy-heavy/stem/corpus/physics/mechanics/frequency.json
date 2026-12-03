@@ -1,0 +1,58 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.frequency",
+  "name": "Wave speed",
+  "discipline": "physics",
+  "subject": "mechanics",
+  "tags": [
+    "waves"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "v=f\\lambda",
+      "conditions": [
+        "Traveling periodic wave component with positive wavelength and frequency measured in the same frame; v denotes phase-speed magnitude, not group speed."
+      ],
+      "symbols": {
+        "v": "Phase-speed magnitude",
+        "f": "Frequency",
+        "\\lambda": "Wavelength"
+      },
+      "spoken_aliases": [
+        "v equals f lambda",
+        "v equals frequency times wavelength",
+        "phase speed equals frequency times wavelength"
+      ],
+      "references": [
+        {
+          "source_id": "curated",
+          "locator": "stem/corpus/curated.json#physics.frequency"
+        },
+        {
+          "source_id": "openstax_university_physics_1_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-1/pages/16-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "23f7e36186a35d6e83a0a7995e6a9b8367b24d567dddc81d4942ed8d14e2969d",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "For a traveling periodic wave, a fixed phase advances one wavelength during one period T. Its phase-speed magnitude is lambda/T; with f=1/T this gives f lambda. It does not generally give group velocity in a dispersive medium.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-1/pages/16-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

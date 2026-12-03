@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.electric_field",
+  "name": "Electric field definition",
+  "discipline": "physics",
+  "subject": "electromagnetism",
+  "tags": [
+    "electrostatics"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\mathbf E=\\frac{\\mathbf F}{q}",
+      "conditions": [
+        "Nonzero test charge at rest in the chosen inertial frame; external electromagnetic force only, excluding self-force and other forces. Assume negligible perturbation of the source distribution (ideal test-charge limit)."
+      ],
+      "symbols": {
+        "\\mathbf E": "Electric field vector",
+        "\\mathbf F": "External electric force on test charge",
+        "q": "Signed test charge"
+      },
+      "spoken_aliases": [
+        "vector e equals vector f divided by q",
+        "electric field vector equals the external electric force vector on the test charge divided by its signed charge"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_2_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-2/pages/5-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "6e808830e2664a32679151d52c2d7b068b764b8c290914c721ef426b9210a7ed",
+        "method": [
+          "model_or_definition_check",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The external electric force on a test charge at rest obeys F=qE. Divide the vector equation by the nonzero signed charge. A sufficiently small test charge approximates the unperturbed external field; its self-field is excluded.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-2/pages/5-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

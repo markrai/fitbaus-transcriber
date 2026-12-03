@@ -1,0 +1,58 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "geometry.circle_circumference",
+  "name": "Circle circumference",
+  "discipline": "mathematics",
+  "subject": "geometry",
+  "tags": [
+    "circles"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "C=2\\pi r",
+      "conditions": [
+        "Euclidean circle of positive radius."
+      ],
+      "symbols": {
+        "C": "Circumference",
+        "r": "Radius",
+        "\\pi": "Ratio of circumference to diameter"
+      },
+      "spoken_aliases": [
+        "circumference equals two pi r",
+        "c equals two pi r",
+        "circumference equals two times pi times the radius"
+      ],
+      "references": [
+        {
+          "source_id": "curated",
+          "locator": "stem/corpus/curated.json#geometry.circle_circumference"
+        },
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/5-1-angles"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "1d8171df1e399c88758885722c58f14dbd2fbbf49ec222567ba7a5c73957a682",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "By the definition of pi for a positive-radius Euclidean circle, circumference divided by diameter equals pi. Diameter equals 2r, so C=2 pi r.",
+          "Reference cross-check of the standard relationship: https://openstax.org/books/precalculus-2e/pages/5-1-angles. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

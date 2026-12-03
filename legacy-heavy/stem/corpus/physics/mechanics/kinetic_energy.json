@@ -1,0 +1,58 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.kinetic_energy",
+  "name": "Kinetic energy",
+  "discipline": "physics",
+  "subject": "mechanics",
+  "tags": [
+    "energy"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "K=\\frac{1}{2}mv^2",
+      "conditions": [
+        "Nonrelativistic translational kinetic energy, constant mass."
+      ],
+      "symbols": {
+        "K": "Kinetic energy",
+        "m": "Mass",
+        "v": "Speed"
+      },
+      "spoken_aliases": [
+        "k equals one half m v squared",
+        "kinetic energy equals one half times mass times speed squared",
+        "translational kinetic energy equals half the mass times the square of the speed"
+      ],
+      "references": [
+        {
+          "source_id": "curated",
+          "locator": "stem/corpus/curated.json#physics.kinetic_energy"
+        },
+        {
+          "source_id": "openstax_university_physics_1_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-1/pages/7-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "252fd86f06b61aa36bd6360198caacda4da1b84937bbd9d42955399df781a223",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "For a constant-mass nonrelativistic particle, dW=m v dot dv=d(m |v|^2/2). Choose kinetic energy zero at rest to get K=m v^2/2, where v denotes speed.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-1/pages/7-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

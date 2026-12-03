@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.first_law",
+  "name": "First law of thermodynamics",
+  "discipline": "physics",
+  "subject": "thermodynamics",
+  "tags": [
+    "energy"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\Delta U=Q-W",
+      "conditions": [
+        "Closed system with no net change in bulk kinetic or external potential energy; heat into system positive, work done by system positive."
+      ],
+      "symbols": {
+        "\\Delta U": "Change in internal energy",
+        "Q": "Net heat entering system",
+        "W": "Net work done by system"
+      },
+      "spoken_aliases": [
+        "delta u equals q minus w",
+        "change in internal energy equals net heat entering the system minus net work done by the system"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_2_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-2/pages/3-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "e2a19d439c3b594cecdaeeafa07ccb8f69d9c2d6b10e629507522d4b0b1bb7aa",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Energy conservation for a closed system gives total energy change equal to net heat received minus net work delivered. When bulk kinetic and external potential energies have no net change, only internal energy changes. The minus sign follows from the declared work-out convention.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-2/pages/3-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

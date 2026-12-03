@@ -1,0 +1,52 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "calculus.cosine_series",
+  "name": "Cosine power series",
+  "discipline": "mathematics",
+  "subject": "calculus",
+  "tags": [
+    "series"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\cos x=\\sum_{n=0}^{\\infty}\\frac{(-1)^n x^{2n}}{(2n)!}",
+      "conditions": [
+        "Every real x in radians; zeroth power is one."
+      ],
+      "symbols": {
+        "x": "Angle in radians",
+        "n": "Summation index"
+      },
+      "spoken_aliases": [
+        "cosine of x equals the sum from n equals zero to infinity of the fraction with numerator open parenthesis negative one close parenthesis raised to the power n times x raised to the power of open parenthesis two n close parenthesis and denominator open parenthesis two n close parenthesis factorial",
+        "cosine of x equals the sum from n equals zero to infinity of the fraction with numerator negative one in parentheses to the power n times x to the power of twice n and denominator the factorial of twice n"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_2_reference",
+          "locator": "https://openstax.org/books/calculus-volume-2/pages/6-3-taylor-and-maclaurin-series"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "074b143ca481b40b6158cd22e21149d072cc5fa5ff38aa8506432ae6d98c8be8",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The derivatives of cosine cycle through cosine, negative sine, negative cosine and sine. At zero, the odd derivatives vanish and the derivative of order 2n is (-1)^n. Taylor's remainder is bounded by |x|^(N+1)/(N+1)! for real x, which tends to zero for each fixed x.",
+          "Reference cross-check: https://openstax.org/books/calculus-volume-2/pages/6-3-taylor-and-maclaurin-series. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "statistics.discrete_expectation",
+  "name": "Discrete expected value",
+  "discipline": "mathematics",
+  "subject": "statistics",
+  "tags": [
+    "moments"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "E[X]=\\sum_{i=1}^{n}x_iP(X=x_i)",
+      "conditions": [
+        "Real-valued random variable X has finite support consisting of the distinct listed real values x_i, i=1,...,n, with n a positive integer."
+      ],
+      "symbols": {
+        "E": "Expectation",
+        "X": "Random variable",
+        "i": "Summation index",
+        "n": "Support size",
+        "x_i": "Possible value",
+        "P": "Probability measure"
+      },
+      "spoken_aliases": [
+        "the expected value of random variable x equals the sum from i equals one to n of x sub i times the probability that random variable x equals x sub i",
+        "expectation of x equals the sum from i equals one to n of the product of x sub i and the probability that x equals x sub i"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_statistics_2e_reference",
+          "locator": "https://openstax.org/books/introductory-statistics-2e/pages/4-2-mean-or-expected-value-and-standard-deviation"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "9c61ee8ada01e54b62bfb2671e7e2e8e178f06d77fbcb170317fd07497704f73",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "For a finite real-valued random variable, partition the probability space into the disjoint events X=x_i. Integrating X over each event gives x_i P(X=x_i); summing yields the expectation. Finiteness ensures all terms and the mean are finite.",
+          "Reference cross-check: https://openstax.org/books/introductory-statistics-2e/pages/4-2-mean-or-expected-value-and-standard-deviation. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

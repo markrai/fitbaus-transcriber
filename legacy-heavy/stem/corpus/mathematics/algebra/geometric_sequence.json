@@ -1,0 +1,54 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "algebra.geometric_sequence",
+  "name": "Geometric sequence",
+  "discipline": "mathematics",
+  "subject": "algebra",
+  "tags": [
+    "sequences"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "a_n=a_1r^{n-1}",
+      "conditions": [
+        "Positive integer n; constant multiplier r; zeroth power interpreted as one."
+      ],
+      "symbols": {
+        "a_n": "Term at index n",
+        "a_1": "First term",
+        "r": "Common multiplier",
+        "n": "Term index"
+      },
+      "spoken_aliases": [
+        "a sub n equals a sub one times r raised to the power of open parenthesis n minus one close parenthesis",
+        "a sub n equals a sub 1 times r to the power of the quantity n minus 1 end exponent"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/11-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "b578660f9ac6294fa0affd8eb2c19c9588184307097bb36808735355d637cdff",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Induction: at n=1 the zeroth power gives a_1. Multiply a_1 r^(n-1) by r to obtain a_1 r^n at the next index. This also covers r=0 with the declared zeroth-power convention.",
+          "Reference cross-check of the standard identity: https://openstax.org/books/precalculus-2e/pages/11-key-equations. Checked 2026-11-27. Approval is a maintainer review candidate, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

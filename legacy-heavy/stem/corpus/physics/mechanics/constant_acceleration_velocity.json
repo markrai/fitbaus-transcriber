@@ -1,0 +1,54 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.constant_acceleration_velocity",
+  "name": "Velocity under constant acceleration",
+  "discipline": "physics",
+  "subject": "mechanics",
+  "tags": [
+    "kinematics"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "v=v_0+at",
+      "conditions": [
+        "One-dimensional motion in an inertial frame with constant signed acceleration; t is elapsed time since the initial state."
+      ],
+      "symbols": {
+        "v": "Final velocity component",
+        "v_0": "Initial velocity component",
+        "a": "Constant acceleration component",
+        "t": "Elapsed time"
+      },
+      "spoken_aliases": [
+        "v equals v sub zero plus a times t",
+        "final velocity equals initial velocity plus acceleration times elapsed time"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_1_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-1/pages/3-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "b86180783ef086cdbf9f0c91ddbf35cdc1ed380f6367a741e0ab9c4227635b43",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Integrate dv/dt=a with constant signed a from zero to elapsed time t; v(t)-v(0)=at.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-1/pages/3-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

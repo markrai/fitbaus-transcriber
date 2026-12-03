@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "linear_algebra.inverse_2x2",
+  "name": "Inverse of a two by two matrix",
+  "discipline": "mathematics",
+  "subject": "linear_algebra",
+  "tags": [
+    "matrices"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "A^{-1}=\\frac{1}{ad-bc}\\begin{pmatrix}d&-b\\\\-c&a\\end{pmatrix}",
+      "conditions": [
+        "A has first row (a,b) and second row (c,d); determinant ad-bc is nonzero; real or complex entries."
+      ],
+      "symbols": {
+        "A": "Matrix",
+        "a": "Top left entry",
+        "b": "Top right entry",
+        "c": "Bottom left entry",
+        "d": "Bottom right entry"
+      },
+      "spoken_aliases": [
+        "the inverse of matrix a equals one divided by open parenthesis entry a times entry d minus entry b times entry c close parenthesis times the matrix with first row entry d and negative entry b and second row negative entry c and entry a",
+        "matrix a inverse equals the fraction with numerator one and denominator the product of entries a and d minus the product of entries b and c multiplied by the matrix whose first row is d followed by negative b and whose second row is negative c followed by a"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_college_algebra_2e_reference",
+          "locator": "https://openstax.org/books/college-algebra-2e/pages/7-7-solving-systems-with-inverses"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "d9da112ba3efdfb24e4b7b5fc3e68c92237f1b62c14069cd110320ac36153a3f",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Multiply A by the matrix with rows (d,-b) and (-c,a). The diagonal entries are ad-bc, and both off-diagonal entries vanish by scalar commutativity. Multiplication in the reverse order gives the same result. Dividing by the nonzero determinant gives the identity matrix on both sides.",
+          "Reference cross-check: https://openstax.org/books/college-algebra-2e/pages/7-7-solving-systems-with-inverses. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

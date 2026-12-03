@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.gravitational_potential",
+  "name": "Newtonian gravitational potential energy",
+  "discipline": "physics",
+  "subject": "astrophysics",
+  "tags": [
+    "gravity"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "U=-\\frac{GMm}{r}",
+      "conditions": [
+        "Positive point masses or nonoverlapping spherically symmetric positive masses in Newtonian gravity; r>0; U tends to zero at infinite separation."
+      ],
+      "symbols": {
+        "U": "Mutual gravitational potential energy",
+        "G": "Gravitational constant",
+        "M": "First mass",
+        "m": "Second mass",
+        "r": "Separation"
+      },
+      "spoken_aliases": [
+        "u equals negative the fraction with numerator capital g times capital m times lowercase m and denominator r",
+        "gravitational potential energy equals negative the product of the gravitational constant and the two masses divided by their separation"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_1_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-1/pages/13-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "d2b955391bef1280c5f0cfff58d3a490a3a610b8042ea27392a559041a873469",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The radial force is -GMm/r^2. Integrating dU/dr=GMm/r^2 with U tending to zero at infinity yields -GMm/r.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-1/pages/13-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

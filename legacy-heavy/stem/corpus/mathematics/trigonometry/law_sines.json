@@ -1,0 +1,56 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "trigonometry.law_sines",
+  "name": "Law of sines",
+  "discipline": "mathematics",
+  "subject": "trigonometry",
+  "tags": [
+    "triangles"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\frac{a}{\\sin A}=\\frac{b}{\\sin B}=\\frac{c}{\\sin C}",
+      "conditions": [
+        "Nondegenerate Euclidean triangle; each angle is opposite the corresponding side."
+      ],
+      "symbols": {
+        "a": "Side opposite A",
+        "b": "Side opposite B",
+        "c": "Side opposite C",
+        "A": "Angle opposite a",
+        "B": "Angle opposite b",
+        "C": "Angle opposite c"
+      },
+      "spoken_aliases": [
+        "side a divided by sine of angle a equals side b divided by sine of angle b equals side c divided by sine of angle c",
+        "the ratio of side a to sine of angle a equals the ratio of side b to sine of angle b equals the ratio of side c to sine of angle c"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/8-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "4f75b2e7ab8a4aee74ca4a79dee8bbc79474219d1dc7e0302a402341b90bf50f",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The triangle area K can be expressed as bc sin(A)/2, ac sin(B)/2 and ab sin(C)/2. Divide each equality by abc/2 to obtain sin(A)/a=sin(B)/b=sin(C)/c=2K/(abc). Positive sides and interior angles ensure the common ratio is positive and can be inverted.",
+          "Reference cross-check of the standard relationship: https://openstax.org/books/precalculus-2e/pages/8-key-equations. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

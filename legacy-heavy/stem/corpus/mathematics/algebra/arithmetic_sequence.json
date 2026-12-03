@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "algebra.arithmetic_sequence",
+  "name": "Arithmetic sequence",
+  "discipline": "mathematics",
+  "subject": "algebra",
+  "tags": [
+    "sequences"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "a_n=a_1+(n-1)d",
+      "conditions": [
+        "Positive integer n; constant difference d."
+      ],
+      "symbols": {
+        "a_n": "Term at index n",
+        "a_1": "First term",
+        "n": "Term index",
+        "d": "Common difference"
+      },
+      "spoken_aliases": [
+        "a sub n equals a sub one plus open parenthesis n minus one close parenthesis times d",
+        "a sub n equals a sub 1 plus open parenthesis n minus 1 close parenthesis times d",
+        "a sub n equals a sub one plus the product of the quantity n minus one and d"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/11-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "07c38b8d08bbebf05c8285232a7aad10f0ef3d5ad0e2a8b8226cf9c237796b30",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Induction: at n=1 the formula gives a_1. Adding d to a_1+(n-1)d produces a_1+nd, the formula at n+1.",
+          "Reference cross-check of the standard identity: https://openstax.org/books/precalculus-2e/pages/11-key-equations. Checked 2026-11-27. Approval is a maintainer review candidate, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}
