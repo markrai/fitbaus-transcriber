@@ -1,0 +1,56 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.coulomb",
+  "name": "Coulomb's law",
+  "discipline": "physics",
+  "subject": "electromagnetism",
+  "tags": [
+    "electrostatics"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "F=\\frac{1}{4\\pi\\epsilon_0}\\frac{|q_1q_2|}{r^2}",
+      "conditions": [
+        "Force magnitude between stationary point charges in vacuum, SI units; separation positive. Like signs repel, opposite signs attract."
+      ],
+      "symbols": {
+        "F": "Electrostatic force magnitude",
+        "\\epsilon_0": "Vacuum permittivity",
+        "\\pi": "Pi",
+        "q_1": "First charge",
+        "q_2": "Second charge",
+        "r": "Separation"
+      },
+      "spoken_aliases": [
+        "f equals the reciprocal of the product of four pi and epsilon sub zero times the fraction with numerator the absolute value of q sub one times q sub two and denominator r squared",
+        "electrostatic force magnitude equals the product of the reciprocal of four times pi times vacuum permittivity and the absolute value of the product of the two charges divided by the square of their separation"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_2_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-2/pages/5-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "63d20bbe49f700b875f3492e7588c948d73ecd220713c1ae82e0a44c81a87ac2",
+        "method": [
+          "model_or_definition_check",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The electrostatic inverse-square force law is empirical. Taking the magnitude of its vector form removes the sign of the charge product because the radial unit vector has unit magnitude. The charge signs still determine attraction or repulsion. The SI prefactor is 1/(4 pi epsilon_0).",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-2/pages/5-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

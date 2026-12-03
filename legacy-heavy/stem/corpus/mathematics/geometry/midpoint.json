@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "geometry.midpoint",
+  "name": "Midpoint of a segment",
+  "discipline": "mathematics",
+  "subject": "geometry",
+  "tags": [
+    "coordinates"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "M=\\left(\\frac{x_1+x_2}{2},\\frac{y_1+y_2}{2}\\right)",
+      "conditions": [
+        "Endpoints of a line segment in a Cartesian plane; coincident endpoints are allowed."
+      ],
+      "symbols": {
+        "M": "Midpoint",
+        "x_1": "First x coordinate",
+        "x_2": "Second x coordinate",
+        "y_1": "First y coordinate",
+        "y_2": "Second y coordinate"
+      },
+      "spoken_aliases": [
+        "m equals the ordered pair with first coordinate the sum of x sub one and x sub two all divided by two and second coordinate the sum of y sub one and y sub two all divided by two",
+        "midpoint equals the ordered pair whose first coordinate is the fraction with numerator x sub one plus x sub two and denominator two and whose second coordinate is the fraction with numerator y sub one plus y sub two and denominator two"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_intermediate_algebra_2e_reference",
+          "locator": "https://openstax.org/books/intermediate-algebra-2e/pages/11-1-distance-and-midpoint-formulas-circles"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "3cef884b75e4900e3549f9a5bff02d9170b6655be7b7b3089b42a87e83d55409",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "For endpoint vectors P and Q, M=P+(Q-P)/2=(P+Q)/2 lies on the segment and is equally distant from the endpoints. Evaluating each coordinate yields the stated ordered pair.",
+          "Reference cross-check of the standard relationship: https://openstax.org/books/intermediate-algebra-2e/pages/11-1-distance-and-midpoint-formulas-circles. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

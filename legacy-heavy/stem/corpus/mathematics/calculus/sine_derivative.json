@@ -1,0 +1,51 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "calculus.sine_derivative",
+  "name": "Derivative of sine",
+  "discipline": "mathematics",
+  "subject": "calculus",
+  "tags": [
+    "differentiation"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\frac{d}{dx}\\sin x=\\cos x",
+      "conditions": [
+        "Real x in radians."
+      ],
+      "symbols": {
+        "x": "Angle in radians"
+      },
+      "spoken_aliases": [
+        "the derivative with respect to x of sine of x equals cosine of x",
+        "d by d x of sine x equals cosine x"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_1_reference",
+          "locator": "https://openstax.org/books/calculus-volume-1/pages/3-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "f66a966c49f2f08fb9981530e00a0fe6d16587d596f77c804c8ee8640e303010",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Use sin(x+h)=sin(x)cos(h)+cos(x)sin(h). Divide the difference by h and apply sin(h)/h=1 and (cos(h)-1)/h=0 in the limit, giving cos(x).",
+          "Reference cross-check: https://openstax.org/books/calculus-volume-1/pages/3-key-equations. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

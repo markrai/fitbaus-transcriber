@@ -1,0 +1,57 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.lorentz",
+  "name": "Lorentz factor",
+  "discipline": "physics",
+  "subject": "relativity",
+  "tags": [
+    "special_relativity"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\gamma=\\frac{1}{\\sqrt{1-\\frac{v^2}{c^2}}}",
+      "conditions": [
+        "Special relativity; relative speed is nonnegative and strictly below the vacuum speed of light."
+      ],
+      "symbols": {
+        "\\gamma": "Lorentz factor",
+        "v": "Relative speed",
+        "c": "Speed of light in vacuum"
+      },
+      "spoken_aliases": [
+        "gamma equals one divided by the square root of the quantity one minus v squared divided by c squared",
+        "the lorentz factor equals the reciprocal of the square root of open parenthesis one minus the fraction with numerator v squared and denominator c squared close parenthesis"
+      ],
+      "references": [
+        {
+          "source_id": "curated",
+          "locator": "stem/corpus/curated.json#physics.lorentz"
+        },
+        {
+          "source_id": "openstax_university_physics_3_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-3/pages/5-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "c3c15ccdadbcc80019c6aa55d902436a944d204001ea282e89e251e7bd76a123",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "For an inertial timelike worldline, the invariant proper-time increment satisfies c^2 d tau^2=c^2 dt^2-|d x|^2. With speed v=|d x|/dt this gives d tau=dt sqrt(1-v^2/c^2). The positive ratio dt/d tau is the Lorentz factor.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-3/pages/5-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

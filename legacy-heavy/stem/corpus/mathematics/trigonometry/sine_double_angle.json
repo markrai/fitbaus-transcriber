@@ -1,0 +1,51 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "trigonometry.sine_double_angle",
+  "name": "Sine double-angle identity",
+  "discipline": "mathematics",
+  "subject": "trigonometry",
+  "tags": [
+    "identities"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\sin(2x)=2\\sin x\\cos x",
+      "conditions": [
+        "Real angle x."
+      ],
+      "symbols": {
+        "x": "Angle"
+      },
+      "spoken_aliases": [
+        "sine of twice x equals two times sine of x times cosine of x",
+        "sine of open parenthesis two times x close parenthesis equals twice the product of sine of x and cosine of x"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/7-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "0b6bd2570480bcd1e5e855b1eeb8f754ceb146edaffc74a289ffd5af5de5166f",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Set both angles equal to x in the sine addition identity and combine its two identical terms.",
+          "Reference cross-check of the standard relationship: https://openstax.org/books/precalculus-2e/pages/7-key-equations. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

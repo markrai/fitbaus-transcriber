@@ -1,0 +1,225 @@
+{
+  "schema": "fitbaus.stem.sources/v1",
+  "sources": [
+    {
+      "id": "curated",
+      "status": "admitted",
+      "provenance": "Independently authored standard mathematical expressions and spoken aliases; no imported corpus text."
+    },
+    {
+      "id": "wikidata",
+      "status": "candidate_only",
+      "url": "https://www.wikidata.org/wiki/Property:P2534",
+      "license": "CC0-1.0",
+      "license_url": "https://www.wikidata.org/wiki/Wikidata:Licensing",
+      "notes": "Acquire an immutable local snapshot with its SHA-256. Review formulas and author spoken aliases before admission."
+    },
+    {
+      "id": "formulaeval",
+      "status": "pending_review",
+      "url": "https://huggingface.co/datasets/Stephen-Lee/FormulaEval_datasets",
+      "notes": "Confirm dataset and upstream rights, pinned revision, attribution and redistribution terms."
+    },
+    {
+      "id": "mathbridge",
+      "status": "pending_review",
+      "url": "https://github.com/MathBridge/MathBridge",
+      "notes": "Confirm dataset release license and upstream rights before ingestion."
+    },
+    {
+      "id": "speech2latex",
+      "status": "pending_review",
+      "url": "https://huggingface.co/datasets/marsianin500/Speech2Latex",
+      "notes": "Review attribution, source rights and exact revision before ingestion."
+    },
+    {
+      "id": "nmft",
+      "status": "candidate_only",
+      "url": "https://huggingface.co/datasets/ddrg/named_math_formulas",
+      "license": "CC-BY-4.0",
+      "notes": "Discovery and research material only. Positive templates contain known errors; no templates imported. Verify pinned revision, attribution and redistribution rights before adaptation."
+    },
+    {
+      "id": "openstax_precalculus_2e",
+      "status": "pending_review",
+      "url": "https://openstax.org/books/precalculus-2e/pages/1-introduction",
+      "title": "Precalculus 2e",
+      "notes": "Reference only for independently authored standard mathematical facts and notation. No textbook prose, illustrations or templates imported. Source admission and any applicable edition-specific attribution or license obligations remain to be reviewed before approval."
+    },
+    {
+      "id": "openstax_college_algebra_2e",
+      "status": "pending_review",
+      "url": "https://openstax.org/books/college-algebra-2e/pages/1-introduction",
+      "title": "College Algebra 2e",
+      "notes": "Reference only for independently authored standard mathematical facts and notation. No textbook prose, illustrations or templates imported. Source admission and any applicable edition-specific attribution or license obligations remain to be reviewed before approval."
+    },
+    {
+      "id": "openstax_calculus_1",
+      "status": "pending_review",
+      "url": "https://openstax.org/books/calculus-volume-1/pages/1-introduction",
+      "title": "Calculus Volume 1",
+      "notes": "Reference only for independently authored standard mathematical facts and notation. No textbook prose, illustrations or templates imported. Source admission and any applicable edition-specific attribution or license obligations remain to be reviewed before approval."
+    },
+    {
+      "id": "openstax_calculus_2",
+      "status": "pending_review",
+      "url": "https://openstax.org/books/calculus-volume-2/pages/1-introduction",
+      "title": "Calculus Volume 2",
+      "notes": "Reference only for independently authored standard mathematical facts and notation. No textbook prose, illustrations or templates imported. Source admission and any applicable edition-specific attribution or license obligations remain to be reviewed before approval."
+    },
+    {
+      "id": "openstax_statistics_2e",
+      "status": "pending_review",
+      "url": "https://openstax.org/books/introductory-statistics-2e/pages/1-introduction",
+      "title": "Introductory Statistics 2e",
+      "notes": "Reference only for independently authored standard mathematical facts and notation. No textbook prose, illustrations or templates imported. Source admission and any applicable edition-specific attribution or license obligations remain to be reviewed before approval."
+    },
+    {
+      "id": "openstax_intermediate_algebra_2e",
+      "status": "pending_review",
+      "url": "https://openstax.org/books/intermediate-algebra-2e/pages/1-introduction",
+      "title": "Intermediate Algebra 2e",
+      "notes": "Reference only for independently authored standard mathematical facts and notation. No textbook prose, illustrations or templates imported. Source admission and any applicable edition-specific attribution or license obligations remain to be reviewed before approval."
+    },
+    {
+      "id": "openstax_data_science",
+      "status": "pending_review",
+      "title": "Principles of Data Science",
+      "url": "https://openstax.org/books/principles-data-science/pages/1-introduction",
+      "notes": "Reference only for independently authored mathematical facts. Source admission and edition-specific attribution or license obligations remain pending."
+    },
+    {
+      "id": "openstax_university_physics_1",
+      "status": "pending_review",
+      "title": "University Physics Volume 1",
+      "url": "https://openstax.org/books/university-physics-volume-1/pages/preface",
+      "notes": "Reference locator for independently authored standard mathematical facts only. No textbook prose, figures or templates imported. Current web edition identifies its textbook content as Attribution-NonCommercial-ShareAlike; exact edition, rights and any attribution obligations must be checked before source admission. Do not treat as a permissive corpus license."
+    },
+    {
+      "id": "openstax_university_physics_2",
+      "status": "pending_review",
+      "title": "University Physics Volume 2",
+      "url": "https://openstax.org/books/university-physics-volume-2/pages/preface",
+      "notes": "Reference locator for independently authored standard mathematical facts only. No textbook prose, figures or templates imported. Current web edition identifies its textbook content as Attribution-NonCommercial-ShareAlike; exact edition, rights and any attribution obligations must be checked before source admission. Do not treat as a permissive corpus license."
+    },
+    {
+      "id": "openstax_university_physics_3",
+      "status": "pending_review",
+      "title": "University Physics Volume 3",
+      "url": "https://openstax.org/books/university-physics-volume-3/pages/preface",
+      "notes": "Reference locator for independently authored standard mathematical facts only. No textbook prose, figures or templates imported. Current web edition identifies its textbook content as Attribution-NonCommercial-ShareAlike; exact edition, rights and any attribution obligations must be checked before source admission. Do not treat as a permissive corpus license."
+    },
+    {
+      "id": "openstax_college_algebra_2e_reference",
+      "status": "admitted",
+      "title": "College Algebra 2e",
+      "url": "https://openstax.org/books/college-algebra-2e/pages/1-introduction",
+      "provenance": "Bibliographic citation only; independently authored standard mathematical facts and proofs. No permission to import or redistribute textbook content is implied.",
+      "notes": "Web sections checked 2026-11-27. Textbook material remains outside the corpus; the original source record remains pending_review for adaptation or redistribution. Reference-only admission is distinct from content admission."
+    },
+    {
+      "id": "openstax_precalculus_2e_reference",
+      "status": "admitted",
+      "title": "Precalculus 2e",
+      "url": "https://openstax.org/books/precalculus-2e/pages/1-introduction",
+      "provenance": "Bibliographic citation only; independently authored standard mathematical facts and proofs. No permission to import or redistribute textbook content is implied.",
+      "notes": "Web sections checked 2026-11-27. Textbook material remains outside the corpus; the original source record remains pending_review for adaptation or redistribution. Reference-only admission is distinct from content admission."
+    },
+    {
+      "id": "openstax_calculus_2_reference",
+      "status": "admitted",
+      "title": "Calculus Volume 2",
+      "url": "https://openstax.org/books/calculus-volume-2/pages/1-introduction",
+      "provenance": "Bibliographic citation only; independently authored standard mathematical facts and proofs. No permission to import or redistribute textbook content is implied.",
+      "notes": "Web sections checked 2026-11-27. Textbook material remains outside the corpus; the original source record remains pending_review for adaptation or redistribution. Reference-only admission is distinct from content admission."
+    },
+    {
+      "id": "openstax_intermediate_algebra_2e_reference",
+      "status": "admitted",
+      "title": "Intermediate Algebra 2e",
+      "url": "https://openstax.org/books/intermediate-algebra-2e/pages/11-1-distance-and-midpoint-formulas-circles",
+      "provenance": "Bibliographic citation only; independently authored standard mathematical facts and proofs. No permission to import or redistribute textbook content is implied.",
+      "notes": "Reference-only admission, checked 2026-11-27. Any content reuse requires separate rights review."
+    },
+    {
+      "id": "openstax_prealgebra_2e_reference",
+      "status": "admitted",
+      "title": "Prealgebra 2e",
+      "url": "https://openstax.org/books/prealgebra-2e/pages/preface",
+      "provenance": "Bibliographic citation only; independently authored standard mathematical facts and proofs. No permission to import or redistribute textbook content is implied.",
+      "notes": "Reference-only admission, checked 2026-11-27. Any content reuse requires separate rights review."
+    },
+    {
+      "id": "openstax_calculus_1_reference",
+      "status": "admitted",
+      "title": "Calculus Volume 1",
+      "url": "https://openstax.org/books/calculus-volume-1/pages/1-introduction",
+      "provenance": "Bibliographic citation only; independently authored standard mathematical facts and review evidence. No permission to import or redistribute reference content is implied.",
+      "notes": "Reference-only admission, checked 2026-11-27. Any content reuse requires separate rights review."
+    },
+    {
+      "id": "nist_dlmf_reference",
+      "status": "admitted",
+      "title": "NIST Digital Library of Mathematical Functions",
+      "url": "https://dlmf.nist.gov/",
+      "provenance": "Bibliographic citation only; independently authored standard mathematical facts and review evidence. No permission to import or redistribute reference content is implied.",
+      "notes": "Reference-only admission, checked 2026-11-27. Any content reuse requires separate rights review."
+    },
+    {
+      "id": "openstax_statistics_2e_reference",
+      "status": "admitted",
+      "title": "Introductory Statistics 2e",
+      "url": "https://openstax.org/books/introductory-statistics-2e/pages/1-introduction",
+      "provenance": "Bibliographic citation only; independently authored mathematical facts and review evidence. No permission to import or redistribute reference content is implied.",
+      "notes": "Reference-only admission; relevant sections checked 2026-11-27. Any content reuse requires separate rights review."
+    },
+    {
+      "id": "openstax_data_science_reference",
+      "status": "admitted",
+      "title": "Principles of Data Science",
+      "url": "https://openstax.org/books/principles-data-science/pages/3-4-probability-theory",
+      "provenance": "Bibliographic citation only; independently authored mathematical facts and review evidence. No permission to import or redistribute reference content is implied.",
+      "notes": "Reference-only admission; relevant sections checked 2026-11-27. Any content reuse requires separate rights review."
+    },
+    {
+      "id": "nist_statistics_handbook_reference",
+      "status": "admitted",
+      "title": "NIST/SEMATECH e-Handbook of Statistical Methods",
+      "url": "https://www.itl.nist.gov/div898/handbook/",
+      "provenance": "Bibliographic citation only; independently authored mathematical facts and review evidence. No permission to import or redistribute reference content is implied.",
+      "notes": "Reference-only admission; relevant sections checked 2026-11-27. Any content reuse requires separate rights review."
+    },
+    {
+      "id": "openstax_university_physics_1_reference",
+      "status": "admitted",
+      "title": "University Physics Volume 1",
+      "url": "https://openstax.org/books/university-physics-volume-1/pages/preface",
+      "provenance": "Bibliographic citation only for independently authored physical facts and review reasoning. No reference content redistribution permission implied.",
+      "notes": "Relevant reference sections checked 2026-11-27. Content reuse requires separate rights review."
+    },
+    {
+      "id": "openstax_university_physics_2_reference",
+      "status": "admitted",
+      "title": "University Physics Volume 2",
+      "url": "https://openstax.org/books/university-physics-volume-2/pages/preface",
+      "provenance": "Bibliographic citation only for independently authored physical facts and review reasoning. No reference content redistribution permission implied.",
+      "notes": "Relevant reference sections checked 2026-11-27. Content reuse requires separate rights review."
+    },
+    {
+      "id": "mit_ocw_heat_equation_reference",
+      "status": "admitted",
+      "title": "MIT 18.303, Matthew J. Hancock, The 1-D Heat Equation (2006)",
+      "url": "https://ocw.mit.edu/courses/18-303-linear-partial-differential-equations-fall-2006/resources/heateqni/",
+      "provenance": "Bibliographic citation only for independently authored physical facts and review reasoning. No reference content redistribution permission implied.",
+      "notes": "Relevant reference sections checked 2026-11-27. Content reuse requires separate rights review."
+    },
+    {
+      "id": "openstax_university_physics_3_reference",
+      "status": "admitted",
+      "title": "University Physics Volume 3",
+      "url": "https://openstax.org/books/university-physics-volume-3/pages/1-introduction",
+      "provenance": "Bibliographic citation only for independently authored physical facts and review reasoning. No reference content redistribution permission implied.",
+      "notes": "Relevant reference sections checked 2026-11-27. Content reuse requires separate rights review."
+    }
+  ]
+}

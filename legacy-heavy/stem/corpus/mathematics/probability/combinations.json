@@ -1,0 +1,52 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "probability.combinations",
+  "name": "Binomial coefficient",
+  "discipline": "mathematics",
+  "subject": "probability",
+  "tags": [
+    "counting"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\binom{n}{k}=\\frac{n!}{k!(n-k)!}",
+      "conditions": [
+        "Integers n and k satisfy 0 <= k <= n; 0!=1."
+      ],
+      "symbols": {
+        "n": "Number of distinct items",
+        "k": "Number selected"
+      },
+      "spoken_aliases": [
+        "n choose k equals the fraction with numerator n factorial and denominator k factorial times open parenthesis n minus k close parenthesis factorial",
+        "the binomial coefficient n choose k equals n factorial divided by the product of k factorial and the factorial of the quantity n minus k"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/11-5-counting-principles"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "33cf403a4dcbef511314a4eca2620705b1ac9c5469193ed110202bf7be59d8c0",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "There are n!/(n-k)! ordered selections of k distinct items. Each unordered selection occurs in exactly k! orders, so division gives the binomial coefficient. The empty selection has one ordering and one subset, using 0!=1.",
+          "Reference cross-check: https://openstax.org/books/precalculus-2e/pages/11-5-counting-principles. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

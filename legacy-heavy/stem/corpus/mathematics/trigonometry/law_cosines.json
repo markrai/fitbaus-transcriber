@@ -1,0 +1,54 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "trigonometry.law_cosines",
+  "name": "Law of cosines",
+  "discipline": "mathematics",
+  "subject": "trigonometry",
+  "tags": [
+    "triangles"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "c^2=a^2+b^2-2ab\\cos C",
+      "conditions": [
+        "Nondegenerate Euclidean triangle; C is the included angle between sides a and b."
+      ],
+      "symbols": {
+        "a": "Adjacent side length",
+        "b": "Adjacent side length",
+        "c": "Opposite side length",
+        "C": "Angle opposite c"
+      },
+      "spoken_aliases": [
+        "side c squared equals side a squared plus side b squared minus two times side a times side b times cosine of angle c",
+        "the square of side c equals the sum of the squares of side a and side b minus twice the product of side a and side b and cosine of angle c"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/8-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "2168e05182e0ca9acd629b02f37991fe7422299f52671412e4149d8c9438f68e",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Choose vectors u and v from the vertex with included angle C, of lengths a and b. The opposite side is the norm of u-v. Squaring gives |u|^2+|v|^2-2u dot v=a^2+b^2-2ab cos(C).",
+          "Reference cross-check of the standard relationship: https://openstax.org/books/precalculus-2e/pages/8-key-equations. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

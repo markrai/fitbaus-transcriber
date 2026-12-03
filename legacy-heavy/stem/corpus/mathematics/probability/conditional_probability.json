@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "probability.conditional_probability",
+  "name": "Conditional probability",
+  "discipline": "mathematics",
+  "subject": "probability",
+  "tags": [
+    "events"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "P(A\\mid B)=\\frac{P(A\\cap B)}{P(B)}",
+      "conditions": [
+        "A and B events on the same probability space, P(B)>0."
+      ],
+      "symbols": {
+        "P": "Probability measure",
+        "A": "Event of interest",
+        "B": "Conditioning event"
+      },
+      "spoken_aliases": [
+        "the probability of a given b equals the probability of the intersection of a and b divided by the probability of b",
+        "probability of a given b equals the fraction with numerator the probability that both a and b occur and denominator the probability of b"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_data_science_reference",
+          "locator": "https://openstax.org/books/principles-data-science/pages/3-4-probability-theory"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "b168d99dd6bd1690dab851c880e7aaf9b10ff7e7e8b24787fbfc67de62b3d379",
+        "method": [
+          "definition_and_verification",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Restrict the probability measure to B and renormalize by its positive mass P(B). The mass of A in this restricted probability space is the mass of A intersection B divided by P(B). This is the definition for conditioning on an event of positive probability.",
+          "Reference cross-check: https://openstax.org/books/principles-data-science/pages/3-4-probability-theory. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

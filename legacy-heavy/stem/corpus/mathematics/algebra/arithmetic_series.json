@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "algebra.arithmetic_series",
+  "name": "Arithmetic series",
+  "discipline": "mathematics",
+  "subject": "algebra",
+  "tags": [
+    "sequences"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "S_n=\\frac{n(a_1+a_n)}{2}",
+      "conditions": [
+        "n is a positive integer; terms form an arithmetic sequence."
+      ],
+      "symbols": {
+        "S_n": "Sum of first n terms",
+        "a_1": "First term",
+        "a_n": "Last term in sum",
+        "n": "Term count"
+      },
+      "spoken_aliases": [
+        "s sub n equals n times open parenthesis a sub one plus a sub n close parenthesis divided by two",
+        "s sub n equals n times the sum of a sub one and a sub n all divided by two",
+        "s sub n equals one half times n times open parenthesis a sub 1 plus a sub n close parenthesis"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/11-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "702d81eb82a630fb863abf12e8e733f3c9f18f1db7f99ce57fd4bfaa77c1dd29",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Pair the forward sum with its reverse. Each of the n paired terms equals a_1+a_n by the constant-difference property; divide the doubled sum by two.",
+          "Reference cross-check of the standard identity: https://openstax.org/books/precalculus-2e/pages/11-key-equations. Checked 2026-11-27. Approval is a maintainer review candidate, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

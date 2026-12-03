@@ -1,0 +1,54 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.spring_period",
+  "name": "Mass-spring oscillation period",
+  "discipline": "physics",
+  "subject": "mechanics",
+  "tags": [
+    "oscillations"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "T=2\\pi\\sqrt{\\frac{m}{k}}",
+      "conditions": [
+        "Undriven, undamped ideal linear mass-spring oscillator with positive effective oscillating mass and spring constant; nonzero oscillation amplitude within the linear range."
+      ],
+      "symbols": {
+        "T": "Oscillation period",
+        "m": "Oscillating mass",
+        "k": "Spring constant",
+        "\\pi": "Pi"
+      },
+      "spoken_aliases": [
+        "t equals two times pi times the square root of open parenthesis m divided by k close parenthesis",
+        "oscillation period equals two pi times the square root of the ratio of mass to spring constant"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_1_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-1/pages/15-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "267d16d20bb02367b0db1283b6b533a68b96ae7d39113241770ecaaa8cf5c21b",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Newton's law and the linear restoring force give m x''=-kx. Nonzero oscillations solve this equation with angular frequency sqrt(k/m). A complete cycle advances phase by 2 pi, giving the stated period.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-1/pages/15-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

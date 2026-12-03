@@ -1,0 +1,54 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.snell",
+  "name": "Snell's law",
+  "discipline": "physics",
+  "subject": "optics",
+  "tags": [
+    "refraction"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "n_1\\sin\\theta_1=n_2\\sin\\theta_2",
+      "conditions": [
+        "Geometrical optics at a stationary interface between ordinary homogeneous isotropic media with positive refractive indices; transmitted propagating ray exists, angles measured from local interface normal."
+      ],
+      "symbols": {
+        "n_1": "Incident medium refractive index",
+        "n_2": "Transmitted medium refractive index",
+        "\\theta_1": "Incident angle",
+        "\\theta_2": "Refracted angle"
+      },
+      "spoken_aliases": [
+        "n sub one times sine of theta sub one equals n sub two times sine of theta sub two",
+        "incident medium refractive index times sine of the incident angle equals transmitted medium refractive index times sine of the refracted angle"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_3_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-3/pages/1-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "dd7508f0f8f7fa1c7eb6f0fc22947e85511ea4072042e856071f3236880389f4",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "At a stationary planar interface, phase matching of incident and transmitted monochromatic plane waves along the interface gives k_1 sin(theta_1)=k_2 sin(theta_2). With common frequency and k_j=n_j omega/c, cancel omega/c to obtain Snell's law.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-3/pages/1-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

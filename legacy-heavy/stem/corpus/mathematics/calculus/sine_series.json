@@ -1,0 +1,52 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "calculus.sine_series",
+  "name": "Sine power series",
+  "discipline": "mathematics",
+  "subject": "calculus",
+  "tags": [
+    "series"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\sin x=\\sum_{n=0}^{\\infty}\\frac{(-1)^n x^{2n+1}}{(2n+1)!}",
+      "conditions": [
+        "Every real x in radians."
+      ],
+      "symbols": {
+        "x": "Angle in radians",
+        "n": "Summation index"
+      },
+      "spoken_aliases": [
+        "sine of x equals the sum from n equals zero to infinity of the fraction with numerator open parenthesis negative one close parenthesis raised to the power n times x raised to the power of open parenthesis two n plus one close parenthesis and denominator open parenthesis two n plus one close parenthesis factorial",
+        "sine of x equals the sum from n equals zero to infinity of the fraction with numerator negative one in parentheses raised to the power n times x raised to the power of the quantity two times n plus one end exponent and denominator the factorial of the quantity two times n plus one"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_2_reference",
+          "locator": "https://openstax.org/books/calculus-volume-2/pages/6-3-taylor-and-maclaurin-series"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "4d5f761f473009373927d9b39831fa371f4bec99a428b9a767b519042f749702",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The derivatives of sine cycle through sine, cosine, negative sine and negative cosine. At zero the even derivatives vanish and the derivative of order 2n+1 is (-1)^n. Taylor's remainder is bounded by |x|^(N+1)/(N+1)! for real x and tends to zero.",
+          "Reference cross-check: https://openstax.org/books/calculus-volume-2/pages/6-3-taylor-and-maclaurin-series. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "probability.poisson_distribution",
+  "name": "Poisson probability mass function",
+  "discipline": "mathematics",
+  "subject": "probability",
+  "tags": [
+    "distributions"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "P(X=k)=\\frac{e^{-\\lambda}\\lambda^k}{k!}",
+      "conditions": [
+        "X Poisson with positive mean lambda; k nonnegative integer."
+      ],
+      "symbols": {
+        "P": "Probability measure",
+        "X": "Event count",
+        "k": "Specified count",
+        "\\lambda": "Mean count",
+        "e": "Base of natural logarithms"
+      },
+      "spoken_aliases": [
+        "the probability that random variable x equals k equals the fraction with numerator e to the power of negative lambda times lambda raised to the power k and denominator k factorial",
+        "the probability that x equals k equals e raised to the power of open parenthesis negative lambda close parenthesis times lambda to the power k all divided by k factorial"
+      ],
+      "references": [
+        {
+          "source_id": "nist_statistics_handbook_reference",
+          "locator": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda366j.htm"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "c9da5db713e09f719cf217e64ec95009c734b31a27d56b692205ace3b9249b36",
+        "method": [
+          "definition_and_verification",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The stated mass function is the Poisson definition. All terms are nonnegative for lambda>0; the sum over k>=0 is exp(-lambda)exp(lambda)=1 by the exponential series. Multiplying each term by k and reindexing k-1 gives mean lambda. This checks normalization and the stated parameter meaning.",
+          "Reference cross-check: https://www.itl.nist.gov/div898/handbook/eda/section3/eda366j.htm. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

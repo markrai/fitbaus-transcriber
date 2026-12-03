@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "calculus.chain_rule",
+  "name": "Chain rule of differentiation",
+  "discipline": "mathematics",
+  "subject": "calculus",
+  "tags": [
+    "differentiation"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\frac{d}{dx}f(g(x))=f'(g(x))g'(x)",
+      "conditions": [
+        "g differentiable at x and f differentiable at g(x)."
+      ],
+      "symbols": {
+        "f": "Outer function",
+        "g": "Inner function",
+        "x": "Variable"
+      },
+      "spoken_aliases": [
+        "the derivative with respect to x of f composed with g evaluated at x equals f prime evaluated at g of x times g prime evaluated at x",
+        "d by d x of f of open parenthesis g of x close parenthesis equals f prime of open parenthesis g of x close parenthesis times g prime of x"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_1_reference",
+          "locator": "https://openstax.org/books/calculus-volume-1/pages/3-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "207a06b28836e2281a50e4b614c8a4e849ba7fc0226ec3e74959332a5f5a8e6a",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Write the increment of g as g'(x)h+o(h). Differentiability of f at g(x) gives the increment of f as f'(g(x)) times the increment of g plus a remainder little-o of that increment. Since the increment of g is O(h), the total increment is f'(g(x))g'(x)h+o(h). This argument also covers vanishing increments.",
+          "Reference cross-check: https://openstax.org/books/calculus-volume-1/pages/3-key-equations. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "algebra.square_difference",
+  "name": "Square of a difference",
+  "discipline": "mathematics",
+  "subject": "algebra",
+  "tags": [
+    "polynomials"
+  ],
+  "alternate_names": [
+    "Second binomial identity"
+  ],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "(a-b)^2=a^2-2ab+b^2",
+      "conditions": [
+        "Commuting real or complex scalars."
+      ],
+      "symbols": {
+        "a": "Minuend",
+        "b": "Subtrahend"
+      },
+      "spoken_aliases": [
+        "open parenthesis a minus b close parenthesis squared equals a squared minus two times a times b plus b squared",
+        "the square of the difference of a and b equals a squared minus twice the product of a and b plus b squared"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_college_algebra_2e_reference",
+          "locator": "https://openstax.org/books/college-algebra-2e/pages/1-4-polynomials"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "35a91aff954e6798b5263d6c3444dd69d4cc5cbf11c691dcb0fa79a2cad4078d",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Distribute (a-b)(a-b)=a^2-ab-ba+b^2. Commutativity combines the middle terms to -2ab.",
+          "Reference cross-check of the standard identity: https://openstax.org/books/college-algebra-2e/pages/1-4-polynomials. Checked 2026-11-27. Approval is a maintainer review candidate, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

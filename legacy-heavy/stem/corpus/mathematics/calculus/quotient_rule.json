@@ -1,0 +1,52 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "calculus.quotient_rule",
+  "name": "Quotient rule of differentiation",
+  "discipline": "mathematics",
+  "subject": "calculus",
+  "tags": [
+    "differentiation"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\left(\\frac{u}{v}\\right)'=\\frac{u'v-uv'}{v^2}",
+      "conditions": [
+        "Both functions differentiable at the point; denominator v nonzero; common differentiation variable."
+      ],
+      "symbols": {
+        "u": "Numerator function",
+        "v": "Denominator function"
+      },
+      "spoken_aliases": [
+        "the derivative of the quotient of u divided by v equals the fraction with numerator u prime times v minus u times v prime and denominator v squared",
+        "open parenthesis u divided by v close parenthesis prime equals open parenthesis u prime times v minus u times v prime close parenthesis divided by v squared"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_1_reference",
+          "locator": "https://openstax.org/books/calculus-volume-1/pages/3-3-differentiation-rules"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "e0275737e889d65f6ecff54a98db2a9078722bbb3eddd9a4da52437b9b14aad7",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Write the quotient difference over v(x+h)v(x). Its numerator is v(x)(u(x+h)-u(x))-u(x)(v(x+h)-v(x)). Divide by h and take the limit using continuity and v(x) nonzero; the result is (u'v-uv')/v^2.",
+          "Reference cross-check: https://openstax.org/books/calculus-volume-1/pages/3-3-differentiation-rules. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

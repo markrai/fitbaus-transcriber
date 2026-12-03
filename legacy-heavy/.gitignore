@@ -1,0 +1,11 @@
+.venv/
+.upstream/
+work/
+__pycache__/
+*.pyc
+.env
+
+stem/renderer/node_modules/
+
+delivery_renderer/node_modules/
+delivery_renderer/package-lock.json

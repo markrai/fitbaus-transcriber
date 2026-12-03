@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "calculus.exponential_series",
+  "name": "Exponential power series",
+  "discipline": "mathematics",
+  "subject": "calculus",
+  "tags": [
+    "series"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "e^x=\\sum_{n=0}^{\\infty}\\frac{x^n}{n!}",
+      "conditions": [
+        "Every real x; n is a nonnegative integer; zeroth power is one."
+      ],
+      "symbols": {
+        "e": "Base of natural logarithms",
+        "x": "Exponent",
+        "n": "Summation index"
+      },
+      "spoken_aliases": [
+        "e raised to the power x equals the sum from n equals zero to infinity of x to the power n divided by n factorial",
+        "e to the power of x equals the sum from n equals zero to infinity of the fraction with numerator x raised to the power n and denominator n factorial"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_2_reference",
+          "locator": "https://openstax.org/books/calculus-volume-2/pages/6-3-taylor-and-maclaurin-series"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "aa1d8869184272e31150554cf725f09bf23cbe682b120fedf8039893d184ce5a",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Every derivative of exp(x) is exp(x), with value one at zero. The Taylor remainder on the segment joining zero and x is at most exp(|x|)|x|^(N+1)/(N+1)!, tending to zero for every fixed real x.",
+          "Reference cross-check: https://openstax.org/books/calculus-volume-2/pages/6-3-taylor-and-maclaurin-series. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "probability.bayes",
+  "name": "Bayes' theorem",
+  "discipline": "mathematics",
+  "subject": "probability",
+  "tags": [
+    "events"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "P(A\\mid B)=\\frac{P(B\\mid A)P(A)}{P(B)}",
+      "conditions": [
+        "A and B events on the same probability space; P(A)>0 and P(B)>0."
+      ],
+      "symbols": {
+        "P": "Probability measure",
+        "A": "Event of interest",
+        "B": "Observed event"
+      },
+      "spoken_aliases": [
+        "the probability of a given b equals the probability of b given a times the probability of a all divided by the probability of b",
+        "probability of a given b equals the fraction with numerator the product of the probability of b given a and the probability of a and denominator the probability of b"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_data_science_reference",
+          "locator": "https://openstax.org/books/principles-data-science/pages/3-4-probability-theory"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "62e9d55dc9ca9eb56c3eba9702e1a482165028383f260f6872d4539b51b15495",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Conditional probability gives P(A intersection B)=P(A|B)P(B)=P(B|A)P(A). Divide by P(B), which is positive. P(A)>0 ensures that the reverse conditional probability is defined by the usual event ratio.",
+          "Reference cross-check: https://openstax.org/books/principles-data-science/pages/3-4-probability-theory. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

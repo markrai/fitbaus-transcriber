@@ -1,0 +1,56 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "calculus.power_rule",
+  "name": "Power rule of differentiation",
+  "discipline": "mathematics",
+  "subject": "calculus",
+  "tags": [
+    "differentiation"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\frac{d}{dx}x^n=nx^{n-1}",
+      "conditions": [
+        "Real exponent n and real x strictly positive; special integer cases extend further."
+      ],
+      "symbols": {
+        "x": "Variable",
+        "n": "Constant exponent"
+      },
+      "spoken_aliases": [
+        "the derivative with respect to x of x raised to the power n equals n times x raised to the power of open parenthesis n minus one close parenthesis",
+        "d by d x of x to the power n equals n times x to the power of the quantity n minus one end exponent"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_calculus_1_reference",
+          "locator": "https://openstax.org/books/calculus-volume-1/pages/3-3-differentiation-rules"
+        },
+        {
+          "source_id": "openstax_calculus_1_reference",
+          "locator": "https://openstax.org/books/calculus-volume-1/pages/3-9-derivatives-of-exponential-and-logarithmic-functions"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "01cd94bcf112323d9958f15f8dea32959667b23c72b0f8d254c2fb8bfa559a81",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "For x>0, define x^n=exp(n ln x). Differentiate using the chain rule: exp(n ln x)n/x=nx^(n-1). This proof includes n=0 since x is strictly positive.",
+          "Reference cross-check: https://openstax.org/books/calculus-volume-1/pages/3-3-differentiation-rules; https://openstax.org/books/calculus-volume-1/pages/3-9-derivatives-of-exponential-and-logarithmic-functions. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

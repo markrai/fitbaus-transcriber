@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "physics.constant_acceleration_position",
+  "name": "Position under constant acceleration",
+  "discipline": "physics",
+  "subject": "mechanics",
+  "tags": [
+    "kinematics"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "x=x_0+v_0t+\\frac{1}{2}at^2",
+      "conditions": [
+        "One-dimensional motion in an inertial frame with constant signed acceleration; initial state at elapsed time zero."
+      ],
+      "symbols": {
+        "x": "Position",
+        "x_0": "Initial position",
+        "v_0": "Initial velocity component",
+        "a": "Acceleration component",
+        "t": "Elapsed time"
+      },
+      "spoken_aliases": [
+        "x equals x sub zero plus v sub zero times t plus one half times a times t squared",
+        "position equals initial position plus initial velocity times elapsed time plus one half times acceleration times elapsed time squared"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_university_physics_1_reference",
+          "locator": "https://openstax.org/books/university-physics-volume-1/pages/3-key-equations"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "1b16b0cb13c2050d0841412071a301d6bab476c3833b5862c4980f996ce5cbf6",
+        "method": [
+          "physical_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Integrate dv/dt=a from zero to t to obtain v=v0+at. Integrate dx/dt=v over the same interval and apply x(0)=x0, giving the stated quadratic.",
+          "Reference checked 2026-11-27: https://openstax.org/books/university-physics-volume-1/pages/3-key-equations. Proposed maintainer approval, not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

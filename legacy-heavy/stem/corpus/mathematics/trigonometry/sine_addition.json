@@ -1,0 +1,52 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "trigonometry.sine_addition",
+  "name": "Sine addition identity",
+  "discipline": "mathematics",
+  "subject": "trigonometry",
+  "tags": [
+    "identities"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "\\sin(a+b)=\\sin a\\cos b+\\cos a\\sin b",
+      "conditions": [
+        "Real angles a and b in consistent units."
+      ],
+      "symbols": {
+        "a": "First angle",
+        "b": "Second angle"
+      },
+      "spoken_aliases": [
+        "sine of open parenthesis a plus b close parenthesis equals sine of a times cosine of b plus cosine of a times sine of b",
+        "sine of the sum of a and b equals the product of sine of a and cosine of b plus the product of cosine of a and sine of b"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_precalculus_2e_reference",
+          "locator": "https://openstax.org/books/precalculus-2e/pages/7-2-sum-and-difference-identities"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "f594e0aca6f27853ce3b8e505a005c248704b10a466707b24012ce3288f61025",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Compose the planar rotation matrices for angles a and b. Their bottom-left product entry is sin(a)cos(b)+cos(a)sin(b), which equals the bottom-left entry sin(a+b) of the combined rotation.",
+          "Reference cross-check of the standard relationship: https://openstax.org/books/precalculus-2e/pages/7-2-sum-and-difference-identities. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

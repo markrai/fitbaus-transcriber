@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "statistics.sample_variance",
+  "name": "Sample variance",
+  "discipline": "mathematics",
+  "subject": "statistics",
+  "tags": [
+    "descriptive_statistics"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "s^2=\\frac{1}{n-1}\\sum_{i=1}^{n}(x_i-\\bar{x})^2",
+      "conditions": [
+        "At least two real observations; x-bar is their arithmetic mean. Unbiased estimation of population variance requires independent identically distributed observations with finite variance."
+      ],
+      "symbols": {
+        "s": "Sample standard deviation",
+        "n": "Sample size",
+        "i": "Summation index",
+        "x_i": "Observation",
+        "\\bar{x}": "Sample mean"
+      },
+      "spoken_aliases": [
+        "s squared equals one divided by open parenthesis n minus one close parenthesis times the sum from i equals one to n of open parenthesis x sub i minus x bar close parenthesis squared",
+        "sample variance equals the reciprocal of the quantity n minus one multiplied by the sum from i equals one to n of the square of the difference between observation x sub i and the sample mean x bar"
+      ],
+      "references": [
+        {
+          "source_id": "openstax_statistics_2e_reference",
+          "locator": "https://openstax.org/books/introductory-statistics-2e/pages/2-7-measures-of-the-spread-of-the-data"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "f4983a65a1d39da3ed829fb7f339247a5f3cc93d67627ffc59b334f9fc872277",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The formula defines the corrected sample variance for n>=2. For iid observations with mean mu and finite variance sigma^2, the identity sum (X_i-Xbar)^2=sum (X_i-mu)^2-n(Xbar-mu)^2 holds by expanding. Taking expectations yields n sigma^2-n(sigma^2/n)=(n-1)sigma^2. Dividing by n-1 makes the estimator unbiased; normality is not needed.",
+          "Reference cross-check: https://openstax.org/books/introductory-statistics-2e/pages/2-7-measures-of-the-spread-of-the-data. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

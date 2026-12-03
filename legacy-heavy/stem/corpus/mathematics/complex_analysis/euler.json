@@ -1,0 +1,58 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "algebra.euler",
+  "name": "Euler's identity",
+  "discipline": "mathematics",
+  "subject": "complex_analysis",
+  "tags": [
+    "identities"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "e^{i\\pi}+1=0",
+      "conditions": [
+        "Complex exponential with i the imaginary unit."
+      ],
+      "symbols": {
+        "e": "Base of natural logarithms",
+        "i": "Imaginary unit",
+        "\\pi": "Pi"
+      },
+      "spoken_aliases": [
+        "e raised to the power of open parenthesis i times pi close parenthesis plus one equals zero",
+        "e to the power of the quantity i times pi end exponent plus one equals zero",
+        "e raised to the power of open parenthesis i pi close parenthesis plus one equals zero"
+      ],
+      "references": [
+        {
+          "source_id": "curated",
+          "locator": "stem/corpus/curated.json#algebra.euler"
+        },
+        {
+          "source_id": "nist_dlmf_reference",
+          "locator": "https://dlmf.nist.gov/4.14.E3"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "a4e3a8c63be4bd411a2319baa72c998beb52782ffa2494e528ac12f6b5ea0775",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "The complex exponential power series separates into even and odd terms at z=i theta, giving cos(theta)+i sin(theta). Absolute convergence justifies the separation. At theta=pi, cos(pi)=-1 and sin(pi)=0, giving exp(i pi)+1=0.",
+          "Reference cross-check: https://dlmf.nist.gov/4.14.E3. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}

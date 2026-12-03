@@ -1,0 +1,55 @@
+{
+  "schema": "fitbaus.stem.concept/v1",
+  "id": "probability.binomial_distribution",
+  "name": "Binomial probability mass function",
+  "discipline": "mathematics",
+  "subject": "probability",
+  "tags": [
+    "distributions"
+  ],
+  "alternate_names": [],
+  "representations": [
+    {
+      "id": "standard",
+      "latex": "P(X=k)=\\binom{n}{k}p^k(1-p)^{n-k}",
+      "conditions": [
+        "n is a nonnegative integer; n independent Bernoulli trials have identical success probability p with 0<p<1; k is an integer satisfying 0<=k<=n."
+      ],
+      "symbols": {
+        "P": "Probability measure",
+        "X": "Number of successes",
+        "k": "Specified success count",
+        "n": "Trial count",
+        "p": "Success probability"
+      },
+      "spoken_aliases": [
+        "the probability that random variable x equals k equals n choose k times p to the power k times open parenthesis one minus p close parenthesis raised to the power of open parenthesis n minus k close parenthesis",
+        "the probability that x equals k equals the product of the binomial coefficient n choose k and p raised to the power k and the quantity one minus p raised to the power of the quantity n minus k end exponent"
+      ],
+      "references": [
+        {
+          "source_id": "nist_statistics_handbook_reference",
+          "locator": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda366i.htm"
+        }
+      ],
+      "mathematical_review": {
+        "status": "approved",
+        "digest": "5144f1751f6febbfd832a86cc60b515d770281f92dc91e98895936442df0bdd9",
+        "method": [
+          "direct_derivation",
+          "reference_cross_check"
+        ],
+        "evidence": [
+          "Each ordered sequence containing k successes and n-k failures has probability p^k(1-p)^(n-k) by independence. Exactly C(n,k) mutually exclusive sequences have that success count. Summing their probabilities gives the formula. The binomial theorem shows the probabilities sum to one.",
+          "Reference cross-check: https://www.itl.nist.gov/div898/handbook/eda/section3/eda366i.htm. Checked 2026-11-27. Proposed maintainer approval; not independent human certification."
+        ]
+      },
+      "recognition_review": {
+        "status": "pending",
+        "digest": null,
+        "method": [],
+        "evidence": []
+      }
+    }
+  ]
+}
