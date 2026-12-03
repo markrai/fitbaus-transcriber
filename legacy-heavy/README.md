@@ -157,3 +157,7 @@ With ebook enrichment enabled, successful audio import and nonempty delivery pre
 ## License
 
 FitBaus Heavy Transcriber is licensed under the GNU Affero General Public License, version 3, matching FitBaus Transcriber. See [LICENSE](LICENSE). Third-party dependencies and research source materials retain their applicable licenses and notices; the project license does not grant rights to redistribute external material.
+
+### Consolidated Workbench entry point (C.1B.2C)
+
+From the canonical repository root, using a Python environment with the existing optional requirements and renderer dependencies installed, run `python -m transcriber.workbench --work-dir PATH_TO_EXISTING_WORK` with the same Audiobookshelf and SSH arguments or environment variables. The new command requires an explicit work directory. The legacy `run.bat` inside `legacy-heavy/` remains a compatibility launcher with its original local default. Do not move or delete retained checkpoints, credentials, or caches. The Workbench still binds exclusively to 127.0.0.1 and publishes through SSH; remote browser hosting is not implemented by this migration.

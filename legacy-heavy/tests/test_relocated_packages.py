@@ -17,3 +17,19 @@ class RelocatedPackageTests(unittest.TestCase):
         self.assertIs(heavy.GpuEngine, cuda.GpuEngine)
         self.assertEqual(heavy.REVISION, cuda.REVISION)
         self.assertEqual(heavy.PROFILE_PREFIX, cuda.PROFILE_PREFIX)
+
+    def test_workbench_compatibility_imports_preserve_module_identity(self):
+        for legacy, canonical in (("heavy", "coordinator"), ("app", "server"),
+                                  ("abs_auth", "abs_auth"), ("visual_review", "visual_review")):
+            with self.subTest(legacy=legacy):
+                self.assertIs(importlib.import_module(legacy),
+                              importlib.import_module("transcriber.workbench." + canonical))
+
+    def test_workbench_static_assets_are_canonical(self):
+        from pathlib import Path
+        import app
+        root = Path(__file__).resolve().parents[2] / "transcriber" / "workbench" / "web"
+        for route, name in (("/", "index.html"), ("/app.js", "app.js"),
+                            ("/style.css", "style.css"), ("/review", "review.html"),
+                            ("/review.js", "review.js")):
+            self.assertEqual(app.load_static_assets()[route][1], (root / name).read_bytes())
