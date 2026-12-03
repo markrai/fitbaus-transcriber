@@ -10,10 +10,9 @@ import sys
 import time
 
 from test_suite import test_paths
+from shared_checkout import canonical_root
 
 ROOT = Path(__file__).resolve().parent
-UPSTREAM_URL = "https://github.com/markrai/fitbaus-transcriber.git"
-UPSTREAM_SHA = "651cd6ae1939d4f7258952c9fbd2ef6a45b94c37"
 
 
 def run(*args, cwd=ROOT):
@@ -31,39 +30,13 @@ def require_python():
     print(f"Python {sys.version.split()[0]}", flush=True)
 
 
-def prepare_contract(root=ROOT):
-    upstream = root / ".upstream"
-    if upstream.is_symlink():
-        raise ValueError(".upstream must not be a symlink")
-    fresh = not upstream.exists()
-    if fresh:
-        run("git", "clone", "--no-checkout", "--config", "core.autocrlf=false",
-            UPSTREAM_URL, ".upstream", cwd=root)
-    if not upstream.is_dir():
-        raise ValueError(".upstream is not a directory")
-    actual_root = Path(output("git", "rev-parse", "--show-toplevel", cwd=upstream)).resolve()
-    if actual_root != upstream.resolve():
-        raise ValueError(".upstream is not a standalone Git checkout")
-    if not fresh and output("git", "status", "--porcelain", "--untracked-files=normal", cwd=upstream):
-        raise ValueError(".upstream contains local changes; preserve or remove them before running CI")
-    available = subprocess.run(
-        ["git", "cat-file", "-e", UPSTREAM_SHA + "^{commit}"],
-        cwd=upstream, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    if available.returncode:
-        run("git", "fetch", "--no-tags", UPSTREAM_URL, UPSTREAM_SHA, cwd=upstream)
-    run("git", "checkout", "--detach", UPSTREAM_SHA, cwd=upstream)
-    if output("git", "rev-parse", "HEAD", cwd=upstream) != UPSTREAM_SHA:
-        raise ValueError("Pinned upstream contract checkout mismatch")
-    status = output("git", "status", "--porcelain", "--untracked-files=normal", cwd=upstream)
-    if status:
-        print(status, flush=True)
-        raise ValueError("Pinned upstream contract checkout is not clean; inspect the reported paths")
+def prepare_contract():
+    canonical_root()
 
 
 def core_steps():
     return [
-        ("[Core] Pinned transcript contract", prepare_contract),
+        ("[Core] Canonical transcript contract", prepare_contract),
         ("[Core] Delivery decoder dependency", lambda: run(
             sys.executable, "-m", "pip", "install", "--only-binary=:all:", "-r", "requirements-delivery.txt")),
         ("[Core] Delivery renderer Node.js 24", require_node),
@@ -72,7 +45,7 @@ def core_steps():
             cwd=ROOT / "delivery_renderer")),
         ("[Core] Shared notation renderer dependencies", lambda: run(
             npm_command(), "install", "--ignore-scripts", "--no-audit", "--no-fund",
-            cwd=ROOT / ".upstream" / "transcriber" / "stem" / "delivery_renderer")),
+            cwd=ROOT.parent / "transcriber" / "stem" / "delivery_renderer")),
         ("[Core] Python compilation", lambda: run(
             sys.executable, "-m", "compileall", "-q", "app.py", "heavy.py", "companions.py", "epub_inventory.py", "epub_alignment.py", "epub_assets.py", "epub_timing.py", "epub_enrichment.py", "epub_delivery.py", "epub_vector.py", "visual_review.py",
             "ci.py", "test_suite.py", *(str(path.relative_to(ROOT)) for path in test_paths("core")))),
@@ -207,13 +180,13 @@ def main(argv=None):
     if args.suite in ("all", "core"):
         steps.extend(core_steps())
     if args.suite == "stem":
-        steps.append(("[STEM] Pinned transcript contract", prepare_contract))
+        steps.append(("[STEM] Canonical transcript contract", prepare_contract))
     if args.suite in ("all", "stem"):
         steps.extend(stem_steps())
     if args.suite in ("all", "renderer"):
         renderer = renderer_steps()
         if args.suite == "renderer":
-            renderer.insert(1, ("[Renderer] Pinned shared STEM engine", prepare_contract))
+            renderer.insert(1, ("[Renderer] Canonical shared STEM engine", prepare_contract))
         steps.extend(renderer)
     return execute(args.suite, steps)
 
