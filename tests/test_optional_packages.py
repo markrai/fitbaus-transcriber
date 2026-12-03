@@ -87,3 +87,28 @@ print(json.dumps({'isolated': True}))
             with redirect_stdout(StringIO()):
                 self.assertEqual(epub_delivery.main(["a" * 64, "--work-dir", "fixture-work"]), 0)
             prepare.assert_called_once_with(Path("fixture-work"), "a" * 64)
+
+    def test_workbench_import_and_static_assets_without_optional_dependencies(self):
+        root = Path(__file__).resolve().parents[1]
+        script = """
+import sys
+from transcriber.workbench.server import load_static_assets
+assets = load_static_assets()
+assert set(assets) == {'/', '/app.js', '/style.css', '/review', '/review.js'}
+assert all(raw for _, raw in assets.values())
+assert not any(name in sys.modules for name in
+               ('numpy', 'ctranslate2', 'faster_whisper', 'huggingface_hub',
+                'PIL', 'heavy', 'stem', 'shared_checkout'))
+"""
+        subprocess.run([sys.executable, "-S", "-c", script], cwd=root,
+                       capture_output=True, text=True, check=True, timeout=20)
+
+    def test_canonical_workbench_requires_explicit_work_directory(self):
+        from transcriber.workbench import server
+        from contextlib import redirect_stderr
+        from io import StringIO
+        with patch.object(server, "require_ffmpeg") as ffmpeg, redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+            server.main(["--abs-url", "https://example.test", "--ssh-host", "fixture",
+                         "--remote-dir", "/fixture"], default_work_dir=None)
+        self.assertEqual(error.exception.code, 2)
+        ffmpeg.assert_not_called()
