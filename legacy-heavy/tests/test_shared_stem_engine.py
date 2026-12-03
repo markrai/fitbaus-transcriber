@@ -11,7 +11,7 @@ from transcriber.stem import latex_validation
 
 
 class SharedStemEngineTests(unittest.TestCase):
-    def test_pinned_orthographic_alias_notation_policy(self):
+    def test_orthographic_alias_notation_policy(self):
         from stem.explicit_notation import NOTATION_VERSION
         from stem.notation_latex import LATEX_VERSION
         from stem.notation_narration import NARRATION_NOTATION_VERSION
@@ -26,7 +26,7 @@ class SharedStemEngineTests(unittest.TestCase):
                 canonical = importlib.import_module("transcriber.stem." + name)
                 self.assertIs(legacy, canonical)
                 self.assertEqual(Path(canonical.__file__).resolve().parent,
-                                 Path(__file__).resolve().parents[1] / ".upstream" / "transcriber" / "stem")
+                                 Path(__file__).resolve().parents[2] / "transcriber" / "stem")
         self.assertIs(dictionary.validate_latex, latex_validation.validate_latex)
         self.assertIs(dictionary.COMMANDS, latex_validation.COMMANDS)
 

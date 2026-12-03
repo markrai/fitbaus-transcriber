@@ -3,6 +3,8 @@ from pathlib import Path
 import sys
 import unittest
 
+from shared_checkout import activate
+
 ROOT = Path(__file__).resolve().parent
 
 
@@ -20,7 +22,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("suite", choices=("core", "stem"))
     args = parser.parse_args(argv)
-    sys.path.insert(0, str(ROOT / ".upstream"))
+    activate()
     loader = unittest.TestLoader()
     tests = unittest.TestSuite()
     for path in test_paths(args.suite):

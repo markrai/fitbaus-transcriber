@@ -26,3 +26,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends espeak-ng
       - name: Build and qualify source and release images
         run: bash ci.sh container
+  workbench:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: legacy-heavy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: python ci.py core

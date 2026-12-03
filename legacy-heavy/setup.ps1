@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 py -3.12 -c "import ci; ci.prepare_contract()"
-if ($LASTEXITCODE -ne 0) { throw "Pinned dependency setup failed" }
+if ($LASTEXITCODE -ne 0) { throw "Canonical package unavailable" }
 if (!(Test-Path .venv)) {
     py -3.12 -m venv .venv
     if ($LASTEXITCODE -ne 0) { throw "Virtual environment setup failed" }

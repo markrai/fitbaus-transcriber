@@ -51,38 +51,21 @@ class CIDriverTests(unittest.TestCase):
         self.assertEqual(self.stdout.getvalue(), "\x1b[32mRESULT: PASS (exit code 0)\x1b[0m\n"
                          "RESULT: FAIL (exit code 1)\nRESULT: FAIL (exit code 130)\n")
 
-    def test_fresh_checkout_targets_pinned_commit_and_preserves_existing_edits(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            remote = root / "remote"
-            remote.mkdir()
-            def git(*args):
-                return subprocess.check_output(["git", *args], cwd=remote, text=True).strip()
-            git("init")
-            git("config", "user.email", "ci@example.invalid")
-            git("config", "user.name", "CI fixture")
-            git("config", "core.autocrlf", "false")
-            (remote / "contract.py").write_bytes(b"version = 1\n")
-            git("add", "contract.py")
-            git("commit", "-m", "Pinned contract")
-            pinned = git("rev-parse", "HEAD")
-            (remote / "contract.py").write_bytes(b"version = 2\n")
-            git("commit", "-am", "New upstream revision")
-            work = root / "work"
-            work.mkdir()
-            with patch.object(ci, "UPSTREAM_URL", str(remote)), patch.object(ci, "UPSTREAM_SHA", pinned):
-                ci.prepare_contract(work)
-                checkout = work / ".upstream"
-                self.assertEqual((checkout / "contract.py").read_bytes(), b"version = 1\n")
-                self.assertEqual(ci.output("git", "rev-parse", "HEAD", cwd=checkout), pinned)
-                self.assertEqual(ci.output("git", "config", "--local", "core.autocrlf", cwd=checkout), "false")
-                ci.prepare_contract(work)
-                (checkout / "contract.py").write_bytes(b"local changes\n")
-                with self.assertRaisesRegex(ValueError, "contains local changes"):
-                    ci.prepare_contract(work)
-                self.assertEqual((checkout / "contract.py").read_bytes(), b"local changes\n")
+    def test_contract_uses_local_package_without_git_or_network(self):
+        with patch.object(ci, "run") as run, patch.object(ci, "output") as output:
+            ci.prepare_contract()
+        run.assert_not_called()
+        output.assert_not_called()
+        self.assertEqual(ci.canonical_root(), ci.ROOT.parent)
 
-    def test_core_uses_pinned_contract_and_expected_checks(self):
+    def test_missing_canonical_package_fails_closed(self):
+        import shared_checkout
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(shared_checkout, "ROOT", Path(directory)):
+                with self.assertRaisesRegex(ValueError, "Canonical transcriber package missing"):
+                    ci.prepare_contract()
+
+    def test_core_uses_canonical_contract_and_expected_checks(self):
         with patch.object(ci, "prepare_contract") as prepare, patch.object(ci, "run") as run, \
                 patch.object(ci, "require_node"), patch.object(ci, "npm_command", return_value="npm-test"):
             self.assertEqual(ci.execute("core", ci.core_steps()), 0)
@@ -92,7 +75,7 @@ class CIDriverTests(unittest.TestCase):
             call("npm-test", "install", "--ignore-scripts", "--no-audit", "--no-fund",
                  cwd=ci.ROOT / "delivery_renderer"),
             call("npm-test", "install", "--ignore-scripts", "--no-audit", "--no-fund",
-                 cwd=ci.ROOT / ".upstream" / "transcriber" / "stem" / "delivery_renderer"),
+                 cwd=ci.ROOT.parent / "transcriber" / "stem" / "delivery_renderer"),
             call(sys.executable, "-m", "compileall", "-q", "app.py", "heavy.py", "companions.py", "epub_inventory.py", "epub_alignment.py", "epub_assets.py", "epub_timing.py", "epub_enrichment.py", "epub_delivery.py", "epub_vector.py", "visual_review.py",
                  "ci.py", "test_suite.py", *(str(path.relative_to(ci.ROOT)) for path in ci.test_paths("core"))),
             call(sys.executable, "test_suite.py", "core"),
@@ -170,7 +153,7 @@ class CIDriverTests(unittest.TestCase):
             self.assertEqual(ci.main(["all"]), 7)
         run.assert_not_called()
         summary = self.stdout.getvalue().split("CI SUMMARY (all)", 1)[1]
-        self.assertRegex(summary, r"Pinned transcript contract\s+FAIL")
+        self.assertRegex(summary, r"Canonical transcript contract\s+FAIL")
         self.assertRegex(summary, r"Real SVG and PNG smoke\s+SKIP")
         self.assertIn("Checks: 1 passed, 1 failed, 13 skipped", summary)
         self.assertIn("RESULT: FAIL (exit code 7)", summary)

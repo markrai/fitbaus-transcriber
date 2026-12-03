@@ -10,7 +10,9 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / ".upstream"))
+from shared_checkout import activate
+
+activate()
 
 from transcriber.audiobookshelf import Audiobookshelf, SourceConfig, SourceError, identifier, valid_bearer
 from transcriber.contract import TranscriptWindow, Cue, MAX_WINDOW_MS, SCHEMA
