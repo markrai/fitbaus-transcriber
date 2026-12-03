@@ -33,7 +33,7 @@ class FailureInventoryTests(unittest.TestCase):
 
     def test_actual_baseline_and_independent_review_queues(self):
         windows = [window(0, ("F of pi.", "F of x.", "Ordinary prose.",
-                              "At this point x squared.", "<script>alert(1)</script>",
+                              "At this point x squared.", "HTML example: <script>alert(1)</script>",
                               "F of pi equals to zero."))]
         pack, _ = build(SCOPE, windows, incident=True)
         self.assertEqual(pack["counts"]["scanned_cues"], 6)
@@ -59,6 +59,16 @@ class FailureInventoryTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             save(pack, "review", self.root)
         self.assertEqual(len(list(self.root.iterdir())), 2)
+
+    def test_html_like_continuation_preserves_baseline_abstention(self):
+        windows = [window(0, ("At this point x squared.", "<script>alert(1)</script>"))]
+        pack, _ = build(SCOPE, windows, incident=True)
+        by_anchor = {case["cue_index"]: case for case in pack["cases"]}
+        self.assertEqual(by_anchor[0]["category"], "hint_without_match")
+        self.assertEqual(by_anchor[0]["baseline"], [])
+        page = report_html(pack)
+        self.assertNotIn(b"<script>", page)
+        self.assertIn(b"&lt;script&gt;", page)
 
     def test_construct_focus_samples_each_marker_and_not_unrelated_prose(self):
         source = ["The integral of x.", "The derivative of y.", "The limit approaches zero.",
