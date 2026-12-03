@@ -13,5 +13,6 @@ python "%~dp0ci.py" %*
 set "result=%errorlevel%"
 
 :finish
+if "%FITBAUS_CI_TOC_SUPPRESS%"=="1" exit /b %result%
 powershell.exe -NoProfile -NonInteractive -Command "[Console]::WriteLine('TOC: ' + [DateTime]::Now.ToString('M/d/yyyy - h:mm tt', [Globalization.CultureInfo]::InvariantCulture))"
 exit /b %result%

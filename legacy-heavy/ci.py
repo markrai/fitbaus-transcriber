@@ -145,7 +145,8 @@ def print_summary(suite, results, elapsed, code, reason):
     print(f"Elapsed: {elapsed:.2f}s")
     if reason:
         print(f"Failure: {reason}")
-    print_result(code)
+    if os.environ.get("FITBAUS_CI_TOC_SUPPRESS") != "1":
+        print_result(code)
     print("=" * 72, flush=True)
 
 

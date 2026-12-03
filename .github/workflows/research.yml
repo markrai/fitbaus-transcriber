@@ -5,7 +5,13 @@ on:
     paths:
       - 'research/**'
       - 'legacy-heavy/stem/**'
-      - 'legacy-heavy/ci.py'
+      - 'ci.sh'
+      - 'ci.bat'
+      - 'legacy-heavy/ci.*'
+      - 'legacy-heavy/test_suite.py'
+      - 'legacy-heavy/shared_checkout.py'
+      - 'transcriber/stem/**'
+      - 'transcriber/contract.py'
       - 'legacy-heavy/tests/test_stem*.py'
       - '.github/workflows/research.yml'
 permissions:
@@ -13,9 +19,6 @@ permissions:
 jobs:
   research:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: legacy-heavy
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,12 +26,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python ci.py stem
+      - run: call ci.bat stem
+        shell: cmd
   renderer:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: legacy-heavy
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,4 +40,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: python ci.py renderer
+      - run: call ci.bat renderer
+        shell: cmd

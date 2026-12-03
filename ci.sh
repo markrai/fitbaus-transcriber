@@ -2,9 +2,21 @@
 set -euo pipefail
 
 finish() {
-    local result=$1
+    local result=$1 status color
     trap - EXIT
     if [[ "${FITBAUS_CI_TOC_SUPPRESS:-0}" != 1 ]]; then
+        if [[ "$result" == 0 ]]; then
+            status=PASS
+            color=32
+        else
+            status=FAIL
+            color=31
+        fi
+        if [[ -z "${NO_COLOR:-}" && "${TERM:-}" != dumb && ( -t 1 || "${GITHUB_ACTIONS:-}" == true ) ]]; then
+            printf '\033[%smRESULT: %s (exit code %s)\033[0m\n' "$color" "$status" "$result"
+        else
+            printf 'RESULT: %s (exit code %s)\n' "$status" "$result"
+        fi
         LC_ALL=C date '+TOC: %-m/%-d/%Y - %-I:%M %p' || true
     fi
     exit "$result"
@@ -15,10 +27,14 @@ trap 'exit 143' TERM
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
 usage() {
-    printf '%s\n' 'Usage: bash ci.sh [all|tests|container]' \
-        '  all        Run both CI jobs (default)' \
+    printf '%s\n' 'Usage: bash ci.sh [all|tests|container|workbench|core|stem|renderer|full]' \
+        '  all        Production tests and container (default)' \
         '  tests      Unit tests, Python compilation and shell validation' \
-        '  container  Source deployment and release-image qualification'
+        '  container  Source deployment and release-image qualification' \
+        '  workbench  Workbench core checks (core is an alias)' \
+        '  stem       Offline STEM research tests' \
+        '  renderer   Research renderer policy and real rendering checks' \
+        '  full       Run all five suites'
 }
 
 if [[ $# -gt 1 ]]; then
@@ -28,25 +44,40 @@ fi
 mode=${1:-all}
 case "$mode" in
     -h|--help) usage; exit 0 ;;
-    all|tests|container) ;;
+    all|tests|container|workbench|core|stem|renderer|full) ;;
     *) usage >&2; exit 2 ;;
 esac
 
-if [[ "$mode" == all ]]; then
-    tests=0
-    container=0
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    FITBAUS_CI_TOC_SUPPRESS=1 bash ./ci.sh tests || tests=$?
-    if [[ "$tests" == 130 || "$tests" == 143 ]]; then exit "$tests"; fi
-    FITBAUS_CI_TOC_SUPPRESS=1 bash ./ci.sh container </dev/null || container=$?
+if [[ "$mode" == all || "$mode" == full ]]; then
+    suites=(tests container)
+    if [[ "$mode" == full ]]; then
+        suites+=(workbench stem renderer)
+    fi
+    statuses=()
+    aggregate=0
+    for suite in "${suites[@]}"; do
+        code=0
+        FITBAUS_CI_TOC_SUPPRESS=1 bash ./ci.sh "$suite" </dev/null || code=$?
+        if [[ "$code" == 130 || "$code" == 143 ]]; then exit "$code"; fi
+        statuses+=("$code")
+        if [[ "$code" != 0 ]]; then aggregate=1; fi
+    done
     printf '\n=== CI SUMMARY ===\n'
-    if [[ "$tests" == 0 ]]; then printf 'PASS  tests\n'; else printf 'FAIL  tests (%s)\n' "$tests"; fi
-    if [[ "$container" == 0 ]]; then printf 'PASS  container\n'; else printf 'FAIL  container (%s)\n' "$container"; fi
-    if [[ "$tests" != 0 || "$container" != 0 ]]; then exit 1; fi
-    printf 'LOCAL CI PASSED\n'
-    exit 0
+    for i in "${!suites[@]}"; do
+        if [[ "${statuses[i]}" == 0 ]]; then
+            printf 'PASS  %s\n' "${suites[i]}"
+        else
+            printf 'FAIL  %s (%s)\n' "${suites[i]}" "${statuses[i]}"
+        fi
+    done
+    if [[ "$aggregate" == 0 ]]; then printf 'LOCAL CI PASSED\n'; fi
+    exit "$aggregate"
 fi
+
+case "$mode" in
+    workbench|core) FITBAUS_CI_TOC_SUPPRESS=1 bash legacy-heavy/ci.sh core; exit $? ;;
+    stem|renderer) FITBAUS_CI_TOC_SUPPRESS=1 bash legacy-heavy/ci.sh "$mode"; exit $? ;;
+esac
 
 if [[ "$(uname -s)" != Linux ]]; then
     printf '%s\n' 'Linux is required; on Windows use ci.bat with WSL2.' >&2
@@ -92,6 +123,7 @@ if [[ "$mode" == tests ]]; then
     bash -n scripts/verify-release-image.sh
     bash -n scripts/verify-nas-stack.sh
     bash -n ci.sh
+    bash -n legacy-heavy/ci.sh
     test -x deploy.sh
     printf '\nPASS  tests\n'
     exit 0

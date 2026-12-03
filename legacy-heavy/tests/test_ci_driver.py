@@ -18,7 +18,7 @@ class CIDriverTests(unittest.TestCase):
         self.enterContext(contextlib.redirect_stdout(self.stdout))
         self.enterContext(contextlib.redirect_stderr(self.stderr))
         self.enterContext(patch.dict(os.environ))
-        for key in ("NO_COLOR", "TERM", "GITHUB_ACTIONS"):
+        for key in ("NO_COLOR", "TERM", "GITHUB_ACTIONS", "FITBAUS_CI_TOC_SUPPRESS"):
             os.environ.pop(key, None)
 
     def test_interactive_result_uses_green_or_red_and_resets(self):
@@ -50,6 +50,23 @@ class CIDriverTests(unittest.TestCase):
                 ci.print_result(130)
         self.assertEqual(self.stdout.getvalue(), "\x1b[32mRESULT: PASS (exit code 0)\x1b[0m\n"
                          "RESULT: FAIL (exit code 1)\nRESULT: FAIL (exit code 130)\n")
+
+    def test_nested_summary_suppression_preserves_failure_and_checks(self):
+        for code in (0, 7, 130):
+            with self.subTest(code=code), patch.dict(os.environ, {"FITBAUS_CI_TOC_SUPPRESS": "1"}):
+                self.stdout.seek(0)
+                self.stdout.truncate()
+                action = unittest.mock.Mock()
+                if code == 7:
+                    action.side_effect = subprocess.CalledProcessError(code, ["test"])
+                elif code == 130:
+                    action.side_effect = KeyboardInterrupt
+                self.assertEqual(ci.execute("core", [("test", action)]), code)
+                summary = self.stdout.getvalue()
+                self.assertIn("CI SUMMARY (core)", summary)
+                self.assertIn("Checks: 1 passed, 0 failed, 0 skipped" if code == 0
+                              else "Checks: 0 passed, 1 failed, 0 skipped", summary)
+                self.assertNotIn("RESULT:", summary)
 
     def test_contract_uses_local_package_without_git_or_network(self):
         with patch.object(ci, "run") as run, patch.object(ci, "output") as output:
