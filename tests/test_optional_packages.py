@@ -16,7 +16,7 @@ import importlib
 import json
 import sys
 for name in ('companions', 'epub_inventory', 'epub_alignment', 'epub_assets',
-             'epub_timing', 'epub_enrichment'):
+             'epub_timing', 'epub_enrichment', 'epub_delivery', 'epub_vector'):
     importlib.import_module('transcriber.enrichment.' + name)
 from transcriber.backends.cuda import GpuEngine
 engine = GpuEngine('auto')
@@ -74,3 +74,16 @@ print(json.dumps({'isolated': True}))
         model.transcribe.assert_called_with(audio, language="en", task="transcribe", beam_size=5,
                                             temperature=0.0, condition_on_previous_text=False, vad_filter=True)
         normalize.assert_called_with(segments, 101, 102, audio_duration_ms=1)
+
+    def test_canonical_delivery_cli_requires_explicit_work_root(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from transcriber.enrichment import epub_delivery
+        with patch.object(epub_delivery, "prepare_delivery", return_value={"ok": True}) as prepare:
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                epub_delivery.main(["a" * 64])
+            self.assertEqual(error.exception.code, 2)
+            prepare.assert_not_called()
+            with redirect_stdout(StringIO()):
+                self.assertEqual(epub_delivery.main(["a" * 64, "--work-dir", "fixture-work"]), 0)
+            prepare.assert_called_once_with(Path("fixture-work"), "a" * 64)

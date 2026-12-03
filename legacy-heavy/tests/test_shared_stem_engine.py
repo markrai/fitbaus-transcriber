@@ -43,8 +43,10 @@ class SharedStemEngineTests(unittest.TestCase):
         self.assertIs(epub_vector.svg, svg_validation.svg)
         self.assertIs(epub_vector.VectorRejected, svg_validation.VectorRejected)
         self.assertIs(notation_render.svg, svg_validation.svg)
-        self.assertFalse((Path(__file__).resolve().parents[1] / "delivery_renderer" /
-                          "notation-worker.mjs").exists())
+        self.assertEqual(epub_vector.RENDERER, Path(__file__).resolve().parents[2] /
+                         "transcriber" / "enrichment" / "delivery_renderer")
+        self.assertTrue((epub_vector.RENDERER / "worker.mjs").is_file())
+        self.assertFalse((epub_vector.RENDERER / "notation-worker.mjs").exists())
         self.assertTrue((notation_render.RENDERER / "notation-worker.mjs").is_file())
 
     def test_research_binding_includes_actual_shared_sources(self):

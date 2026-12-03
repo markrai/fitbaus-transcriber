@@ -73,7 +73,7 @@ class CIDriverTests(unittest.TestCase):
         self.assertEqual(run.call_args_list, [
             call(sys.executable, "-m", "pip", "install", "--only-binary=:all:", "-r", "requirements-delivery.txt"),
             call("npm-test", "install", "--ignore-scripts", "--no-audit", "--no-fund",
-                 cwd=ci.ROOT / "delivery_renderer"),
+                 cwd=ci.ROOT.parent / "transcriber" / "enrichment" / "delivery_renderer"),
             call("npm-test", "install", "--ignore-scripts", "--no-audit", "--no-fund",
                  cwd=ci.ROOT.parent / "transcriber" / "stem" / "delivery_renderer"),
             call(sys.executable, "-m", "compileall", "-q", "app.py", "heavy.py", "companions.py", "epub_inventory.py", "epub_alignment.py", "epub_assets.py", "epub_timing.py", "epub_enrichment.py", "epub_delivery.py", "epub_vector.py", "visual_review.py",

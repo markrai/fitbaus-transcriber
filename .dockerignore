@@ -12,3 +12,6 @@
 
 **/node_modules
 **/package-lock.json
+
+transcriber/enrichment/delivery_renderer/
+transcriber/enrichment/delivery_renderer/**
