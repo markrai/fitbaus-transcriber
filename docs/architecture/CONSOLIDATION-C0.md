@@ -45,8 +45,8 @@ Prefer merging the Heavy history on a dedicated integration branch, with a reloc
 | --- | --- | --- |
 | Source ownership and dependency inventory | above map, pinned trees, complete local data manifest and resolved dependency/license review | source-level draft, local inventory pending |
 | Independent recognition | two unseen retained books, blinded labels, per-title precision/recall and FP rate; decide bounded exit explicitly | pending, not passed |
-| CPU baseline (Vega) | current image digest/tag, git revision, compose configuration with secrets redacted, health/readiness, model availability, paired API contract checks; disposable verified backup/restore of data; existing limits | not collected in C.0 |
-| GPU baseline (Titan) | current checkout + engine pin, local CI core and applicable research/render suites, real CUDA model/device readiness and bounded transcription benchmark, representative Workbench/EPUB and staged artifact operations in disposable scope | not collected in C.0 |
+| CPU baseline (Vega) | current image digest/tag, git revision, compose configuration with secrets redacted, health/readiness, model availability, paired API contract checks; disposable verified backup/restore of data; existing limits | read-only runtime metadata collected; remaining evidence pending |
+| GPU baseline (Titan) | current checkout + engine pin, local CI core and applicable research/render suites, real CUDA model/device readiness and bounded transcription benchmark, representative Workbench/EPUB and staged artifact operations in disposable scope | read-only runtime metadata and CUDA enumeration collected; remaining evidence pending |
 | Renderer parity | same input, explicit policy, dependency/worker hashes, output validation and provenance; do not bless lock differences from recognition-only result | pending |
 | Migration rehearsal | disposable clones, complete ancestor checks, no path collisions, preserve schemas and entrypoints, same tests, CPU startup without GPU imports, local GPU launcher parity | pending |
 | Rollback | immutable old revisions/images, validated volume backup and separate work backup, restore dry run, legacy import still available; document irreversible changes before they exist | pending |
@@ -80,3 +80,22 @@ $heavy = 'C:\dev\project\fitbaus-heavy-transcriber'
 ```
 
 Use actual configured work root if overridden. Review output before sharing. These commands establish only metadata/package/CUDA enumeration and observed container state. Separate verified backup/restore, resolved license/dependency review, GPU transcription and renderer qualification, and rehearsal remain outstanding.
+
+## C.0 operator baseline evidence (2026-12-02)
+
+Vega checkout `f1d21acc3c06b7a5eaae3931affae4e2c4e026fe`; running Linux AMD64 image ID prefix `e61dfb2612f6` (1.88 GB as reported by Compose), healthy for two days. The checkout is not proof of the running image's source revision. Python 3.12.16; metadata scan 61 entries, 724360242 bytes (logical file sizes), no read errors, skipped links or truncation. Titan Heavy checkout `ba1fe6cf272839dea1cb49c032f92bec50217cd4`, shared engine `651cd6ae1939d4f7258952c9fbd2ef6a45b94c37`, both tracked-clean; Windows AMD64 Python 3.12.10, one CUDA device enumerated. Metadata scan 10,136 entries, 372828028 bytes, 175 checkpoint files, 9 notation files, 3 delivery files, 3 enrichment files, 18 qualification files. Other group 345358977 bytes: preserve it without guessing contents. Both environments report identical six inspected dependency versions: faster-whisper 1.2.1, ctranslate2 4.9.1, Pillow 13.0.0, av 19.0.2, huggingface-hub 2.5.0, tokenizers 0.23.3. This is non-atomic metadata, not verified backup, actual inference or renderer parity. Transcriber #90 merged with CI #705 pass. Heavy #101 CI #222 pass, merge outstanding at the check preceding this change.
+
+## Disposable history/tree rehearsal
+
+The new scripts/consolidation-rehearsal.py takes two trusted local full Git checkouts, captures their committed HEADs and uses a temporary repository with no working-tree checkout of imported files. It fetches only from local paths, requires matching committed LICENSE blobs and ordinary portable tracked files, builds a relocation commit under legacy-heavy/ with Heavy HEAD as parent, then constructs a two-parent merge with canonical HEAD first. Git tree equality verifies every original path, blob and executable mode; connectivity and parent/ancestor checks prove both histories reachable. Case-insensitive file/directory collisions and prefix occupation fail closed. Uncommitted/untracked data are not imported. The temporary repository is deleted automatically, and no refs, pushes, deployments, workflow runs, runtime data, or source checkout changes are initiated. The recorded tree SHA is evidence, not a retained artifact or integration branch. The prefix is intentionally provisional: this is a history/tree feasibility test, not the final runtime namespace. It does not inspect old commit contents for secrets or rights, or test the merged runtime. Do not publish a combined history before rights and history review.
+
+After merging Heavy #101 and this PR, on Titan from canonical Transcriber:
+
+```powershell
+$heavy = 'C:\dev\project\fitbaus-heavy-transcriber'
+git -C $heavy pull --ff-only
+git pull --ff-only
+py -3.12 .\scripts\consolidation-rehearsal.py --canonical . --heavy $heavy
+```
+
+Expected verdict HISTORY_TREE_REHEARSAL_PASS. No runtime files or backup copied. Record the report and proceed only after actual backup/restore planning and outstanding S.2I.6 exit decision. Git SHA-1 full history and matching root license are required; failed preconditions must be corrected, not bypassed.
