@@ -94,3 +94,47 @@ Five original/canonical lockfile copies were collected from the qualification wo
 | Research | `82e2ffe3b1626bebcb0d6b100e2d11c35a41846a914f7e9d5aab348cdd4a7472` |
 
 Original CRLF notation lock SHA-256: `d413cf8da5e00e73fe46b05dfe714b4ba1981733940150df9995014815289503`. Original EPUB: `829829601cdf565a8251884273fa3661d387a029b7f0db8e999ad4e90e9df2cb`. Original research: `0edd8acf28369fe456547c9de16b075a74ea7cbc0c1c0110026ca01b767ed753`. The committed Git blobs were independently compared against the uploaded normalized bytes. No historical artifact, worker implementation, recognition policy, or admission validator is rewritten. Raw historical provenance is preserved, not reinterpreted as equivalent. Docker and local CI now consume the locks using npm ci; the Docker context admits only the notation lock, preserving the existing production/research boundary. This locks npm resolution, not Node patch versions, OS images or cross-platform pixels. Actual npm installation, Windows/Linux physical rendering and historic artifact acceptance remain qualification requirements for C.1D.7C. C.1D.6B and C.1D.6D remain unconfirmed.
+
+
+## C.1D.7C: Locked renderer requalification (2026-12-04)
+
+PR #102 merged at `504423f8e635e02c9b02ab53cca0c6a0a1104fee`; PR #103 merged at `f1fee11b172b59b0ef5aca29ea9faea4284bfa48`. GitHub Actions verified independently: PR #103 CI run 47247691896 and STEM research qualification run 47247691890 both succeeded; merge revision CI run 47252881121 succeeded. These hosted results are distinct from local physical qualification.
+
+- Checkout migration: TITAN's old imported CRLF batch blob obstructed the fast-forward even after restoring the file. Temporarily overriding text normalization for that path, preserving the existing launcher and local attributes, and moving the two previously ignored lockfiles to a private backup enabled a fast-forward without reset/clean or silent overwrites. After restoring normal attributes, the operator reported a clean checkout at f1fee11 and exact old/new notation and EPUB lockfile hashes. This is a one-time upgrade issue for affected checkouts, not a requirement for fresh installations.
+- C.1D.7C.1: Operator reported production tests: 493 run in 59.929 s, one skip, zero failures; Python compilation and shell validation passed. Separately reported production aggregate tests/container/cleanup PASS. Individual post-locking native workstation Workbench, STEM and renderer results have not yet been provided. Hosted Windows results do not establish physical workstation results.
+- C.1D.7C.2: Windows x64 physical notation renderer PASS, Python 3.12.10, Node v24.11.0, Pillow 13.0.0. npm ci installed 31 packages, six of six historical PNG byte hashes and dimensions matched, repeated rendering was identical, five-expression transparency/off-white smoke passed. Exact LF lock digest as above; LF worker SHA-256 `1d73cabf79560bd2b2bd573153dbc257d9967566485421090b8fd1ac02f3548c`.
+- C.1D.7C.3: Linux AMD64 production-image physical six-expression parity requested, no result supplied. Do not infer exact Linux/Windows PNG parity from ordinary container CI.
+- C.1D.7C.4/4A: Full retained notation and EPUB requalification PASS after explicit provenance reconciliation. The initial whole-artifact hash expectation used the earlier CRLF lock provenance and failed, although all annotation, PNG and window hashes and the size already matched. Rebuild repeated the new artifact identity exactly; independently reconstituting the historical CRLF worker and lock bytes from the committed LF inputs recovered both historical raw input hashes. Substituting only those provenance values in memory recovered both earlier whole-artifact hashes. The raw artifact identities are distinct, and the comparison is qualification evidence only; it is not a production alias, acceptance exception, rewritten historical artifact or permission to bypass an existing provenance check.
+
+| Notation generation | Worker EOL | Lock EOL | Artifact SHA-256 |
+| --- | --- | --- | --- |
+| Original Heavy | CRLF | CRLF | `d9880e3e33c66e259bc15305b5e575fd879d66419c23c56ac67e4b89d298ca90` |
+| Canonical before locking | LF | CRLF | `f9bf18ea1103c45e1866a7dba234f3e129cf1100b8bce345b7d4a661821d0974` |
+| Current locked | LF | LF | `f1c91d64dcf814a35f0aa653bdcf7c1d30a617d07924979d603ba5573773077d` |
+
+Historical CRLF worker SHA-256: `11e1dd9ef399979fe292b6350f65af1b058df9928026663fb88d508f95020a82`. All three serialized candidates are 1171396 bytes. Current build took 41.531 s; the independent reconciliation rebuild took 45.5 s including its comparison steps. These are observations, not a performance guarantee.
+
+| Notation content | Count | SHA-256 of canonical serialized field |
+| --- | ---: | --- |
+| Annotations | 703 | `54e11320e3a293ed6f116918806ee3bbfb769b414e494dee8867bbdcac1f364c` |
+| PNG records | 430 | `43b4966bb767e10deed344492ae6b1b1f97f85efeeb234308ca0f77aa2f75671` |
+| Source windows | 112 | `faad4b482cb8d73cc3c42fb5f48c13ab49149829d514df3ab55ebcb98bd8a11b` |
+
+All three retained EPUB delivery artifacts also matched their pre-lock serialized identities exactly (three of three); 763 timed occurrences, 710 PNGs summed across artifacts, 1220 withheld solely for missing timing evidence. Individual timed/PNG/withheld counts were 454/421/207, 0/0/661, 309/289/352. Historical source evidence and transcript were reverified unchanged. No candidate was saved or published; independent semantic accuracy, edition correctness and playback remain unqualified. Repeated submissions of the same operator report are not counted as additional tests.
+
+## C.1D.8: Evidence closure checklist
+
+Status: **OPEN**. The physical consolidation implementation and locked Windows artifact requalification have passed the documented checks. The following four gates still lack operator evidence. Record each actual revision, result, and limitation before closing C.1; explicit deferral requires a separate maintainer decision and a documented risk/owner. A documentation merge is not an acceptance verdict.
+
+| Gate | Status | Minimum remaining evidence |
+| --- | --- | --- |
+| C.1D.6B historical Workbench restoration | OPEN | Restore verified C.0 workstation archive to a new private directory; exact archived inventory/bytes, retained checkpoint and notation integrity, real offline Workbench loopback HTTP and retained visual review/PNG validation, no write to original archive/work root. Use the clean locked revision f1fee11 or a verified equivalent code tree; update the old revision guard explicitly. No downgrade of current checkout needed. |
+| C.1D.6D off-host backups | OPEN | Independently verify original workstation archive on server and original server data/image archives on workstation by known SHA-256 and destination permissions, without overwrite or source changes. Preserve deployment recovery configuration securely; do not print or submit credentials. Same-site copies are not offsite disaster recovery; access restrictions and SSH do not establish encryption at rest. |
+| C.1D.7C.1 local native CI | OPEN | Workbench, STEM and renderer selectors on the clean locked workstation checkout, each with result and revision. Hosted PR/merge CI is already PASS; do not repeat it solely to fill this local evidence gap. |
+| C.1D.7C.3 Linux renderer parity | OPEN | Disposable production image built from locked revision; offline non-root rendering of six reference expressions; exact Windows dimensions, PNG hashes, lock and worker identities, repeated output and smoke; clean up only disposable resources. |
+
+### Scope and handoff
+
+No additional renderer change is indicated by the accepted Windows evidence. Do not rerun successful full-artifact parity solely for closure. Keep historical files, original image, backup archives, legacy compatibility paths and isolated qualification resources until recovery evidence is sealed. The old Heavy repository remains available. C.1 is not production migration approval.
+
+C.2 should establish the secure server-hosted Workbench and hardware-neutral execution/enrichment boundaries, retaining CPU-only operation and optional GPU acceleration. C.3 handles orchestration, worker and publication contracts. C.4 must qualify generic installations, upgrades and rollback before any retirement of Heavy; independent Docker archive load, source-connected recovery, historical candidate handling and physical playback must be covered by the applicable release qualification. C.5 multi-worker distribution is optional. No application defaults may encode the qualification machines or their private deployment configuration. Do not claim support for untested GPU vendors, ARM64, all NAS devices or arbitrary OS versions.
