@@ -89,22 +89,22 @@ class CIDriverTests(unittest.TestCase):
         prepare.assert_called_once_with()
         self.assertEqual(run.call_args_list, [
             call(sys.executable, "-m", "pip", "install", "--only-binary=:all:", "-r", "requirements-delivery.txt"),
-            call("npm-test", "install", "--ignore-scripts", "--no-audit", "--no-fund",
+            call("npm-test", "ci", "--ignore-scripts", "--no-audit", "--no-fund",
                  cwd=ci.ROOT.parent / "transcriber" / "enrichment" / "delivery_renderer"),
-            call("npm-test", "install", "--ignore-scripts", "--no-audit", "--no-fund",
+            call("npm-test", "ci", "--ignore-scripts", "--no-audit", "--no-fund",
                  cwd=ci.ROOT.parent / "transcriber" / "stem" / "delivery_renderer"),
             call(sys.executable, "-m", "compileall", "-q", "app.py", "heavy.py", "companions.py", "epub_inventory.py", "epub_alignment.py", "epub_assets.py", "epub_timing.py", "epub_enrichment.py", "epub_delivery.py", "epub_vector.py", "visual_review.py",
                  "ci.py", "test_suite.py", *(str(path.relative_to(ci.ROOT)) for path in ci.test_paths("core"))),
             call(sys.executable, "test_suite.py", "core"),
         ])
 
-    def test_renderer_uses_install_policy_and_real_smoke(self):
+    def test_renderer_uses_locked_install_policy_and_real_smoke(self):
         with patch.object(ci, "output", return_value="v24.11.0"), \
                 patch.object(ci.shutil, "which", return_value="npm-test"), \
                 patch.object(ci, "run") as run:
             self.assertEqual(ci.execute("renderer", ci.renderer_steps()), 0)
         self.assertEqual(run.call_args_list, [
-            call("npm-test", "install", "--ignore-scripts", "--no-audit", "--no-fund",
+            call("npm-test", "ci", "--ignore-scripts", "--no-audit", "--no-fund",
                  cwd=ci.ROOT.parent / "research" / "stem" / "renderer"),
             call(sys.executable, "-m", "unittest", "discover", "-s", "tests",
                  "-p", "test_stem_qualify_render.py", "-v"),

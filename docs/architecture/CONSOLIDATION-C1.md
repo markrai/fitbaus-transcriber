@@ -82,3 +82,15 @@ Next collect the three exact local package-lock.json files from the qualified en
 ## Community deployment invariant (C.2 onward)
 
 The qualification hosts are examples only. Product configuration must not assume their hostnames, IP addresses, paths, credentials, operating systems or GPU. Preserve CPU-only standalone deployment, optional local CUDA acceleration, and explicit opt-in remote workers. Hardware availability and resource limits must be discovered/configured rather than inferred from machine names; no mandatory cloud provider. Secure server-hosted UI, source authorization, worker registration, scheduling and publication belong to C.2/C.3. C.4 requires documented generic installation, upgrade, recovery and rollback on supported deployment types before retiring Heavy. Other GPU vendors and multi-worker distribution need separate qualification, not an implied compatibility promise.
+
+### C.1D.7B: Retained dependency locks
+
+Five original/canonical lockfile copies were collected from the qualification workstation. Each contains 31 dependency package entries, including all 12 Resvg platform-specific optional entries, public npm HTTPS tarball URLs and SHA-512 integrity metadata. Historical notation and EPUB locks differ from their canonical copies only by CRLF versus LF. The research lock was recovered from the original Heavy checkout; its package graph matches EPUB, with the distinct research root name and Node engine requirement preserved. The notation graph differs from the EPUB/research graph in glob (14.0.7 vs 14.0.6), lru-cache (11.5.4 vs 11.5.3) and path-scurry (3.0.3 vs 3.0.0). Preserve each graph, rather than update dependencies as part of consolidation.
+
+| Canonical LF lock | SHA-256 |
+| --- | --- |
+| Notation | `dc94498be3f2621fa64e003ae0b23576df2e73adf1ae31d267e9b24c6d8f5a44` |
+| EPUB | `3377770ccf237d454977bc085eaa6112025fa73c734998bd72f47dfe2f1fe51b` |
+| Research | `82e2ffe3b1626bebcb0d6b100e2d11c35a41846a914f7e9d5aab348cdd4a7472` |
+
+Original CRLF notation lock SHA-256: `d413cf8da5e00e73fe46b05dfe714b4ba1981733940150df9995014815289503`. Original EPUB: `829829601cdf565a8251884273fa3661d387a029b7f0db8e999ad4e90e9df2cb`. Original research: `0edd8acf28369fe456547c9de16b075a74ea7cbc0c1c0110026ca01b767ed753`. The committed Git blobs were independently compared against the uploaded normalized bytes. No historical artifact, worker implementation, recognition policy, or admission validator is rewritten. Raw historical provenance is preserved, not reinterpreted as equivalent. Docker and local CI now consume the locks using npm ci; the Docker context admits only the notation lock, preserving the existing production/research boundary. This locks npm resolution, not Node patch versions, OS images or cross-platform pixels. Actual npm installation, Windows/Linux physical rendering and historic artifact acceptance remain qualification requirements for C.1D.7C. C.1D.6B and C.1D.6D remain unconfirmed.
