@@ -1,7 +1,7 @@
 FROM node:24-bookworm-slim AS notation-dependencies
 WORKDIR /renderer
-COPY transcriber/stem/delivery_renderer/package.json ./package.json
-RUN npm install --ignore-scripts --no-audit --no-fund --omit=dev
+COPY transcriber/stem/delivery_renderer/package.json transcriber/stem/delivery_renderer/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund --omit=dev
 
 FROM python:3.12-slim AS qualification-audio
 RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng ffmpeg && rm -rf /var/lib/apt/lists/*

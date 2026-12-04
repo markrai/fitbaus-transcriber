@@ -12,6 +12,7 @@
 
 **/node_modules
 **/package-lock.json
+!transcriber/stem/delivery_renderer/package-lock.json
 
 transcriber/enrichment/delivery_renderer/
 transcriber/enrichment/delivery_renderer/**

@@ -41,10 +41,10 @@ def core_steps():
             sys.executable, "-m", "pip", "install", "--only-binary=:all:", "-r", "requirements-delivery.txt")),
         ("[Core] Delivery renderer Node.js 24", require_node),
         ("[Core] Delivery renderer dependencies", lambda: run(
-            npm_command(), "install", "--ignore-scripts", "--no-audit", "--no-fund",
+            npm_command(), "ci", "--ignore-scripts", "--no-audit", "--no-fund",
             cwd=ROOT.parent / "transcriber" / "enrichment" / "delivery_renderer")),
         ("[Core] Shared notation renderer dependencies", lambda: run(
-            npm_command(), "install", "--ignore-scripts", "--no-audit", "--no-fund",
+            npm_command(), "ci", "--ignore-scripts", "--no-audit", "--no-fund",
             cwd=ROOT.parent / "transcriber" / "stem" / "delivery_renderer")),
         ("[Core] Python compilation", lambda: run(
             sys.executable, "-m", "compileall", "-q", "app.py", "heavy.py", "companions.py", "epub_inventory.py", "epub_alignment.py", "epub_assets.py", "epub_timing.py", "epub_enrichment.py", "epub_delivery.py", "epub_vector.py", "visual_review.py",
@@ -82,7 +82,7 @@ def renderer_steps():
     return [
         ("[Renderer] Node.js 24 and npm", require_node),
         ("[Renderer] Install dependencies", lambda: run(
-            npm_command(), "install", "--ignore-scripts", "--no-audit", "--no-fund",
+            npm_command(), "ci", "--ignore-scripts", "--no-audit", "--no-fund",
             cwd=ROOT.parent / "research" / "stem" / "renderer")),
         ("[Renderer] Policy tests", lambda: run(
             sys.executable, "-m", "unittest", "discover", "-s", "tests",
