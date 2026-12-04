@@ -2,3 +2,6 @@
 *.bat text eol=crlf
 
 transcriber/** text=auto eol=lf
+
+research/stem/renderer/*.mjs text eol=lf
+research/stem/renderer/*.json text eol=lf
