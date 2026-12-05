@@ -373,7 +373,7 @@ class Background:
             if self.current is None and self.spool_key and self.spool_key[0] not in self.pending:
                 self.drop_spool()
 
-    def submit(self, identity, name, token, start=0, *, refresh=None, guard=None):
+    def submit(self, identity, name, token, start=0, *, refresh=None, guard=None, preserve_active=False):
         manifest = self.runner.source.manifest(identity.item_id, token)
         if manifest.identity != identity:
             raise SourceError("stale_revision")
@@ -386,7 +386,7 @@ class Background:
             if guard is not None and not guard():
                 raise SourceError("unauthorized")
             job = self.store.submit(identity, name, profile(name, self.config), manifest.duration_ms, start)
-            if job.state == "pending":
+            if job.state == "pending" and not (preserve_active and job.id in self.pending):
                 self.grant(job.id, token, refresh, guard)
             return self.status(job)
 
@@ -407,7 +407,7 @@ class Background:
             result["authorization_renewable"] = bool(entry and entry[1])
             return result
 
-    def action(self, job_id, token, action, *, refresh=None, guard=None):
+    def action(self, job_id, token, action, *, refresh=None, guard=None, preserve_active=False):
         job = self.store.get(job_id)
         if job.model == HEAVY_MODEL:
             self.authorize(job, token, exact=False)
@@ -422,14 +422,16 @@ class Background:
             if self.closed:
                 raise QueueError("worker_unavailable")
             job = self.store.get(job_id)
+            if guard is not None and not guard():
+                raise SourceError("unauthorized")
+            if preserve_active and action == "resume" and job_id in self.pending:
+                return self.status(job)
             if action == "reauthorize":
                 if job.state == "pending" and job_id not in self.pending and self.current != job_id:
                     self.check_model(job.model, require_memory=False)
                     self.grant(job_id, token, None, guard)
             elif action == "resume":
                 if job.state not in ("completed", "cancelled"):
-                    if guard is not None and not guard():
-                        raise SourceError("unauthorized")
                     job = self.store.transition(job_id, "pending")
                     self.grant(job_id, token, refresh, guard)
             else:
@@ -556,6 +558,12 @@ class Background:
                     now = time.monotonic()
                     if now >= next_check:
                         next_check = now + 1
+                        with self.lock:
+                            guard = self.guards.get(job.id)
+                            if guard is not None and not guard():
+                                self.release(job.id)
+                                control.cancel()
+                                return True
                         if self._superseded(job, end):
                             raise QueueError("superior_transcript_available")
                     return False

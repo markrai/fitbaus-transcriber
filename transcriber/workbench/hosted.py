@@ -11,6 +11,8 @@ import time
 
 from transcriber.audiobookshelf import SourceError
 from transcriber.enrichment.companions import CompanionError
+from transcriber.jobs import QueueError
+from .execution import describe_book, change_book
 from .coordinator import Library
 
 
@@ -20,7 +22,7 @@ SESSION_SECONDS = 3600
 LOGIN_LIMIT = 5
 LOGIN_WINDOW = 60
 WEB = Path(__file__).resolve().parent / "web"
-ITEM_ROUTE = re.compile(r"/workbench/api/(cover|companions)/([A-Za-z0-9_-]{1,128})")
+ITEM_ROUTE = re.compile(r"/workbench/api/(cover|companions|jobs)/([A-Za-z0-9_-]{1,128})")
 ASSETS = {
     ROOT + "/login": ("login.html", "text/html; charset=utf-8"),
     ROOT + "/login.js": ("login.js", "text/javascript; charset=utf-8"),
@@ -181,6 +183,28 @@ class HostedWorkbench:
                 return self._error(handler, 401, "Workbench login required")
             if method == "POST" and path == ROOT + "/logout":
                 return self._logout(handler, session)
+            match = ITEM_ROUTE.fullmatch(path)
+            if match and match.group(1) == "jobs":
+                item = match.group(2)
+                with self.lock:
+                    allowed = self._active() is session and item in session.catalog
+                if not allowed:
+                    return self._error(handler, 404, "Book not in current catalog")
+                background = handler.server.background
+                if background is None or handler.server.dispatcher is None:
+                    return self._error(handler, 503, "worker_unavailable")
+                guard = lambda: self._current(session)
+                if method == "POST":
+                    body = handler._body()
+                    result = session.library.authorized(lambda token: change_book(
+                        background, self.source.source_id, item, token, body, guard))
+                    handler.server.dispatcher.wake()
+                else:
+                    result = session.library.authorized(lambda token: describe_book(
+                        background, self.source.source_id, item, token))
+                if not guard():
+                    return self._error(handler, 401, "Workbench login required")
+                return self._json(handler, 200, result)
             if method != "GET":
                 return self._error(handler, 404, "Not available in hosted Workbench")
             if path == ROOT + "/":
@@ -214,7 +238,19 @@ class HostedWorkbench:
                     return self._error(handler, 401, "Workbench login required")
                 return self._json(handler, 200, {"item_id": item, "files": [row.public() for row in companions]})
             return self._error(handler, 404, "Not available in hosted Workbench")
+        except QueueError as error:
+            code = str(error)
+            statuses = {"background_not_found": 404, "background_full": 429,
+                        "background_storage_full": 409, "background_busy": 409,
+                        "external_transcript_read_only": 409, "superior_transcript_available": 409,
+                        "profile_changed": 409, "model_not_prepared": 409, "model_not_qualified": 409,
+                        "resource_unavailable": 503, "worker_unavailable": 503,
+                        "background_storage_error": 503, "background_disk_full": 409}
+            return self._error(handler, statuses.get(code, 502),
+                               code if code in statuses else "background_unavailable")
         except SourceError as error:
+            if error.code == "stale_revision":
+                return self._error(handler, 409, "stale_revision")
             if error.code in ("unauthorized", "forbidden", "not_found"):
                 return self._error(handler, 403, "Audiobookshelf access denied")
             return self._error(handler, 502, "Audiobookshelf request failed or exceeded limits")

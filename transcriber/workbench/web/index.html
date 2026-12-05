@@ -15,6 +15,13 @@
 <div class="section-header"><h2>Audiobook library</h2><button id="refresh" class="secondary">Refresh</button></div>
 <label class="search"><span>Find a book</span><input id="search" type="search" placeholder="Search title or author"></label>
 <div id="books" aria-live="polite"><p>Loading library…</p></div>
+<div id="hosted-execution" hidden>
+<div class="section-header"><h2>Transcription</h2><button id="hosted-refresh-jobs" class="secondary" disabled>Refresh jobs</button></div>
+<p id="hosted-job-note" class="muted">Select a book to view available models and jobs.</p>
+<div id="hosted-models" class="hosted-models"></div>
+<div id="hosted-jobs" aria-live="polite"></div>
+<p id="hosted-job-error" role="alert"></p>
+</div>
 <div class="actions" id="execution-actions"><span id="count">0 selected</span><button id="start" disabled>Transcribe selected</button></div>
 <label class="enrichment-option" id="enrichment-option"><input id="include-ebook" type="checkbox" checked> Include ebook enrichment when available</label>
 <p id="companion-summary" aria-live="polite"></p>
