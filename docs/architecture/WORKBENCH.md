@@ -47,7 +47,7 @@ The maintainer accepted all C.2C qualification items following the isolated brow
 
 Hosted transcription cards show committed audio duration, percentage, number of saved five-minute windows (including a short final window) and next book-relative interval. Active selected jobs refresh every ten seconds, without polling idle/completed jobs or issuing concurrent polls. Manual refresh remains available. These counts reflect the retained cursor, not speculative progress.
 
-When hosted Workbench is enabled, native Workbench may optionally connect directly using:
+With hosted Workbench enabled, explicitly set TRANSCRIBER_WORKBENCH_DIRECT_PUBLICATION=true (default false) to enable native direct transfers. Restart the service. Native Workbench may then connect using:
 
     python -m transcriber.workbench --abs-url https://library.example.net --server-url https://transcriber.example.net --work-dir /private/work
 

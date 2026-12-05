@@ -11,6 +11,7 @@ class HostedConfig:
     peer: str
     token: str = field(repr=False)
     secure: bool = True
+    direct_publication: bool = False
 
     @classmethod
     def from_env(cls, env, source, operator_token):
@@ -18,7 +19,10 @@ class HostedConfig:
         token = env.get("TRANSCRIBER_WORKBENCH_TOKEN", "")
         peer = env.get("TRANSCRIBER_WORKBENCH_PEER", "")
         allow_http = env.get("TRANSCRIBER_WORKBENCH_ALLOW_HTTP_SOURCE", "false")
-        if not origin and not token and not peer and allow_http == "false":
+        direct = env.get("TRANSCRIBER_WORKBENCH_DIRECT_PUBLICATION", "false")
+        if direct not in ("true", "false"):
+            raise ValueError("Invalid direct publication setting")
+        if not origin and not token and not peer and allow_http == "false" and direct == "false":
             return None
         if source is None or not origin or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
             raise ValueError("Configure Workbench origin, separate random token and Audiobookshelf source")
@@ -47,4 +51,4 @@ class HostedConfig:
         address = ipaddress.ip_address(peer or "127.0.0.1")
         if address.is_unspecified or address.is_multicast:
             raise ValueError("Configure a single trusted Workbench peer address")
-        return cls(origin, url.netloc, str(address), token, url.scheme == "https")
+        return cls(origin, url.netloc, str(address), token, url.scheme == "https", direct == "true")

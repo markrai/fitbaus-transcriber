@@ -1,5 +1,6 @@
 from dataclasses import replace
 import http.client
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -9,13 +10,18 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from transcriber.audiobookshelf import SourceError
+from transcriber.audiobookshelf import SourceError, SourceConfig
 from transcriber.config import Config
 from transcriber.background import HEAVY_MODEL, heavy_profile
 from transcriber.contract import AudioIdentity, TranscriptWindow
 from transcriber.server import Service
 from transcriber.workbench.coordinator import Library
 from transcriber.workbench.hosted import LOGIN_LIMIT
+from transcriber.workbench.direct import DirectTranscriberServer
+from transcriber.workbench.coordinator import WorkbenchError
+from transcriber.visual_delivery import canonical
+import test_visual_delivery
+import test_notation_delivery
 
 
 API_TOKEN = "a" * 64
@@ -43,6 +49,11 @@ class HostedConfigurationTests(unittest.TestCase):
         self.assertIsNone(Config.from_env({"TRANSCRIBER_TOKEN": API_TOKEN}).workbench)
         config = Config.from_env(environment("/data")).workbench
         self.assertTrue(config.secure)
+        self.assertFalse(config.direct_publication)
+        direct = Config.from_env(environment("/data", TRANSCRIBER_WORKBENCH_DIRECT_PUBLICATION="true"))
+        self.assertTrue(direct.workbench.direct_publication)
+        with self.assertRaises(ValueError):
+            Config.from_env({"TRANSCRIBER_TOKEN": API_TOKEN, "TRANSCRIBER_WORKBENCH_DIRECT_PUBLICATION": "true"})
         self.assertEqual((config.origin, config.host, config.peer), (ORIGIN, HOST, "127.0.0.1"))
         self.assertNotIn(WORKBENCH_TOKEN, repr(config))
         local = Config.from_env(environment("/data", TRANSCRIBER_WORKBENCH_ORIGIN="http://127.0.0.1:8765"))
@@ -253,6 +264,7 @@ class HostedHttpTests(unittest.TestCase):
             status, _, raw = self.request("GET", path, cookie=cookie)
             self.assertEqual(status, 200, raw)
             self.assertEqual([model["id"] for model in json.loads(raw)["models"]], ["tiny", "base", "small"])
+            self.assertEqual(json.loads(raw)["window_ms"], 300000)
             body = {"action": "start", "model": "tiny", "audio_revision": identity.audio_revision}
             self.assertEqual(self.request("POST", path, body, cookie=cookie,
                                           headers={"Origin": "https://evil.example"})[0], 403)
@@ -311,3 +323,82 @@ class HostedHttpTests(unittest.TestCase):
         with patch.object(background.runner.source, "manifest", side_effect=SourceError("forbidden")):
             self.assertEqual(self.request("GET", path, cookie=cookie)[0], 403)
             self.assertEqual(self.request("POST", path, body, cookie=cookie)[0], 403)
+
+
+    def test_direct_publication_requires_explicit_enable_and_operator(self):
+        path = "/workbench/api/publish/configuration"
+        operator = {"Authorization": "Bearer " + API_TOKEN}
+        self.assertEqual(self.request("GET", path, headers=operator)[0], 404)
+        hosted = self.server.workbench
+        hosted.config = replace(hosted.config, direct_publication=True)
+        self.assertEqual(self.request("GET", path)[0], 401)
+        self.assertEqual(self.request("GET", path, headers={"Authorization": "Bearer " + WORKBENCH_TOKEN})[0], 401)
+        cookie = self.login()
+        self.assertEqual(self.request("GET", path, cookie=cookie)[0], 401)
+        self.assertEqual(self.request("GET", path, cookie=cookie, headers=operator)[0], 401)
+        self.assertEqual(self.request("GET", path, headers={**operator, "Origin": ORIGIN})[0], 401)
+        self.assertEqual(self.request("GET", path, headers={**operator, "Host": "wrong.example"})[0], 403)
+        self.assertEqual(self.request("GET", path, headers=operator)[0], 200)
+        self.assertEqual(self.request("POST", "/workbench/api/publish/transcript", {},
+                                      headers=operator)[0], 401)
+
+    def test_direct_publication_retries_and_conflicts_preserve_data(self):
+        hosted = self.server.workbench
+        origin = f"http://127.0.0.1:{self.server.server_port}"
+        hosted.config = replace(hosted.config, direct_publication=True, secure=False,
+                                origin=origin, host=origin.removeprefix("http://"))
+        self.server.config = replace(self.server.config, source=SourceConfig("home", SOURCE))
+        client = DirectTranscriberServer(origin, API_TOKEN)
+        self.assertEqual(client.configuration()["source_id"], "home")
+        with self.assertRaises(ValueError):
+            DirectTranscriberServer("http://transcriber.example.test", API_TOKEN)
+        for kind, fixture_class in (("visuals", test_visual_delivery.VisualDeliveryTests),
+                                    ("notation", test_notation_delivery.NotationDeliveryTests)):
+            fixture = fixture_class()
+            fixture.setUp()
+            self.addCleanup(fixture.doCleanups)
+            bundle = fixture.fixture.bundle
+            store = self.server.background.store
+            with patch.object(self.server.source, "manifest", return_value=fixture.fixture.manifest), \
+                    patch.object(self.server.source, "verify_epub", return_value=None):
+                parent = client.publish("source-token", bundle)
+                raw = canonical(fixture.value)
+                digest = hashlib.sha256(raw).hexdigest()
+                stage = client.stage_visuals if kind == "visuals" else client.stage_notation
+                args = ("source-token", digest, raw, fixture.value["identity"], fixture.value["summary"]["candidate_count"])
+                self.assertFalse(stage(*args)["reused"])
+                self.assertEqual(client.publish("source-token", bundle), parent)
+                self.assertTrue(stage(*args)["reused"])
+                changed = json.loads(json.dumps(bundle))
+                changed["windows"][0]["cues"][0]["text"] += " changed"
+                with self.assertRaisesRegex(WorkbenchError, "conflict"):
+                    client.publish("source-token", changed)
+                altered = json.loads(raw)
+                if kind == "visuals":
+                    altered["source_artifact_id"] = "e" * 64
+                else:
+                    altered["policy"]["renderer"]["worker_sha256"] = "e" * 64
+                with self.assertRaisesRegex(WorkbenchError, "conflict"):
+                    client.request(kind, canonical(altered), "source-token")
+                self.assertTrue(stage(*args)["reused"])
+                with store.transaction() as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM books").fetchone()[0], 1)
+                    db.execute("DELETE FROM books WHERE id=?", (parent["job_id"],))
+
+    def test_direct_publication_rejects_bad_transfer_before_import(self):
+        hosted = self.server.workbench
+        hosted.config = replace(hosted.config, direct_publication=True)
+        path = "/workbench/api/publish/transcript"
+        headers = {"Host": HOST, "Authorization": "Bearer " + API_TOKEN,
+                   "Content-Type": "application/octet-stream", "X-Audiobookshelf-Token": "source-token",
+                   "X-FitBaus-Payload-SHA256": "0" * 64}
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            with patch("transcriber.workbench.publication.import_heavy") as importer:
+                connection.request("POST", path, b"{}", headers)
+                response = connection.getresponse()
+                self.assertEqual(response.status, 400)
+                response.read()
+                importer.assert_not_called()
+        finally:
+            connection.close()

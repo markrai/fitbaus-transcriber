@@ -161,6 +161,8 @@ class HostedWorkbench:
         if peer != self.config.peer or handler.headers.get_all("Host") != [self.config.host]:
             return self._error(handler, 403, "Request rejected")
         if handler.path.startswith(PUBLICATION_ROOT):
+            if not self.config.direct_publication:
+                return self._error(handler, 404, "Direct publication is disabled")
             return self.publication.handle(self, handler, method)
         if method == "POST" and (handler.headers.get_all("Origin") != [self.config.origin]
                 or len(handler.headers.get_all("Content-Type") or []) != 1

@@ -17,6 +17,7 @@ let jobVersion = 0;
 let jobBusy = false;
 let jobTimer = null;
 let jobActive = false;
+let jobRenderedVersion = 0;
 
 function updateHint(id) {
     const hint = renderedHints.get(id);
@@ -419,6 +420,7 @@ async function refreshJobs(poll = false) {
     const version = ++jobVersion;
     const [item] = selected;
     if (!poll) {
+        jobRenderedVersion = 0;
         jobActive = false;
         $("hosted-models").replaceChildren();
         $("hosted-jobs").replaceChildren();
@@ -435,9 +437,11 @@ async function refreshJobs(poll = false) {
         $("hosted-jobs").replaceChildren();
         $("hosted-job-error").textContent = "";
         jobActive = data.jobs.some(job => ["queued", "processing", "waiting_resources"].includes(job.state));
+        jobRenderedVersion = version;
         const mutate = async (action, field, value) => {
-            if (jobBusy || version !== jobVersion || !selected.has(item)) return;
+            if (jobBusy || version !== jobRenderedVersion || !selected.has(item)) return;
             jobBusy = true;
+            jobVersion++;
             clearTimeout(jobTimer);
             jobTimer = null;
             for (const button of document.querySelectorAll("#hosted-execution button")) button.disabled = true;
