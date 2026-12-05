@@ -202,3 +202,49 @@ Under this revised visual contract, the supplied physical results meet all six r
 | C.1D.8E final seal | OPEN |
 
 The reciprocal backup gate still requires verified destination digests and permissions, or an explicit maintainer deferral with risk and owner. Record the local native CI revision if available; do not invent it. C.1 is not sealed by this PR. Independent image load, source-connected recovery, historical candidate handling and physical playback remain applicable release qualifications. Preserve the original artifacts, backup copies and legacy paths. No production cutover or Heavy retirement is authorized.
+
+
+## C.1D.8E: Final qualification seal (2026-12-04)
+
+PR #105 merged at `5216df6ce572340d2d7ecdee5f8e61432e218e59`, accepting the revised visual qualification contract. Post-merge CI run 47454299369 completed successfully (independently verified). Cross-platform serialized PNG equality remains not achieved; exact decoded RGBA equivalence is accepted for the six reference expressions, with byte integrity and environment-local repeatability preserved.
+
+### Reciprocal recovery copies
+
+C.1D.8E.1 (C.1D.6D / 8B): **RECIPROCAL_OFFHOST_BACKUP_PASS**. The operator identified two paired reciprocal backup directories and reverified the newer pair without further transfer or production changes. The server-side copy of the historical workstation archive matched the known 390963200-byte size and original SHA-256; the workstation-side copies of the historical server data and original Docker image matched their respective known SHA-256 values.
+
+| Recovery asset | Verified destination SHA-256 |
+| --- | --- |
+| Historical workstation archive | `98cd84879edfa3966261c994b32a173f81c5afe59bd563f58881ab8bec6df6ca` |
+| Historical server data archive | `13fc7b1c6375214a8f9a6df11437f6b391a3da6c55c0192ccedd356d0b2b8cf5` |
+| Original server image archive | `c35e5837602bc7c650c3acea2fa1e7f2db54e4697053795844ae8c86252d2b2c` |
+
+Four retained deployment configuration files (.env, compose.yaml, image-id.txt and checkout.txt) matched the destination transfer manifest; no configuration contents or credentials were disclosed. This verifies the retained copies against their manifest, not a fresh comparison with the original configuration files. The workstation destination passed the private ACL check (single current-user allow rule, protected root); the server destination directory and archive passed mode 700 and 600 checks respectively, and the server archive manifest verified. These are operator-reported read-only verification results. The older pair was not independently reverified. No claim of encryption at rest, independent Docker archive loading, historical Windows ACL recovery or offsite disaster recovery. Preserve both sets and original recovery assets until the release rollback requirements are satisfied.
+
+### Final gate disposition
+
+| Gate | Verdict |
+| --- | --- |
+| C.1A-C.1C history preservation, relocation, unified CI | PASS |
+| C.1D.1/2 distributed CI and CPU source/release qualification | PASS, distributed scope; not a single-host full aggregate |
+| C.1D.3 CUDA inference and Workbench startup | PASS, bounded synthetic GPU inference and live read-only catalog |
+| C.1D.4 retained recognition, renderer and artifact parity | PASS, historical scope and recorded provenance differences |
+| C.1D.5 isolated receiver import, staging, rejection and persistence | PASS |
+| C.1D.6A historical server restoration | PASS, offline |
+| C.1D.6B / 8A historical workstation restoration | PASS, offline |
+| C.1D.6C historical runtime rollback and image export verification | PASS, offline; independent image load not qualified |
+| C.1D.6D / 8B / 8E.1 reciprocal recovery copies | PASS |
+| C.1D.7 checkout and lock remediation | PASS |
+| C.1D.7C.1 / 8C native CI | Operator-reported PASS; exact local revision omitted |
+| C.1D.7C.2/4/4A locked Windows renderer and retained artifact provenance | PASS |
+| C.1D.7C.3 / 8D original Linux serialized byte parity | FAIL, retained; not the accepted visual criterion |
+| C.1D.8D.1 discrepancy isolation | PASS |
+| C.1D.8D.2 revised visual contract | Accepted; CROSS_PLATFORM_VISUAL_EQUIVALENCE_PASS |
+| C.1D.8E evidence closure | Ready to seal on merge of this record |
+
+**C1_CONSOLIDATION_PASS** upon maintainer merge of this evidence record. All required physical gates have operator evidence under the accepted qualification contract. The local native CI report is accepted as operator-reported evidence, not an independently revision-attested run; the omission is retained explicitly. No further C.1 physical reruns are required solely to close documentation. This seal supersedes earlier open-gate status, not the historical observations.
+
+### C.2 handoff and retained obligations
+
+The next phase is C.2A architecture and trust boundaries, followed by secure server-hosted Workbench, backend-independent execution, unified enrichment, optional CUDA deployment and runtime provenance qualification. Define resource and execution ownership, source and operator authorization, failure behavior, compatibility and security contracts before adding service exposure or direct worker publication. Preserve standalone CPU operation, explicit optional GPU use, current source-bound evidence and strict serialized integrity. No assumptions about the qualification hosts in production defaults.
+
+C.1 closure is not a production migration, security audit, semantic accuracy certification, source-connected recovery qualification or publication/playback authorization. C.3 direct publication must retain strict source/provenance binding and explicitly account for runtime-dependent encoded bytes. C.4 still requires generic installation, upgrade and rollback qualification including independent image load, source-connected recovery, applicable historical candidate handling and physical playback, before retiring Heavy. Keep the legacy repository, historical artifacts, original archives, isolated recovery and qualification resources available. C.5 distributed workers remain optional. No production cutover or destructive cleanup authorized by this record.
