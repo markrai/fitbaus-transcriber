@@ -9,9 +9,9 @@ Finish the bounded STEM milestone while making consolidation-compatible choices,
 - Transcriber owns production recognition, rendering, transcript contracts and policy versions. Heavy receives necessary compatibility updates and critical fixes only until consolidation; no new duplicated production functionality.
 - Keep lightweight CPU-only Linux/NAS deployment first-class. GPU dependencies, model weights and research tooling are optional. One repository does not require one heavyweight image or process.
 - Preserve Workbench UX, batch jobs, checkpoints, EPUB discovery/alignment/visual enrichment and staged delivery. Make enrichment independent of transcription hardware and model, while preserving exact provenance.
-- The server owns source authorization, audio revisions, model selection and publication. Workers must not write directly to server SQLite databases. GPU execution is capability-aware and qualified; no silent CPU fallback.
-- Preserve the REST contract, pairing, existing data volume, bounded cache eviction, CPU quotas and playback priority. Remote GPU execution is optional, not a consolidation prerequisite.
-- Vega can host GUI/API and CPU work; Titan or another GPU-equipped host can execute locally or later supply remote GPU work. Server-hosted browser access needs explicit operator authentication, authorization, CSRF/origin controls, safe binding and HTTPS on untrusted networks. Do not extend the loopback-only trust assumption to LAN access.
+- The server owns source authorization, audio revisions, model selection and publication. Workers must not write directly to server SQLite databases. GPU execution is capability-aware and qualified; no silent CPU fallback. No distributed worker platform is planned.
+- Preserve the REST contract, pairing, existing data volume, bounded cache eviction, CPU quotas and playback priority. Keep the existing SSH import workflow for GPU work on another host; automatic distributed execution is outside the active plan.
+- A server can host GUI/API and CPU work; a GPU-equipped host can execute locally using the existing native workflow. Server-hosted browser access needs explicit operator authentication, authorization, CSRF/origin controls, safe binding and HTTPS on untrusted networks. Do not extend the loopback-only trust assumption to LAN access.
 
 ## Current milestone: STEM recognition (S.2I)
 
@@ -40,16 +40,17 @@ The approved consolidation sequence defers independent measurement until after c
 
 ## Consolidation milestone (C)
 
-Phase IDs C.0–C.5 remain the migration sequence. C.0 source inventory and baseline planning are underway: [consolidation inventory](architecture/CONSOLIDATION-C0.md). C.0 history and data restoration rehearsals and automated reachable-object audit passed. Residual provenance review before publication, runtime parity and full rollback remain required. S.2I.6 measurement is deferred; see [C.1 plan](architecture/CONSOLIDATION-C1.md).
+Phase IDs C.0–C.4 are the active migration sequence. The previous optional distributed-worker milestone C.5 is removed from the plan; historical references in qualification records describe the earlier plan only. C.0 and C.1 are complete: see [consolidation inventory](architecture/CONSOLIDATION-C0.md) and [sealed qualification evidence](architecture/CONSOLIDATION-C1.md). S.2I.6 independent accuracy evaluation remains a separate initiative. Reuse prior qualification evidence; test changed behavior and new boundaries, not unchanged historical facts.
 
 | Phase | Objective and exit gate |
 | --- | --- |
 | C.0 | Preparatory evidence collected: source inventory, AGPLv3 alignment, metadata baselines, exact history rehearsal, data restore and heuristic historical scan. Residual rights, runtime and rollback checks remain explicit gates. |
-| C.1 | C.1A history import merged (#95, CI #724); C.1B package relocation; C.1C CI and launchers; C.1D behavior parity. Bring Workbench and Heavy code into canonical repository without behavior changes. Keep CPU-only startup independent of optional packages. Preserve CLI/GUI, tests and checkpoints or provide explicit migration. Remove pinned checkout and compatibility duplication only after equivalence. |
-| C.2 | Integrate server-hosted Workbench securely, maintaining operator/source authorization and browser session boundaries. Preserve EPUB enrichment and isolated untrusted parsers. Keep optional GPU image/profile separate. Qualify CPU-only deployment on Vega and GPU execution on a suitable target. |
+| C.1 | Complete: C1_CONSOLIDATION_PASS (#106). History, canonical packages, unified CI, physical compatibility and recovery evidence sealed. Legacy compatibility remains for migration and rollback. |
+| C.2A | Secure integrated Workbench: opt-in server-hosted library and companion UI, separate operator and source authorization, bounded browser sessions and explicit trusted transport. Keep native Workbench available. |
+| C.2B | Unified execution and enrichment: reuse existing CPU scheduler, CUDA engine, static model profiles, checkpoints and bounded EPUB/STEM processing. Connect hosted job controls without duplicating ingestion. |
+| C.2C | Representative CPU and optional local CUDA deployment/integration qualification; record essential runtime provenance. |
 | C.3 | Unify orchestration/model registry and direct publication through validated server-owned interfaces. Preserve live-ASR priority, cancellation, resource admission, resumability, retention and exact profiles. Replace local SSH import only after parity; retain legacy import for transition/rollback. |
 | C.4 | Qualify existing data/checkpoint migration, upgrade and rollback, API/Trainer compatibility, Workbench parity and Linux/Windows workflows as applicable. Archive Heavy only after a supported migration path exists; preserve Git history, licenses and links. |
-| C.5 (optional) | Distributed GPU workers: Vega coordinates Titan through authenticated scoped jobs and bounded transfers. No remote database mounts or shared operator secrets. Define pairing, revocation, leasing, cancellation, validation and failure recovery first. Not a gate for C.4. |
 
 ## Operational decisions retained
 

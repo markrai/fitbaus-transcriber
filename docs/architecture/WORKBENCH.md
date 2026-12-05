@@ -1,0 +1,26 @@
+# Hosted Workbench: C.2A
+
+The existing Transcriber HTTP service owns an opt-in `/workbench/` browser interface. No second database, service framework, GPU dependency, SSH key, worker registry or persistent browser credentials are required. The existing native GPU Workbench and Trainer bearer APIs remain independent. The first hosted slice is library discovery, covers and companion metadata; execution, EPUB inspection/enrichment, retained-artifact review and direct publication are not exposed until their ownership and authorization contracts are integrated in C.2B/C.3.
+
+## Configure
+
+Disabled by default. Configure the server's existing Audiobookshelf URL and source ID, and:
+
+| Variable | Meaning |
+| --- | --- |
+| TRANSCRIBER_WORKBENCH_ORIGIN | Exact browser origin, e.g. https://transcriber.example.net or http://127.0.0.1:8765 for local-only access; no trailing slash. |
+| TRANSCRIBER_WORKBENCH_TOKEN | Separate random 32–256 character token using letters, digits, hyphen or underscore. Generate with openssl rand -hex 32 and store privately in the server environment. Never reuse the API/pairing token. |
+| TRANSCRIBER_WORKBENCH_PEER | Exact trusted HTTP peer IP as observed by the service (default 127.0.0.1). For container networking use the actual local forwarding or reverse-proxy peer, not the browser address or a CIDR. |
+| TRANSCRIBER_WORKBENCH_ALLOW_HTTP_SOURCE | Default false. Set true only when the configured Audiobookshelf HTTP connection is on a trusted private network; passwords and source tokens are unencrypted on that leg. |
+
+For remote browser access, use HTTPS termination in a trusted reverse proxy. Preserve the configured Host header and /workbench/ path, do not rewrite Origin, and do not expose the plaintext backend to untrusted clients. The trusted peer check uses the actual socket address, never X-Forwarded-* headers. A trusted peer does not by itself establish encryption: ensure the proxy enforces TLS and that backend access is restricted, including Docker port forwarding or NAT that can collapse client addresses. HTTP browser origins are permitted only for loopback; use a loopback-only host binding and an SSH tunnel if accessing from another machine, or HTTPS. An example for local native access is http://127.0.0.1:8765/workbench/; container port publishing can change the observed peer, so configure it explicitly. If the existing Trainer API must remain accessible on a LAN, restrict the Workbench path to the trusted proxy/forwarder; do not accept untrusted clients appearing as that same peer. Keep the proxy's host/IP configuration stable, and ensure it does not log credential bodies or cookies. No proxy-specific configuration is required by the application.
+
+After enabling configuration and restarting the service, open the configured origin followed by /workbench/. Enter the Workbench token and Audiobookshelf username/password. The server uses the existing source login/refresh client with the configured source only; the browser cannot supply a different source URL. The browser submits source credentials only in the login POST body; they are not persisted in browser storage by the application or returned in session responses.
+
+## Boundaries
+
+One operator session at a time, random opaque server-side cookie, one-hour absolute lifetime, logout/replacement/restart invalidates the previous session. Source access/refresh tokens are retained in process memory until session replacement, logout, observed expiry or process exit; no credential persistence. Session cookies are host-only, HttpOnly, SameSite=Strict, path-scoped and Secure for HTTPS. Login and logout require exact Origin and JSON; every hosted route requires exact Host and trusted socket peer. Login attempts are capped at five per minute. Two concurrent hosted operations are allowed, independent of inference execution; busy calls fail promptly. The catalog uses the existing paginated source client with a 100-page, 10000-book and between-page time bound. Individual cover/companion calls are constrained to the current authorized catalog and use the existing upstream authorization and bounded cover fetch and metadata path. No retained private data is served without a future explicit source-binding contract. Existing API tokens, device pairing and operator routes are not authenticated by a Workbench cookie. No permissive CORS or generic proxy endpoint. Responses are non-cacheable and use restrictive browser security headers. Browser login is intended for a trusted single operator, not multi-tenant administration.
+
+## Qualification
+
+Targeted HTTP tests cover disabled mode, configuration, Host/Origin/peer enforcement, credential separation, session replacement/expiry/logout, catalog and item authorization, allowed response types, busy admission, and rejection of unimplemented write routes. Representative deployment and actual browser login with a configured source belong to C.2C; do not claim production exposure is qualified solely by mocks. C.2B reuses existing CPU and optional CUDA engines; do not create a second queue or scheduler. C.3 retains strict server-owned publication and source/provenance binding. C.4 is the upgrade/rollback and physical Trainer gate. Automatic distributed GPU workers are outside the active roadmap.

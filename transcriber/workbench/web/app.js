@@ -1,4 +1,6 @@
 const $ = id => document.getElementById(id);
+const hosted = location.pathname === "/workbench/";
+const endpoint = path => hosted ? "/workbench" + path : path;
 let books = [];
 let bookIndex = new Map();
 let selected = new Set();
@@ -7,6 +9,7 @@ let companionRequest = 0;
 let companionBusy = false;
 let companionCache = new Map();
 let renderedHints = new Map();
+let renderedCovers = new Map();
 let visibleBooks = new Set();
 let observer = null;
 let visibleWorker = false;
@@ -53,11 +56,30 @@ async function scanVisibleBooks() {
     visibleWorker = true;
     try {
         while (!running) {
-            const id = [...visibleBooks].find(key => !companionCache.has(key));
-            if (!id) break;
-            try {
-                await lookupCompanions(id);
-            } catch {}
+            if (hosted) {
+                const cover = [...visibleBooks].map(id => renderedCovers.get(id)).find(image => image?.dataset.url);
+                if (!cover) break;
+                const url = cover.dataset.url;
+                delete cover.dataset.url;
+                await new Promise(resolve => {
+                    const finish = () => {
+                        clearTimeout(timer);
+                        cover.onload = null;
+                        cover.onerror = null;
+                        resolve();
+                    };
+                    const timer = setTimeout(finish, 20000);
+                    cover.onload = finish;
+                    cover.onerror = finish;
+                    cover.src = url;
+                });
+            } else {
+                const id = [...visibleBooks].find(key => !companionCache.has(key));
+                if (!id) break;
+                try {
+                    await lookupCompanions(id);
+                } catch {}
+            }
         }
     } finally {
         visibleWorker = false;
@@ -67,7 +89,13 @@ async function scanVisibleBooks() {
 function observeBooks(rows) {
     observer?.disconnect();
     visibleBooks = new Set();
-    if (typeof IntersectionObserver !== "function") return;
+    if (typeof IntersectionObserver !== "function") {
+        if (hosted) {
+            visibleBooks = new Set(rows.slice(0, 20).map(row => row.dataset.bookId));
+            scanVisibleBooks();
+        }
+        return;
+    }
     observer = new IntersectionObserver(entries => {
         for (const entry of entries) {
             const id = entry.target.dataset.bookId;
@@ -87,7 +115,8 @@ function element(tag, text, className) {
 }
 
 async function api(path, options) {
-    const response = await fetch(path, options);
+    const response = await fetch(endpoint(path), options);
+    if (hosted && response.status === 401) location.replace("/workbench/login");
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Request failed");
     return data;
@@ -102,7 +131,7 @@ function duration(seconds) {
 
 function updateActions() {
     $("count").textContent = selected.size + " selected";
-    $("start").disabled = running || companionBusy || !selected.size || selected.size > 32;
+    $("start").disabled = hosted || running || companionBusy || !selected.size || selected.size > 32;
     $("include-ebook").disabled = running;
 }
 
@@ -120,15 +149,18 @@ function renderBooks() {
     const rows = books.filter(book => (book.title + " " + book.author).toLowerCase().includes(query));
     const fragment = document.createDocumentFragment();
     renderedHints = new Map();
+    renderedCovers = new Map();
     const observed = [];
     for (const book of rows) {
         const row = element("label", undefined, "book");
         row.dataset.bookId = book.id;
         observed.push(row);
         const box = element("input");
-        box.type = "checkbox";
+        box.type = hosted ? "radio" : "checkbox";
+        if (hosted) box.name = "hosted-book";
         box.checked = selected.has(book.id);
         box.addEventListener("change", () => {
+            if (hosted) selected.clear();
             if (box.checked) selected.add(book.id);
             else selected.delete(book.id);
             clearCompanions();
@@ -136,9 +168,15 @@ function renderBooks() {
             discoverSelected();
         });
         const cover = element("img");
-        cover.src = "/api/cover/" + encodeURIComponent(book.id);
+        const coverUrl = endpoint("/api/cover/" + encodeURIComponent(book.id));
         cover.alt = "";
-        cover.loading = "lazy";
+        if (hosted) {
+            cover.dataset.url = coverUrl;
+            renderedCovers.set(book.id, cover);
+        } else {
+            cover.src = coverUrl;
+            cover.loading = "lazy";
+        }
         const meta = element("span", undefined, "book-meta");
         meta.append(element("span", book.title, "book-title"),
                     element("span", [book.author, duration(book.duration)].filter(Boolean).join(" · "), "book-info"));
@@ -246,7 +284,7 @@ async function discoverSelected() {
         for (const file of data.files) {
             const row = element("p", file.filename + " · " + file.format.toUpperCase() + " · " + file.role + " ");
             result.append(row);
-            if (file.format === "epub") {
+            if (!hosted && file.format === "epub") {
                 for (const mode of ["inventory", "alignment", "assets", "timing", "enrichment"]) {
                     const labels = {inventory: "Inspect EPUB", alignment: "Test alignment", assets: "Find visuals", timing: "Test visual timing", enrichment: "Prepare enrichment"};
                     const inspect = element("button", labels[mode], mode === "enrichment" ? "" : "secondary");
@@ -331,6 +369,7 @@ async function discoverSelected() {
     }
 }
 $("start").addEventListener("click", async () => {
+    if (hosted) return;
     $("start").disabled = true;
     try {
         await api("/api/start", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -346,5 +385,21 @@ $("start").addEventListener("click", async () => {
         updateActions();
     }
 });
+if (hosted) {
+    document.title = "FitBaus Transcriber | Workbench";
+    $("brand").textContent = "FITBAUS / TRANSCRIBER";
+    $("title").textContent = "Workbench";
+    $("description").textContent = "Browse your authorized audiobook library and companion ebooks. Hosted transcription and enrichment controls will follow.";
+    $("footer").textContent = "Server-hosted library preview. No transcription, publication or artifact changes are performed.";
+    $("logout").hidden = false;
+    $("logout").addEventListener("click", async () => {
+        try {
+            await api("/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+            location.replace("/workbench/login");
+        } catch (error) {
+            $("error").textContent = error.message;
+        }
+    });
+}
 refresh();
-status();
+if (!hosted) status();

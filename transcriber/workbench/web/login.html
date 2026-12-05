@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FitBaus Transcriber | Sign in</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="login.js"></script>
+</head>
+<body>
+<main>
+<header><div class="brand">FITBAUS / TRANSCRIBER</div><h1>Workbench</h1><p>Sign in to your configured Audiobookshelf library using your Workbench access token.</p></header>
+<section>
+<form id="login" method="post" action="login">
+<label class="search"><span>Workbench access token</span><input id="token" type="password" required minlength="32" maxlength="256" autocomplete="off"></label>
+<label class="search"><span>Audiobookshelf username</span><input id="username" required maxlength="256" autocomplete="username"></label>
+<label class="search"><span>Audiobookshelf password</span><input id="password" type="password" required maxlength="2048" autocomplete="current-password"></label>
+<button id="submit" type="submit">Sign in</button>
+<p id="error" role="alert"></p>
+</form>
+</section>
+<footer>Single-operator session. Credentials stay on the configured server; the browser receives only a temporary session cookie.</footer>
+</main>
+</body>
+</html>
