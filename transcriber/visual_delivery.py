@@ -179,7 +179,7 @@ def verify_transcript(db, job, value):
         raise DeliveryError("Visual timing does not match imported transcript")
 
 
-def import_delivery(store, source, config, token, raw, candidate_id):
+def import_delivery(store, source, config, token, raw, candidate_id, *, preserve_existing=False):
     value, job = validate_candidate(raw, candidate_id, config)
     provenance = value["identity"]
 
@@ -200,6 +200,8 @@ def import_delivery(store, source, config, token, raw, candidate_id):
                 raise DeliveryError("Stored visual candidate is corrupt")
             reused = True
         else:
+            if preserve_existing and existing is not None:
+                raise QueueError("publication_conflict")
             reused = False
             count, total = db.execute(
                 "SELECT count(*), coalesce(sum(payload_bytes),0) FROM visual_candidates WHERE parent_id<>?",

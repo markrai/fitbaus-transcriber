@@ -10,7 +10,7 @@ MAX_BUNDLE_BYTES = 32 * 1024 * 1024
 BUNDLE_SCHEMA = "fitbaus.heavy-transcript/v1"
 
 
-def import_heavy(store, source, config, token, raw):
+def import_heavy(store, source, config, token, raw, *, preserve_existing=False):
     if len(raw.encode("utf-8")) > MAX_BUNDLE_BYTES:
         raise ValueError("Bundle too large")
     data = json.loads(raw)
@@ -53,6 +53,16 @@ def import_heavy(store, source, config, token, raw):
         rows.append((job.id, start, end, encoded, size, prepared_id(job.id, start, end)))
     authorize()
     with store.transaction() as db:
+        existing = db.execute("SELECT * FROM books WHERE id=?", (job.id,)).fetchone()
+        if preserve_existing and existing is not None:
+            current = store.row(existing)
+            retained = [tuple(row) for row in db.execute(
+                "SELECT parent_id,start_ms,end_ms,result,result_bytes,prepared_id FROM windows "
+                "WHERE parent_id=? ORDER BY start_ms", (job.id,))]
+            if current != job or retained != rows:
+                raise QueueError("publication_conflict")
+            return {"job_id": job.id, "model": job.model, "state": "completed",
+                    "windows": len(rows), "audio_revision": identity.audio_revision}
         db.execute("DELETE FROM books WHERE id=?", (job.id,))
         if db.execute("SELECT count(*) FROM books").fetchone()[0] >= store.max_parents:
             raise QueueError("background_full")

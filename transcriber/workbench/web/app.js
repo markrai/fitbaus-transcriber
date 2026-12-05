@@ -15,6 +15,9 @@ let observer = null;
 let visibleWorker = false;
 let jobVersion = 0;
 let jobBusy = false;
+let jobTimer = null;
+let jobActive = false;
+let jobRenderedVersion = 0;
 
 function updateHint(id) {
     const hint = renderedHints.get(id);
@@ -393,23 +396,54 @@ function jobLabel(value) {
     return String(value || "").replaceAll("_", " ");
 }
 
-async function refreshJobs() {
+function clockTime(ms) {
+    const seconds = Math.floor(ms / 1000);
+    const pad = value => String(value).padStart(2, "0");
+    return Math.floor(seconds / 3600) + ":" + pad(Math.floor(seconds / 60) % 60) + ":" + pad(seconds % 60);
+}
+
+function scheduleJobRefresh() {
+    clearTimeout(jobTimer);
+    jobTimer = null;
+    if (!jobActive || !selected.size || jobBusy) return;
+    jobTimer = setTimeout(() => {
+        jobTimer = null;
+        if (document.hidden || jobBusy || companionBusy) scheduleJobRefresh();
+        else refreshJobs(true);
+    }, 10000);
+}
+
+async function refreshJobs(poll = false) {
     if (!hosted) return;
+    clearTimeout(jobTimer);
+    jobTimer = null;
     const version = ++jobVersion;
     const [item] = selected;
-    $("hosted-models").replaceChildren();
-    $("hosted-jobs").replaceChildren();
-    $("hosted-job-error").textContent = "";
+    if (!poll) {
+        jobRenderedVersion = 0;
+        jobActive = false;
+        $("hosted-models").replaceChildren();
+        $("hosted-jobs").replaceChildren();
+        $("hosted-job-error").textContent = "";
+        $("hosted-job-note").textContent = item ? "Checking transcription availability…" : "Select a book to view available models and jobs.";
+    }
     $("hosted-refresh-jobs").disabled = true;
-    $("hosted-job-note").textContent = item ? "Checking transcription availability…" : "Select a book to view available models and jobs.";
     if (!item) return;
     try {
         const data = await api("/api/jobs/" + encodeURIComponent(item));
         if (version !== jobVersion || !selected.has(item)) return;
         $("hosted-job-note").textContent = bookIndex.get(item)?.title || "Selected audiobook";
+        $("hosted-models").replaceChildren();
+        $("hosted-jobs").replaceChildren();
+        $("hosted-job-error").textContent = "";
+        jobActive = data.jobs.some(job => ["queued", "processing", "waiting_resources"].includes(job.state));
+        jobRenderedVersion = version;
         const mutate = async (action, field, value) => {
-            if (jobBusy || version !== jobVersion || !selected.has(item)) return;
+            if (jobBusy || version !== jobRenderedVersion || !selected.has(item)) return;
             jobBusy = true;
+            jobVersion++;
+            clearTimeout(jobTimer);
+            jobTimer = null;
             for (const button of document.querySelectorAll("#hosted-execution button")) button.disabled = true;
             $("hosted-job-error").textContent = "";
             let failure = "";
@@ -450,6 +484,18 @@ async function refreshJobs() {
             progress.max = job.total_ms || 1;
             progress.value = job.processed_ms || 0;
             row.append(head, progress);
+            const total = Math.ceil(job.total_ms / data.window_ms);
+            const saved = Math.ceil(job.processed_ms / data.window_ms);
+            const percent = job.total_ms ? (100 * job.processed_ms / job.total_ms).toFixed(1) : "0.0";
+            const times = element("div", undefined, "checkpoint-time");
+            times.append(element("span", clockTime(job.processed_ms) + " / " + clockTime(job.total_ms)),
+                         element("span", percent + "%"));
+            const checkpoints = element("p", saved + " of " + total + " checkpoints saved", "checkpoint-count");
+            row.append(times, checkpoints);
+            if (!["completed", "cancelled"].includes(job.state) && job.next_ms < job.end_ms) {
+                row.append(element("p", "Next checkpoint: " + clockTime(job.next_ms) + "–" +
+                    clockTime(Math.min(job.next_ms + data.window_ms, job.end_ms)), "muted"));
+            }
             if (job.start_ms) row.append(element("p", "Partial book · starts at " + duration(job.start_ms / 1000)));
             if (job.error) row.append(element("p", jobLabel(job.error), "enrichment-error"));
             if (job.state === "completed" && job.start_ms === 0) {
@@ -475,7 +521,10 @@ async function refreshJobs() {
     } catch (error) {
         if (version === jobVersion) $("hosted-job-error").textContent = jobLabel(error.message);
     } finally {
-        if (version === jobVersion) $("hosted-refresh-jobs").disabled = jobBusy;
+        if (version === jobVersion) {
+            $("hosted-refresh-jobs").disabled = jobBusy;
+            scheduleJobRefresh();
+        }
     }
 }
 
@@ -486,7 +535,7 @@ if (hosted) {
     $("description").textContent = "Browse your library and prepare audiobooks using available server CPU models.";
     $("footer").textContent = "Hosted jobs use the existing background scheduler and yield to live transcription. Sign in again and resume if source authorization expires. GPU execution and enrichment remain available through local operator workflows.";
     $("hosted-execution").hidden = false;
-    $("hosted-refresh-jobs").addEventListener("click", refreshJobs);
+    $("hosted-refresh-jobs").addEventListener("click", () => refreshJobs());
     $("logout").hidden = false;
     $("logout").addEventListener("click", async () => {
         try {

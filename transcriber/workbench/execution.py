@@ -1,5 +1,6 @@
 from transcriber.audiobookshelf import SourceError
 from transcriber.background import profile
+from transcriber.contract import MAX_WINDOW_MS
 from transcriber.jobs import QueueError
 from transcriber.model import MODELS
 import re
@@ -31,7 +32,7 @@ def describe_book(background, source_id, item, token):
                 reason = str(error)
         models.append({"id": name, "available": reason is None, "reason": reason})
     return {"item_id": item, "audio_revision": manifest.identity.audio_revision,
-            "duration_ms": manifest.duration_ms, "models": models, "jobs": jobs,
+            "duration_ms": manifest.duration_ms, "window_ms": MAX_WINDOW_MS, "models": models, "jobs": jobs,
             "superior_transcript": superior}
 
 

@@ -43,7 +43,24 @@ class WorkbenchHTTPTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()) as output, self.assertRaises(SystemExit) as exit:
             main()
         self.assertEqual(exit.exception.code, 2)
-        self.assertIn("Configure --ssh-host and --remote-dir", output.getvalue())
+        self.assertIn("Configure --server-url or --ssh-host and --remote-dir", output.getvalue())
+
+    def test_direct_destination_requires_no_ssh_configuration(self):
+        origin = "https://transcriber.example.test"
+        source = "https://library.example.test"
+        token = "a" * 64
+        with patch.dict("os.environ", {}, clear=True), \
+                patch("sys.argv", ["app.py", "--abs-url", source, "--server-url", origin]), \
+                patch("app.require_ffmpeg"), patch("app.getpass.getpass", return_value=token), \
+                patch("app.TranscriberServer") as ssh, \
+                patch("transcriber.workbench.direct.DirectTranscriberServer") as direct, \
+                patch("app.authenticate", side_effect=EOFError) as auth:
+            direct.return_value.configuration.return_value = {"source_id": "home"}
+            self.assertEqual(main(), 1)
+            direct.assert_called_once_with(origin, token)
+            direct.return_value.configuration.assert_called_once_with()
+            ssh.assert_not_called()
+            auth.assert_called_once_with(source, "home")
 
     def test_listener_cannot_be_shared(self):
         with WorkbenchHTTPServer(("127.0.0.1", 0), Handler) as server:

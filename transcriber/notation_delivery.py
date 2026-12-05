@@ -256,7 +256,7 @@ def verify_transcript(db, job, value):
         raise DeliveryError("Notation transcript digest mismatch")
 
 
-def import_notation(store, source, config, token, raw, candidate_id):
+def import_notation(store, source, config, token, raw, candidate_id, *, preserve_existing=False):
     value, job = validate_candidate(raw, candidate_id, config)
     manifest = source.manifest(job.identity.item_id, token)
     if manifest.identity != job.identity or manifest.duration_ms != job.duration_ms:
@@ -270,6 +270,8 @@ def import_notation(store, source, config, token, raw, candidate_id):
             if existing["payload"] != raw:
                 raise DeliveryError("Stored notation candidate is corrupt")
         else:
+            if preserve_existing and existing is not None:
+                raise QueueError("publication_conflict")
             count, total = db.execute(
                 "SELECT count(*),coalesce(sum(payload_bytes),0) FROM notation_candidates WHERE parent_id<>?",
                 (job.id,)).fetchone()

@@ -1,3 +1,4 @@
+import warnings
 import argparse
 import getpass
 import json
@@ -358,14 +359,15 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
                         help="SSH host or alias (or FITBAUS_SSH_HOST)")
     parser.add_argument("--remote-dir", default=os.environ.get("FITBAUS_REMOTE_DIR"),
                         help="Absolute remote Compose directory (or FITBAUS_REMOTE_DIR)")
+    parser.add_argument("--server-url", help="Direct publication origin (HTTPS or loopback tunnel)")
     parser.add_argument("--port", type=int, default=8780)
     parser.add_argument("--work-dir", type=Path, default=default_work_dir,
                         required=default_work_dir is None)
     args = parser.parse_args(argv)
     if not args.abs_url:
         parser.error("Configure --abs-url or FITBAUS_ABS_URL")
-    if not args.ssh_host or not args.remote_dir:
-        parser.error("Configure --ssh-host and --remote-dir, or their FITBAUS environment variables")
+    if not args.server_url and (not args.ssh_host or not args.remote_dir):
+        parser.error("Configure --server-url or --ssh-host and --remote-dir")
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")
     if args.abs_url.startswith("http://"):
@@ -377,8 +379,18 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
     except WorkbenchError as error:
         print(str(error))
         return 1
-    destination = TranscriberServer(args.ssh_host, args.remote_dir)
-    config = destination.configuration()
+    try:
+        if args.server_url:
+            from .direct import DirectTranscriberServer
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                destination = DirectTranscriberServer(args.server_url, getpass.getpass("Transcriber operator token: "))
+        else:
+            destination = TranscriberServer(args.ssh_host, args.remote_dir)
+        config = destination.configuration()
+    except (ValueError, OSError, RuntimeError, getpass.GetPassWarning, EOFError, KeyboardInterrupt):
+        print("Transcriber connection failed; check transport and operator access.")
+        return 1
     try:
         library = authenticate(args.abs_url, config["source_id"])
         library.authorized(library.source.check_access)
