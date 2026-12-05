@@ -89,12 +89,23 @@ class TranscriberServer:
             raise ValueError("Incompatible transcriber server heavy profile")
         return value
 
+    def transfer(self, kind, token, payload, candidate_id=None, timeout=180):
+        if kind == "transcript":
+            command = "python -m transcriber import-heavy --token-stdin"
+        elif kind in ("visuals", "notation") and isinstance(candidate_id, str) and re.fullmatch(r"[0-9a-f]{64}", candidate_id):
+            command = "python -m transcriber stage-" + kind + " --token-stdin --candidate-id " + candidate_id
+        else:
+            raise ValueError("Unsupported publication operation")
+        data = token.encode("ascii") + b"\n" + payload
+        if timeout == 180:
+            return self.call(command, data)
+        return self.call(command, data, timeout=timeout)
+
     def publish(self, token, bundle):
         payload = json.dumps(bundle, ensure_ascii=True, separators=(",", ":")).encode("ascii")
         if len(payload) > MAX_BUNDLE:
             raise ValueError("Transcript bundle exceeds import limit")
-        value = self.call("python -m transcriber import-heavy --token-stdin",
-                          token.encode("ascii") + b"\n" + payload)
+        value = self.transfer("transcript", token, payload)
         if (value.get("state") != "completed" or value.get("model") != "large-v3" or
                 value.get("audio_revision") != bundle["audio_revision"] or
                 value.get("windows") != len(bundle["windows"])):
@@ -114,8 +125,7 @@ class TranscriberServer:
                 or hashlib.sha256(raw).hexdigest() != artifact_id):
             raise WorkbenchError("Invalid " + label.lower() + " transfer input")
         try:
-            value = self.call("python -m transcriber stage-" + kind + " --token-stdin --candidate-id " + artifact_id,
-                              token.encode("ascii") + b"\n" + raw, timeout=300)
+            value = self.transfer(kind, token, raw, artifact_id, timeout=300)
         except NotationReceiverError:
             raise
         except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError):

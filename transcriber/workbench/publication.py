@@ -49,6 +49,8 @@ class Publication:
                 raise ValueError("Incomplete transfer")
             raw.extend(chunk)
             digest.update(chunk)
+        if time.monotonic() >= deadline:
+            raise TimeoutError
         if digest.hexdigest() != hashes[0]:
             raise ValueError("Transfer digest mismatch")
         return bytes(raw), hashes[0]

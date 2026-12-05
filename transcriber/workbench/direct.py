@@ -68,19 +68,9 @@ class DirectTranscriberServer(TranscriberServer):
             raise ValueError("Incompatible transcriber server heavy profile")
         return value
 
-    def call(self, command, data=None, timeout=180):
-        if command == "python -m transcriber import-heavy --token-stdin":
-            route = "transcript"
-        else:
-            match = re.fullmatch(r"python -m transcriber stage-(visuals|notation) --token-stdin --candidate-id ([0-9a-f]{64})", command)
-            if not match:
-                raise ValueError("Unsupported direct operation")
-            route = match.group(1)
-        if not isinstance(data, bytes):
-            raise ValueError("Missing publication payload")
-        credential, separator, raw = data.partition(b"\n")
-        if not separator:
-            raise ValueError("Missing source credential")
-        if route != "transcript" and hashlib.sha256(raw).hexdigest() != match.group(2):
+    def transfer(self, kind, token, payload, candidate_id=None, timeout=180):
+        if kind not in ("transcript", "visuals", "notation"):
+            raise ValueError("Unsupported publication operation")
+        if kind != "transcript" and hashlib.sha256(payload).hexdigest() != candidate_id:
             raise ValueError("Candidate digest mismatch")
-        return self.request(route, raw, credential.decode("ascii"), timeout)
+        return self.request(kind, payload, token, timeout)
