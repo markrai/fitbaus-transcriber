@@ -17,7 +17,7 @@ class SharedStemEngineTests(unittest.TestCase):
         from stem.notation_narration import NARRATION_NOTATION_VERSION
 
         self.assertEqual((NOTATION_VERSION, LATEX_VERSION, NARRATION_NOTATION_VERSION),
-                         ("explicit-notation-v19", "explicit-ast-latex-v12", "explicit-narration-v22"))
+                         ("explicit-notation-v20", "explicit-ast-latex-v12", "explicit-narration-v23"))
 
     def test_compatibility_modules_are_canonical_modules(self):
         for name in ("tokenizer", "spoken_numbers", "expression", "parser", "explicit_notation", "notation_latex", "notation_narration", "notation_render"):

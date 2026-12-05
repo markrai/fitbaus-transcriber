@@ -19,6 +19,25 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_complete_bounded_radical_chain_rule(self):
+        for root, radical in (("square root", r"\sqrt{z}"), ("cube root", r"\sqrt[3]{z}")):
+            source = f"d of cosine {root} of z equals negative sine {root} of z, d of {root} of z"
+            expected = (r"d\left(\cos\left(" + radical + r"\right)\right)=-\sin\left("
+                        + radical + r"\right)\times d\left(" + radical + r"\right)")
+            result = recognize_explicit(source)
+            self.assertIsNotNone(result)
+            self.assertEqual(result.source_text, source)
+            self.assertEqual(result.latex(), expected)
+            validate(result.tree, source)
+        for source in (
+            "d of cosine square root of z equals negative sine square root of z, d of square root of y",
+            "d of cosine square root of z equals negative sine square root of z, d of cube root of z",
+            "d of cosine square root of z equals negative sine square root of z, d of square root of z plus y",
+            "d of cosine z equals negative sine z, dz",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+
     def test_compact_fraction_products_and_radical_denominators(self):
         for source, latex in (
             ("one-half ab equals z", r"\frac{1}{2}ab=z"),
