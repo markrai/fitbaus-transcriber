@@ -138,3 +138,67 @@ Status: **OPEN**. The physical consolidation implementation and locked Windows a
 No additional renderer change is indicated by the accepted Windows evidence. Do not rerun successful full-artifact parity solely for closure. Keep historical files, original image, backup archives, legacy compatibility paths and isolated qualification resources until recovery evidence is sealed. The old Heavy repository remains available. C.1 is not production migration approval.
 
 C.2 should establish the secure server-hosted Workbench and hardware-neutral execution/enrichment boundaries, retaining CPU-only operation and optional GPU acceleration. C.3 handles orchestration, worker and publication contracts. C.4 must qualify generic installations, upgrades and rollback before any retirement of Heavy; independent Docker archive load, source-connected recovery, historical candidate handling and physical playback must be covered by the applicable release qualification. C.5 multi-worker distribution is optional. No application defaults may encode the qualification machines or their private deployment configuration. Do not claim support for untested GPU vendors, ARM64, all NAS devices or arbitrary OS versions.
+
+
+## C.1D.8A/C: Restoration and native CI evidence (2026-12-04)
+
+PR #104 merged at `1c2a42061fc299d29791bb810f9496e1166895b8`. The tree comparison against the locked qualification revision f1fee11 shows only this architecture document changed.
+
+- C.1D.8A (C.1D.6B): HISTORICAL_WORKBENCH_RESTORE_PASS. Operator reported exact restored inventory and file hashes: 10105 files, 31 directories, 372828028 bytes. Restored notation and transcript integrity passed. Actual offline Workbench HTTP server returned all five static assets and all three retained visual review artifacts, with 710 verified PNG responses and six narration detail samples. Host/origin rejection checks passed. Original archive and restored workspace remained unchanged; no GPU model loaded or publication performed. Historical Windows ACL restoration, live source authentication and browser interaction were not tested. Retain the private restoration for recovery evidence. This closes the previously blocked offline Workbench restoration gate.
+- C.1D.8C (C.1D.7C.1): NATIVE_CI_PASS. Workbench, STEM and renderer selectors all returned exit code zero on the Windows workstation. STEM: five checks passed, 8.67 s. Renderer: six checks passed, 13.61 s, including npm ci (31 packages), three renderer policy tests and five real SVG/PNG smoke expressions. Python 3.12.10 and Node v24.11.0. The aggregate report does not include the actual local HEAD or the Workbench detailed log; these are operator-reported suite results, not independently revision-attested results. Earlier locked production CI on the server and hosted CI are separately recorded above. Do not report a single-host full aggregate pass.
+- Server checkout remediation: GIT_REPAIR_PASS at 1c2a420, clean tracked tree. The same imported CRLF batch blob had prevented ordinary restore/reset from leaving a clean checkout at 7028251. The repair temporarily disabled text conversion only for that path, preserved local files and attributes, fast-forwarded without overwriting ignored files, then restored the normal policy. No additional tracked source fix was necessary. The operator retained the private repair backup.
+
+## C.1D.8D/8D.1: Linux renderer qualification and discrepancy isolation
+
+The original exact cross-platform byte-parity criterion **failed** (LINUX_RENDERER_PARITY_FAIL), not because of an observed visual difference. The disposable Linux AMD64 production image was built at exact revision f1fee11 and ran offline, read-only, UID/GID 10001, without production mounts. All six dimensions matched Windows, repeated Linux output was byte-identical, five-expression smoke passed, and lock/worker provenance matched; zero of six final PNG hashes matched Windows. Do not relabel this original test PASS.
+
+The follow-up RENDERER_FORENSICS_PASS compared the production rendering path with instrumented intermediate stages on the two hosts. All six Windows historical PNG references were reproduced. Both environments reproduced their own production output exactly on repeat. A separate normalization test passed the exact Linux intermediate PNG bytes to the Windows production normalizer and compared with Linux's normalized output. Results:
+
+| Stage | Exact matches / six |
+| --- | ---: |
+| MathJax raw SVG bytes | 6 |
+| Validated and recolored SVG bytes | 6 |
+| Resvg intermediate PNG bytes | 6 |
+| Resvg decoded RGBA and dimensions | 6 |
+| Final normalized PNG bytes | 0 |
+| Final normalized RGBA and dimensions | 6 |
+| Identical-input normalization PNG bytes | 0 |
+| Identical-input normalization RGBA and dimensions | 6 |
+
+| Synthetic expression | Dimensions | RGBA pixels compared | Differing pixels | Windows PNG bytes | Linux PNG bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| E=mc^{2} | 123 x 27 | 3321 | 0 | 1446 | 1571 |
+| fraction 1/2 | 25 x 38 | 950 | 0 | 465 | 486 |
+| integral x^{2}, 0 to 1 | 109 x 43 | 4687 | 0 | 1764 | 1935 |
+| square root of 5 | 43 x 33 | 1419 | 0 | 718 | 761 |
+| x^{2}=1 | 90 x 27 | 2430 | 0 | 869 | 925 |
+| x^{2}=1+2+3+4 | 256 x 29 | 7424 | 0 | 2064 | 2267 |
+| Total | | 20231 | 0 | 7326 | 7945 |
+
+Maximum difference in any decoded RGBA channel: zero. Linux serialized PNGs totaled 8.45% more bytes in this small synthetic sample; no general storage or performance inference. Both runs used MathJax 4.1.3, Resvg 2.6.2 and Pillow 13.0.0 with identical committed notation lock and worker bytes. Windows Python 3.12.10, Node v24.11.0, Pillow zlib reported 1.3.1.zlib-ng; Linux Python 3.12.16, Node v24.23.0, Pillow zlib reported 1.3.1. Both reported Pillow zlib-ng 2.3.3 and Python zlib runtime 1.3.1. These are reported library features, not a complete native binary or compressor identity. The identical-input experiment isolates the observed divergence to final normalization/encoding; the native compression implementation is a plausible explanation, but the exact compressor routine has not been isolated. No production source changed. The missing Tk library warning concerns an unused GUI feature, and the Docker warning concerns a non-secret Hugging Face configuration flag. Neither invalidates these results.
+
+## C.1D.8D.2: Revised renderer qualification contract
+
+**Decision proposed for maintainer acceptance by merging this document:** replace cross-platform serialized PNG equality as a visual-compatibility gate with exact decoded RGBA equality, while retaining exact serialized integrity and environment-local repeatability. This is an explicit revision of the qualification requirement based on the controlled investigation, not retroactive passage of the original test.
+
+1. **Serialized integrity:** actual bytes, lengths and SHA-256 digests remain authoritative for PNGs and complete artifacts. Different encodings have different identities. Preserve strict existing admission, source binding, validation, deduplication, historical provenance and publication checks. A pixel match never authorizes replacing bytes under an existing digest, skipping validation, treating distinct artifacts as interchangeable, or accepting stale provenance.
+2. **Environment-local repeatability:** the same inputs, renderer policy and qualified runtime must reproduce exact serialized bytes. Require repeated production-path renders, valid bounded PNGs and smoke checks. Windows must still reproduce its historical byte references when qualifying the unchanged Windows environment; never reconstruct or rewrite historical stored artifacts merely to satisfy a new runtime.
+3. **Cross-platform visual equivalence:** the six reference expressions must match exact dimensions and all decoded RGBA bytes (including RGB beneath fully transparent pixels), with zero differing pixels and zero maximum channel difference. No perceptual threshold, lossy tolerance or dimension-only pass. Use bounded validated PNGs and compare actual production-path output, not screenshots or substitute encoders. Record raw SVG, sanitized SVG, intermediate PNG/RGBA, final PNG/RGBA and identical-input normalization comparisons when diagnosing a discrepancy. In this qualification, all SVG and intermediate PNG bytes also matched. Preserve those measurements; any future divergence at an earlier stage requires investigation, even if final pixels match.
+4. **Environment evidence:** record actual source revision, platform/architecture, image identity where relevant, Python/Node/Pillow versions, native compression feature reports, dependency lock and worker hashes, repeat results, final byte hashes and decoded pixel comparisons. The current renderer identity (policy, lock SHA and worker SHA) does not fully identify the native runtime or guarantee cross-platform byte reproducibility. Do not present it as such.
+5. **Scope and future design:** keep existing renderer implementation and mandatory dependencies unchanged. No custom encoder, required Docker on Windows, forced native compressor replacement or change to artifact schemas in C.1. C.2 should design explicit runtime provenance/qualification boundaries before C.3 permits heterogeneous workers to publish directly; do not assume equal policy/lock/worker hashes imply equal serialized output. If a later protocol requires globally canonical bytes or stable semantic deduplication, define and qualify that separately with versioned migration, not by weakening byte integrity. This six-expression Windows x64/Linux AMD64 evidence does not establish exhaustive notation parity, cross-platform retained-corpus or EPUB equivalence, other architectures, semantic accuracy or playback qualification.
+
+Under this revised visual contract, the supplied physical results meet all six reference image equivalence requirements with exact decoded RGBA, local repeatability and smoke checks. Record **CROSS_PLATFORM_VISUAL_EQUIVALENCE_PASS**, with serialized cross-platform byte parity explicitly **NOT ACHIEVED**. The proposed contract becomes accepted upon maintainer approval; no production runtime or validator changes accompany it.
+
+## Current C.1 closure ledger (supersedes earlier open-gate status)
+
+| Gate | Current evidence status |
+| --- | --- |
+| C.1D.6B / 8A offline historical Workbench restoration | PASS |
+| C.1D.6D / 8B reciprocal off-host backups | OPEN: no operator result received |
+| C.1D.7C.1 / 8C native CI | Operator-reported PASS, exact local revision omitted |
+| C.1D.7C.3 / 8D original Linux byte parity | FAIL retained in evidence |
+| C.1D.8D.1 renderer forensics | PASS |
+| C.1D.8D.2 revised visual qualification | PASS evidence; contract proposed for maintainer acceptance |
+| C.1D.8E final seal | OPEN |
+
+The reciprocal backup gate still requires verified destination digests and permissions, or an explicit maintainer deferral with risk and owner. Record the local native CI revision if available; do not invent it. C.1 is not sealed by this PR. Independent image load, source-connected recovery, historical candidate handling and physical playback remain applicable release qualifications. Preserve the original artifacts, backup copies and legacy paths. No production cutover or Heavy retirement is authorized.
