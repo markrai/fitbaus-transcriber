@@ -8,7 +8,7 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, tokenize_explicit, trig_token
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v18"
+NARRATION_NOTATION_VERSION = "explicit-narration-v19"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -233,7 +233,23 @@ def named_symbol_context(source, tokens, first, last):
     return named.value.lower() in UNAMBIGUOUS_NAMES
 
 
-def fraction_context(source, run):
+FRACTION_MATH_CONTEXT = re.compile(
+    r"\b(?:angles?|triangles?|radius|radii|diameters?|circumference|hypotenuse|areas?|volumes?|"
+    r"ratios?|proportions?|reciprocal|sine|cosine|tangent|focal distance|horizontal position|"
+    r"vertical position|factor of|numerator|denominator|equations?|coefficients?|average|length)\b",
+    re.IGNORECASE,
+)
+FRACTION_COUNT_PREFIX = re.compile(
+    r"\b(?:consists? of|made up of|divided into|split into|cut into|broken into|separated into)\s*$",
+    re.IGNORECASE,
+)
+FRACTION_COMPARISON = re.compile(r"^\s+(?:is|are|was|were)\s+too\s+(?:small|large|big|high|low)\b",
+                                 re.IGNORECASE)
+FRACTION_RESTATEMENT = re.compile(r"^\s*(?:and|so|thus|therefore|in other words|that is)\b",
+                                  re.IGNORECASE)
+
+
+def fraction_context(source, run, preceding_context=""):
     if not any(t.kind is Kind.FRACTION for t in run):
         return True
     if any(t.kind in (Kind.RELATION, Kind.SYMBOL, Kind.FUNCTION, Kind.EXPONENT,
@@ -242,7 +258,22 @@ def fraction_context(source, run):
     if sum(t.kind in (Kind.NUMBER, Kind.FRACTION) for t in run) > 1:
         return True
     prefix = source[max(0, run[0].start - 60):run[0].start].lower()
-    return re.search(r"\b(?:fraction|ratio)\s*$", prefix) is not None
+    if re.search(r"\b(?:fraction|ratio)\s*$", prefix):
+        return True
+    if len(run) != 1 or run[0].kind is not Kind.FRACTION:
+        return False
+    fraction = run[0]
+    numerator, denominator = map(int, fraction.value.split("/"))
+    if numerator == denominator:
+        return False
+    left = re.split(r"[.!?;…]", source[max(0, fraction.start - 120):fraction.start])[-1]
+    right = re.split(r"[.!?;…]", source[fraction.end:fraction.end + 120])[0]
+    if FRACTION_COUNT_PREFIX.search(left):
+        return False
+    if FRACTION_MATH_CONTEXT.search(left + " " + right) or FRACTION_COMPARISON.match(right):
+        return True
+    return (bool(FRACTION_RESTATEMENT.match(left))
+            and bool(FRACTION_MATH_CONTEXT.search(preceding_context[-120:])))
 
 
 def degree_context(source, run):
@@ -298,7 +329,7 @@ def incomplete_boundary(source, tokens, first, last):
     return False
 
 
-def recognize_narration(source: str) -> tuple[NarrationNotation, ...]:
+def recognize_narration(source: str, *, preceding_context="") -> tuple[NarrationNotation, ...]:
     if not isinstance(source, str) or len(source) > MAX_SOURCE_CHARS:
         raise ValueError("Invalid notation narration source")
     tokens = significant(source)
@@ -339,7 +370,7 @@ def recognize_narration(source: str) -> tuple[NarrationNotation, ...]:
                 and not prose_collision(run, before, after)):
             candidate = source[start:end]
             result = recognize_explicit(candidate)
-            if (result is not None and degree_context(source, run) and fraction_context(source, run)
+            if (result is not None and degree_context(source, run) and fraction_context(source, run, preceding_context)
                     and (result.rule != NAMED_SYMBOL_RULE
                                        or named_symbol_context(source, tokens, first, last))):
                 try:
@@ -430,7 +461,7 @@ def project(match, cues, positions, first):
     return CueNotation(match.latex, match.rule, tuple(spans))
 
 
-def recognize_run(cues, first):
+def recognize_run(cues, first, preceding_cue=None):
     if len(cues) > MAX_JOIN_CUES:
         return ()
     if len(cues) > 1:
@@ -443,8 +474,13 @@ def recognize_run(cues, first):
     source, positions = join_source(cues)
     if len(source) > MAX_JOIN_CHARS:
         return ()
+    context = ""
+    if (preceding_cue is not None
+            and 0 <= cues[0].start_ms - preceding_cue.end_ms <= MAX_GAP_MS
+            and not preceding_cue.text.rstrip().endswith(SENTENCE_END)):
+        context = preceding_cue.text
     return tuple(project(match, cues, positions, first)
-                 for match in recognize_narration(source))
+                 for match in recognize_narration(source, preceding_context=context))
 
 
 def incomplete_following_cue(match, cue, next_cue):
@@ -498,15 +534,6 @@ def recognize_window(window: TranscriptWindow, following_window=None, preceding_
     if type(window) is not TranscriptWindow or any(type(cue) is not Cue for cue in window.cues):
         raise ValueError("Expected a validated transcript window")
     window = TranscriptWindow(window.identity, window.start_ms, window.end_ms, window.cues)
-    tokens = tuple(significant(cue.text) for cue in window.cues)
-    matches = []
-    first = 0
-    for index in range(1, len(window.cues) + 1):
-        if index < len(window.cues) and linked(window.cues[index - 1], window.cues[index],
-                                                tokens[index - 1], tokens[index]):
-            continue
-        matches.extend(recognize_run(window.cues[first:index], first))
-        first = index
     following_cue = None
     if (type(following_window) is TranscriptWindow and following_window.identity == window.identity
             and following_window.start_ms == window.end_ms and following_window.cues
@@ -517,6 +544,16 @@ def recognize_window(window: TranscriptWindow, following_window=None, preceding_
             and preceding_window.end_ms == window.start_ms and preceding_window.cues
             and type(preceding_window.cues[-1]) is Cue):
         preceding_cue = preceding_window.cues[-1]
+    tokens = tuple(significant(cue.text) for cue in window.cues)
+    matches = []
+    first = 0
+    for index in range(1, len(window.cues) + 1):
+        if index < len(window.cues) and linked(window.cues[index - 1], window.cues[index],
+                                                tokens[index - 1], tokens[index]):
+            continue
+        neighbor = window.cues[first - 1] if first else preceding_cue
+        matches.extend(recognize_run(window.cues[first:index], first, neighbor))
+        first = index
     complete = []
     for match in matches:
         index = match.spans[-1].cue_index
