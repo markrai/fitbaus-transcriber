@@ -19,6 +19,29 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_bounded_trigonometric_quotients_and_nested_radicals(self):
+        for source, latex in (
+            ("sine capital X divided by sine capital Y equals p over lowercase q",
+             r"\frac{\sin\left(X\right)}{\sin\left(Y\right)}=\frac{p}{q}"),
+            ("cosine of u divided by sine of v",
+             r"\frac{\cos\left(u\right)}{\sin\left(v\right)}"),
+            ("cosine square root of z", r"\cos\left(\sqrt{z}\right)"),
+            ("d of cosine square root of z", r"d\left(\cos\left(\sqrt{z}\right)\right)"),
+        ):
+            with self.subTest(source=source):
+                result = recognize_explicit(source)
+                self.assertIsNotNone(result)
+                self.assertEqual(result.source_text, source)
+                self.assertEqual(result.latex(), latex)
+                validate(result.tree, source)
+        for source in ("sine x divided by y", "sine x over sine y",
+                       "sine x divided by sine y plus z",
+                       "sine x divided by sine y times z",
+                       "cosine square root of x plus y", "cosine square root",
+                       "cosine square root of x squared"):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+
     def test_numeric_ordinal_denominators(self):
         for source, latex in (
             ("1 3rd plus 1 6th equals 1 half", r"\frac{1}{3}+\frac{1}{6}=\frac{1}{2}"),

@@ -56,6 +56,18 @@ class NarrationNotationTests(unittest.TestCase):
         self.assertEqual(text[first.end:second.start], ", and then ")
         self.assertEqual(text[second.end:], ". The result is unchanged.")
 
+    def test_trig_quotient_and_nested_radical_narration(self):
+        phrase = "sine capital X divided by sine capital Y equals p over lowercase q"
+        self.assertEqual(self.pairs("We obtain " + phrase + "."),
+                         [(phrase, r"\frac{\sin\left(X\right)}{\sin\left(Y\right)}=\frac{p}{q}")])
+        self.assertEqual(self.pairs("Consider cosine square root of z."),
+                         [("cosine square root of z", r"\cos\left(\sqrt{z}\right)")])
+        for source in ("We need sine x divided by sine y plus z.",
+                       "The cosine square root of x plus y is unclear.",
+                       "The cosine square root of the problem is unclear."):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
     def test_numeric_ordinal_fraction_equations_and_prose(self):
         phrase = "1 3rd plus 1 6th equals 1 half"
         self.assertEqual(self.pairs("The result is " + phrase + "."),
@@ -421,6 +433,16 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_trigonometric_quotient_across_cues(self):
+        matches = self.matches("Sine capital X divided by sine capital Y",
+                               "equals p over lowercase q.")
+        self.assertEqual([m.latex for m in matches],
+                         [r"\frac{\sin\left(X\right)}{\sin\left(Y\right)}=\frac{p}{q}"])
+        self.assertEqual([s.source_text for s in matches[0].spans],
+                         ["Sine capital X divided by sine capital Y", "equals p over lowercase q"])
+        self.assertEqual(self.matches("Sine capital X divided by sine capital Y",
+                                      "equals p over lowercase q.", gap=MAX_GAP_MS + 1), ())
 
     def test_numeric_ordinal_denominator_across_cues(self):
         matches = self.matches("The result is 1", "3rd plus 1 6th equals 1 half.")
