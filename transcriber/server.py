@@ -47,6 +47,10 @@ class Service(ThreadingHTTPServer):
 
     def __init__(self, address, config, runner=None, model_available=None):
         self.config = config
+        self.workbench = None
+        if config.workbench is not None:
+            from .workbench.hosted import HostedWorkbench
+            self.workbench = HostedWorkbench(config.workbench, config.source)
         self.pairing = Pairing(config.data_dir)
         self.source = Audiobookshelf(config.source) if config.source else None
         self.slots = threading.BoundedSemaphore(8)
@@ -243,6 +247,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(503, {"error": "pairing_storage_error"})
 
     def do_GET(self):
+        if self.path == "/workbench" or self.path.startswith("/workbench/"):
+            if self.server.workbench is None:
+                return self._json(404, {"error": "not_found"})
+            return self.server.workbench.handle(self, "GET")
         if self.path == "/healthz":
             return self._json(200, {"status": "alive"})
         if self.path == "/readyz":
@@ -455,6 +463,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(503, {"error": "download_unavailable"})
 
     def do_POST(self):
+        if self.path == "/workbench" or self.path.startswith("/workbench/"):
+            if self.server.workbench is None:
+                return self._json(404, {"error": "not_found"})
+            return self.server.workbench.handle(self, "POST")
         match = re.fullmatch(r"/v1/models/(base|small)/qualify", self.path)
         if match:
             if not self._authorized() or (self._operator_authorized() and self.client_address[0] not in ("127.0.0.1", "::1")):
@@ -538,6 +550,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._job_error(error)
 
     def do_DELETE(self):
+        if self.path == "/workbench" or self.path.startswith("/workbench/"):
+            if self.server.workbench is None:
+                return self._json(404, {"error": "not_found"})
+            return self.server.workbench.handle(self, "DELETE")
         if not self._authorized():
             return self._json(401, {"error": "unauthorized"})
         match = re.fullmatch(r"/v1/jobs/([0-9a-f]{64})", self.path)

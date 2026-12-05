@@ -278,7 +278,11 @@ python -m unittest discover -s tests -v
 
 ## Roadmap
 
-See the [canonical roadmap](docs/ROADMAP.md) and [documentation index](docs/README.md). The planned consolidation brings the GPU Workbench into this repository while keeping lightweight CPU installations first-class. The current separate Heavy Transcriber remains supported during the transition.
+See the [canonical roadmap](docs/ROADMAP.md) and [documentation index](docs/README.md). The GPU Workbench is now in this repository; lightweight CPU installations remain first-class. The separate Heavy Transcriber remains supported during the transition.
+
+### Server-hosted Workbench (opt-in)
+
+The integrated browser Workbench currently exposes an authorized audiobook catalog, covers and companion metadata. It does not yet run jobs, inspect EPUB contents, review retained artifacts or publish. The existing native GPU Workbench remains available with its unchanged execution and SSH workflow. See [hosted Workbench setup and security boundaries](docs/architecture/WORKBENCH.md).
 
 No cloud service or FitBaus installation is required by the transcriber itself. Ordinary playback remains independent of transcription.
 

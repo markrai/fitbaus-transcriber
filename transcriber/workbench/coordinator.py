@@ -175,15 +175,20 @@ class Library:
             return json.loads(data)
         return self.authorized(fetch)
 
-    def books(self):
+    def books(self, *, max_pages=None, max_books=None, deadline=None):
         from transcriber.enrichment.companions import FORMATS
 
         result = {}
+        pages = 0
         for library in self.get_json("/api/libraries")["libraries"]:
             if library.get("mediaType") != "book":
                 continue
             library_id = identifier(library["id"])
             for page in range(1000):
+                if ((max_pages is not None and pages >= max_pages)
+                        or (deadline is not None and time.monotonic() >= deadline)):
+                    raise SourceError("size_limit")
+                pages += 1
                 data = self.get_json(f"/api/libraries/{library_id}/items?limit=100&page={page}&minified=1")
                 rows = data["results"]
                 if not isinstance(rows, list) or len(rows) > 100:
@@ -208,6 +213,8 @@ class Library:
                                        "ebook_format": ebook_format if ebook_format in FORMATS else None,
                                        "author": str(meta.get("authorName") or "")[:200],
                                        "duration": media.get("duration") or 0}
+                if max_books is not None and len(result) > max_books:
+                    raise SourceError("size_limit")
                 if len(rows) < 100 or (page + 1) * 100 >= data.get("total", float("inf")):
                     break
             else:
