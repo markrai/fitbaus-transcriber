@@ -56,6 +56,34 @@ class NarrationNotationTests(unittest.TestCase):
         self.assertEqual(text[first.end:second.start], ", and then ")
         self.assertEqual(text[second.end:], ". The result is unchanged.")
 
+    def test_standalone_fractions_in_mathematical_context(self):
+        for source, spoken, latex in (
+            ("The angle measures one-fourth.", "one-fourth", r"\frac{1}{4}"),
+            ("The ratio becomes exactly one-third.", "one-third", r"\frac{1}{3}"),
+            ("The length is one-half.", "one-half", r"\frac{1}{2}"),
+            ("The volume is roughly one-third the height times the area.", "one-third", r"\frac{1}{3}"),
+            ("7 fifths is too small.", "7 fifths", r"\frac{7}{5}"),
+            ("10 sevenths is too large.", "10 sevenths", r"\frac{10}{7}"),
+            ("The focal distance is 1-fourth.", "1-fourth", r"\frac{1}{4}"),
+            ("The ratio is three halves.", "three halves", r"\frac{3}{2}"),
+        ):
+            with self.subTest(source=source):
+                self.assertIn((spoken, latex), self.pairs(source))
+
+    def test_standalone_fraction_prose_and_counting_stay_unannotated(self):
+        for source in (
+            "One half of the audience left.",
+            "Three quarters of the book remained.",
+            "We spent one-third of the budget.",
+            "The triangle consists of two halves.",
+            "The area was divided into three thirds.",
+            "The radius is long. One-third of the guests stayed.",
+            "The angle was measured. She took one-third.",
+            "She said one-third.",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
     def test_functions_fractions_and_noncanonical_equations(self):
         self.assertEqual(self.pairs("Take the square root of x, followed by y divided by z."),
                          [("square root of x", r"\sqrt{x}"), ("y divided by z", r"\frac{y}{z}")])
@@ -374,6 +402,28 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_standalone_fraction_restatement_needs_adjacent_context(self):
+        matches = self.matches("The angles of the triangle are equal,",
+                               "in other words, one-third.")
+        self.assertEqual([m.latex for m in matches], [r"\frac{1}{3}"])
+        self.assertEqual(matches[0].spans[0].cue_index, 1)
+        self.assertEqual(self.matches("The angles of the triangle are equal.",
+                                      "in other words, one-third."), ())
+        self.assertEqual(self.matches("The angles of the triangle are equal,",
+                                      "in other words, one-third.", gap=MAX_GAP_MS + 1), ())
+        self.assertEqual(self.matches("The guests left early,",
+                                      "in other words, one-third."), ())
+
+    def test_standalone_fraction_restatement_across_window_boundary(self):
+        prior = TranscriptWindow(self.identity, 0, 300000,
+                                 (Cue(298000, 299900, "The angles of the triangle are equal,"),))
+        current = TranscriptWindow(self.identity, 300000, 600000,
+                                   (Cue(300000, 302000, "in other words, one-third."),))
+        self.assertEqual(recognize_window(current).matches, ())
+        matches = recognize_window(current, preceding_window=prior).matches
+        self.assertEqual([m.latex for m in matches], [r"\frac{1}{3}"])
+        self.assertEqual(matches[0].spans[0].source_text, "one-third")
 
     def test_split_integral_marker_does_not_swallow_preceding_equations(self):
         matches = self.matches(
