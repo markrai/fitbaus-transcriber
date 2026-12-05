@@ -411,6 +411,20 @@ class _Parser:
         start = self.position
         with self.nested():
             left = self.quantity_term()
+            if (type(left) is Number and self.is_token(Kind.OPERATOR, "*")
+                    and self.peek().form is Form.SPOKEN
+                    and self.position + 1 < len(self.tokens)
+                    and self.tokens[self.position + 1].kind is Kind.FUNCTION
+                    and self.tokens[self.position + 1].value in ("sqrt", "cbrt")):
+                self.take()
+                right = self.atom()
+                if (type(right) is Call and type(right.argument) in (Number, Symbol)
+                        and self.boundary()):
+                    operand = Binary(span(left, right), BinaryOp.MULTIPLY, left, right)
+                    end = self.take().end if self.is_token(Kind.SCOPE, "end_quantity") else operand.span.end
+                    return Group(Span(opening.start, end), operand)
+                self.position = start
+                left = self.quantity_term()
             if self.is_token(Kind.OPERATOR) and self.peek().value in ("+", "-") and self.peek().form is Form.SPOKEN:
                 op = self.take()
                 right = self.quantity_term() if type(left) is Power else self.scalar()

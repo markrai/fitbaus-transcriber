@@ -346,9 +346,20 @@ def validate(tree: Tree, source: str) -> Validation:
                                      and all(type(term.base) is Symbol and type(term.exponent) is Number
                                              and term.exponent.value in ("2", "3")
                                              for term in (node.operand.left, node.operand.right))))
+            radical_product = (span.start < operand_span.start and operand_span.end == span.end
+                               and re.fullmatch(r"(?:the\s+)?quantity(?:\s+of)?", prefix) is not None
+                               and type(node.operand) is Binary
+                               and node.operand.op is BinaryOp.MULTIPLY
+                               and type(node.operand.left) is Number
+                               and type(node.operand.right) is Call
+                               and node.operand.right.function in (Function.SQRT, Function.CBRT)
+                               and type(node.operand.right.argument) in (Number, Symbol)
+                               and re.fullmatch(r"\s+times\s+", source[node.operand.left.span.end:
+                                                                          node.operand.right.span.start],
+                                                re.IGNORECASE) is not None)
             spoken_power = (span.start == operand_span.start and operand_span.end < span.end
                             and suffix == "power" and type(node.operand) in (Number, Fraction, Symbol, Binary))
-            if not (ordinary or spoken_quantity or spoken_power):
+            if not (ordinary or spoken_quantity or spoken_power or radical_product):
                 raise ValueError("Invalid group span")
         elif kind in (Factorial, Postfix):
             if children[0].span.start != span.start or not children[0].span.end < span.end:

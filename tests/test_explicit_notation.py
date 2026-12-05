@@ -19,6 +19,33 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_compact_fraction_products_and_radical_denominators(self):
+        for source, latex in (
+            ("one-half ab equals z", r"\frac{1}{2}ab=z"),
+            ("three-fourths xy equals z", r"\frac{3}{4}xy=z"),
+            ("d of the square root of z equals dz over the quantity of 2 times the square root of z",
+             r"d\left(\sqrt{z}\right)=\frac{dz}{2\times\sqrt{z}}"),
+            ("x divided by the quantity of 3 times the cube root of z",
+             r"\frac{x}{3\times\sqrt[3]{z}}"),
+            ("x divided by the quantity of 3 times the square root of z end quantity",
+             r"\frac{x}{3\times\sqrt{z}}"),
+        ):
+            with self.subTest(source=source):
+                result = recognize_explicit(source)
+                self.assertIsNotNone(result)
+                self.assertEqual(result.source_text, source)
+                self.assertEqual(result.latex(), latex)
+                validate(result.tree, source)
+        for source in (
+            "one-half kg equals z", "one-half ab",
+            "d of the square root of z plus y",
+            "x divided by the quantity of 3 times the square root of z plus y",
+            "x divided by the quantity of 3 times the square root of z squared",
+            "x divided by the quantity of 3 times the square root of the problem",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+
     def test_bounded_trigonometric_quotients_and_nested_radicals(self):
         for source, latex in (
             ("sine capital X divided by sine capital Y equals p over lowercase q",
