@@ -71,6 +71,29 @@ class ExpressionTests(unittest.TestCase):
         tree = Binary(Span(0, 2), BinaryOp.MULTIPLY, Number(Span(0, 1), "3"), Symbol(Span(1, 2), "x"))
         self.assertEqual(validate(tree, "3x").nodes, 3)
 
+    def test_implicit_radical_product_quantity_span(self):
+        for operator, function, prefix, accepted in (
+            ("times", Function.SQRT, "quantity of ", True),
+            ("times", Function.CBRT, "the quantity of ", True),
+            ("times", Function.SIN, "quantity of ", False),
+            ("over", Function.SQRT, "quantity of ", False),
+            ("times", Function.SQRT, "description of ", False),
+        ):
+            with self.subTest(operator=operator, function=function, prefix=prefix):
+                name = {Function.SQRT: "square root of ", Function.CBRT: "cube root of ",
+                        Function.SIN: "sine of "}[function]
+                source = prefix + "2 " + operator + " " + name + "z"
+                left = Number(Span(len(prefix), len(prefix) + 1), "2")
+                right = Call(Span(len(prefix) + len(operator) + 3, len(source)), function,
+                             Symbol(Span(len(source) - 1, len(source)), "z"))
+                operand = Binary(Span(left.span.start, right.span.end), BinaryOp.MULTIPLY, left, right)
+                tree = Group(Span(0, len(source)), operand)
+                if accepted:
+                    self.assertEqual(validate(tree, source).nodes, 5)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Invalid group span"):
+                        validate(tree, source)
+
     def test_invalid_payloads_and_types(self):
         for node in (
             Number(Span(0, 1), "NaN"), Number(Span(0, 1), "-1"),
