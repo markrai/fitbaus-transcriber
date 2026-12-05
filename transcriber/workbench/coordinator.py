@@ -1,6 +1,7 @@
 from pathlib import Path
 import hashlib
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -209,10 +210,13 @@ class Library:
                         ebook_format = ebook.get("ebookFormat") or (
                             metadata.get("ext") if isinstance(metadata, dict) else None)
                     ebook_format = ebook_format.lower().removeprefix(".") if isinstance(ebook_format, str) else None
+                    duration = media.get("duration")
+                    if type(duration) not in (int, float) or not 0 <= duration <= 2**53 - 1 or not math.isfinite(duration):
+                        duration = 0
                     result[item_id] = {"id": item_id, "title": str(meta.get("title") or item_id)[:300],
                                        "ebook_format": ebook_format if ebook_format in FORMATS else None,
                                        "author": str(meta.get("authorName") or "")[:200],
-                                       "duration": media.get("duration") or 0}
+                                       "duration": duration}
                 if max_books is not None and len(result) > max_books:
                     raise SourceError("size_limit")
                 if len(rows) < 100 or (page + 1) * 100 >= data.get("total", float("inf")):

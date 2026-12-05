@@ -36,7 +36,13 @@ class HostedConfig:
                 or (url.port is not None and not 1 <= url.port <= 65535)
                 or origin != url.scheme + "://" + url.netloc):
             raise ValueError("Invalid Workbench origin; use an exact scheme and host, without a path")
-        if url.scheme == "http" and url.hostname not in ("127.0.0.1", "::1", "localhost"):
+        hostname = url.hostname
+        authority = f"[{hostname}]" if ":" in hostname else hostname
+        if url.port is not None and url.port != (443 if url.scheme == "https" else 80):
+            authority += f":{url.port}"
+        if url.netloc != authority:
+            raise ValueError("Use the canonical browser origin without a default port")
+        if url.scheme == "http" and hostname not in ("127.0.0.1", "::1", "localhost"):
             raise ValueError("Non-loopback Workbench access requires HTTPS")
         address = ipaddress.ip_address(peer or "127.0.0.1")
         if address.is_unspecified or address.is_multicast:

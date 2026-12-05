@@ -9,6 +9,7 @@ let companionRequest = 0;
 let companionBusy = false;
 let companionCache = new Map();
 let renderedHints = new Map();
+let renderedCovers = new Map();
 let visibleBooks = new Set();
 let observer = null;
 let visibleWorker = false;
@@ -55,11 +56,30 @@ async function scanVisibleBooks() {
     visibleWorker = true;
     try {
         while (!running) {
-            const id = [...visibleBooks].find(key => !companionCache.has(key));
-            if (!id) break;
-            try {
-                await lookupCompanions(id);
-            } catch {}
+            if (hosted) {
+                const cover = [...visibleBooks].map(id => renderedCovers.get(id)).find(image => image?.dataset.url);
+                if (!cover) break;
+                const url = cover.dataset.url;
+                delete cover.dataset.url;
+                await new Promise(resolve => {
+                    const finish = () => {
+                        clearTimeout(timer);
+                        cover.onload = null;
+                        cover.onerror = null;
+                        resolve();
+                    };
+                    const timer = setTimeout(finish, 20000);
+                    cover.onload = finish;
+                    cover.onerror = finish;
+                    cover.src = url;
+                });
+            } else {
+                const id = [...visibleBooks].find(key => !companionCache.has(key));
+                if (!id) break;
+                try {
+                    await lookupCompanions(id);
+                } catch {}
+            }
         }
     } finally {
         visibleWorker = false;
@@ -69,7 +89,13 @@ async function scanVisibleBooks() {
 function observeBooks(rows) {
     observer?.disconnect();
     visibleBooks = new Set();
-    if (hosted || typeof IntersectionObserver !== "function") return;
+    if (typeof IntersectionObserver !== "function") {
+        if (hosted) {
+            visibleBooks = new Set(rows.slice(0, 20).map(row => row.dataset.bookId));
+            scanVisibleBooks();
+        }
+        return;
+    }
     observer = new IntersectionObserver(entries => {
         for (const entry of entries) {
             const id = entry.target.dataset.bookId;
@@ -123,6 +149,7 @@ function renderBooks() {
     const rows = books.filter(book => (book.title + " " + book.author).toLowerCase().includes(query));
     const fragment = document.createDocumentFragment();
     renderedHints = new Map();
+    renderedCovers = new Map();
     const observed = [];
     for (const book of rows) {
         const row = element("label", undefined, "book");
@@ -141,9 +168,15 @@ function renderBooks() {
             discoverSelected();
         });
         const cover = element("img");
-        cover.src = endpoint("/api/cover/" + encodeURIComponent(book.id));
+        const coverUrl = endpoint("/api/cover/" + encodeURIComponent(book.id));
         cover.alt = "";
-        cover.loading = "lazy";
+        if (hosted) {
+            cover.dataset.url = coverUrl;
+            renderedCovers.set(book.id, cover);
+        } else {
+            cover.src = coverUrl;
+            cover.loading = "lazy";
+        }
         const meta = element("span", undefined, "book-meta");
         meta.append(element("span", book.title, "book-title"),
                     element("span", [book.author, duration(book.duration)].filter(Boolean).join(" · "), "book-info"));
@@ -357,9 +390,6 @@ if (hosted) {
     $("brand").textContent = "FITBAUS / TRANSCRIBER";
     $("title").textContent = "Workbench";
     $("description").textContent = "Browse your authorized audiobook library and companion ebooks. Hosted transcription and enrichment controls will follow.";
-    for (const id of ["review-link", "execution-details", "execution-actions", "enrichment-option", "batch-section"]) {
-        $(id).style.display = "none";
-    }
     $("footer").textContent = "Server-hosted library preview. No transcription, publication or artifact changes are performed.";
     $("logout").hidden = false;
     $("logout").addEventListener("click", async () => {

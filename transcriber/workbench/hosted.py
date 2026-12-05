@@ -49,7 +49,7 @@ class HostedWorkbench:
         self.session = None
         self.assets = {route: (kind, (WEB / name).read_bytes())
                        for route, (name, kind) in ASSETS.items()}
-        self.index = (WEB / "index.html").read_bytes()
+        self.index = (WEB / "index.html").read_bytes().replace(b"<body>", b'<body class="hosted">', 1)
 
     def _send(self, handler, status, body=b"", kind="application/json; charset=utf-8", headers=()):
         handler.send_response(status)
@@ -121,9 +121,11 @@ class HostedWorkbench:
         with self.lock:
             while self.attempts and self.attempts[0] <= now - LOGIN_WINDOW:
                 self.attempts.popleft()
-            if len(self.attempts) >= LOGIN_LIMIT:
-                return self._error(handler, 429, "Too many login attempts; retry later")
-            self.attempts.append(now)
+            limited = len(self.attempts) >= LOGIN_LIMIT
+            if not limited:
+                self.attempts.append(now)
+        if limited:
+            return self._error(handler, 429, "Too many login attempts; retry later")
         if not hmac.compare_digest(body["token"], self.config.token):
             return self._error(handler, 401, "Login failed")
         try:
@@ -187,9 +189,11 @@ class HostedWorkbench:
                 books = session.library.books(max_pages=100, max_books=10000,
                                               deadline=time.monotonic() + 45)
                 with self.lock:
-                    if self._active() is not session:
-                        return self._error(handler, 401, "Workbench login required")
-                    session.catalog = frozenset(book["id"] for book in books)
+                    current = self._active() is session
+                    if current:
+                        session.catalog = frozenset(book["id"] for book in books)
+                if not current:
+                    return self._error(handler, 401, "Workbench login required")
                 return self._json(handler, 200, books)
             match = ITEM_ROUTE.fullmatch(path)
             if match:
@@ -216,7 +220,7 @@ class HostedWorkbench:
             return self._error(handler, 502, "Audiobookshelf request failed or exceeded limits")
         except CompanionError:
             return self._error(handler, 422, "Invalid companion metadata")
-        except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
             return self._error(handler, 400, "Invalid request or source response")
         except TimeoutError:
             return self._error(handler, 408, "Request timed out")

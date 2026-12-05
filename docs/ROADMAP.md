@@ -40,12 +40,12 @@ The approved consolidation sequence defers independent measurement until after c
 
 ## Consolidation milestone (C)
 
-Phase IDs C.0–C.4 are the active migration sequence. C.0 and C.1 are complete: see [consolidation inventory](architecture/CONSOLIDATION-C0.md) and [sealed qualification evidence](architecture/CONSOLIDATION-C1.md). S.2I.6 independent accuracy evaluation remains a separate initiative. Reuse prior qualification evidence; test changed behavior and new boundaries, not unchanged historical facts.
+Phase IDs C.0–C.4 are the active migration sequence. The previous optional distributed-worker milestone C.5 is removed from the plan; historical references in qualification records describe the earlier plan only. C.0 and C.1 are complete: see [consolidation inventory](architecture/CONSOLIDATION-C0.md) and [sealed qualification evidence](architecture/CONSOLIDATION-C1.md). S.2I.6 independent accuracy evaluation remains a separate initiative. Reuse prior qualification evidence; test changed behavior and new boundaries, not unchanged historical facts.
 
 | Phase | Objective and exit gate |
 | --- | --- |
 | C.0 | Preparatory evidence collected: source inventory, AGPLv3 alignment, metadata baselines, exact history rehearsal, data restore and heuristic historical scan. Residual rights, runtime and rollback checks remain explicit gates. |
-| C.1 | C.1A history import merged (#95, CI #724); C.1B package relocation; C.1C CI and launchers; C.1D behavior parity. Bring Workbench and Heavy code into canonical repository without behavior changes. Keep CPU-only startup independent of optional packages. Preserve CLI/GUI, tests and checkpoints or provide explicit migration. Remove pinned checkout and compatibility duplication only after equivalence. |
+| C.1 | Complete: C1_CONSOLIDATION_PASS (#106). History, canonical packages, unified CI, physical compatibility and recovery evidence sealed. Legacy compatibility remains for migration and rollback. |
 | C.2A | Secure integrated Workbench: opt-in server-hosted library and companion UI, separate operator and source authorization, bounded browser sessions and explicit trusted transport. Keep native Workbench available. |
 | C.2B | Unified execution and enrichment: reuse existing CPU scheduler, CUDA engine, static model profiles, checkpoints and bounded EPUB/STEM processing. Connect hosted job controls without duplicating ingestion. |
 | C.2C | Representative CPU and optional local CUDA deployment/integration qualification; record essential runtime provenance. |
