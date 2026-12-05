@@ -70,6 +70,36 @@ class BackgroundTests(unittest.TestCase):
             parent = self.store.checkpoint(parent, window(IDENTITY, 600000, 600001))
         return parent
 
+
+    def test_preserve_active_grant_and_revocation_scope(self):
+        valid = [True]
+        original = lambda: valid[0]
+        job_id = self.background.submit(IDENTITY, "tiny", TOKEN, guard=original)["job_id"]
+        self.background.submit(IDENTITY, "tiny", TOKEN, guard=lambda: True, preserve_active=True)
+        self.assertIs(self.background.guards[job_id], original)
+        self.background.action(job_id, TOKEN, "resume", guard=lambda: True, preserve_active=True)
+        self.assertIs(self.background.guards[job_id], original)
+        self.background.revoke_paired()
+        self.assertIn(job_id, self.background.pending)
+        valid[0] = False
+        self.background.revoke_paired()
+        self.assertNotIn(job_id, self.background.pending)
+        self.assertEqual(self.background.status(self.store.get(job_id))["state"], "waiting_credentials")
+        self.background.action(job_id, TOKEN, "resume", guard=lambda: True, preserve_active=True)
+        self.assertTrue(self.background.guards[job_id]())
+
+    def test_guard_revoked_between_take_and_execution(self):
+        valid = [True]
+        job_id = self.background.submit(IDENTITY, "tiny", TOKEN, guard=lambda: valid[0])["job_id"]
+        control = RunControl()
+        job, token = self.background.take(control)
+        valid[0] = False
+        self.background.step(job, token, control)
+        self.assertTrue(control.cancelled())
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.store.get(job_id).cursor_ms, 0)
+        self.assertNotIn(job_id, self.background.pending)
+
     def test_complete_heavy_pauses_authorized_background_and_retains_checkpoint(self):
         job_id = self.background.submit(IDENTITY, "tiny", TOKEN)["job_id"]
         self.step()

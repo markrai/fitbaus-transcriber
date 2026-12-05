@@ -366,14 +366,20 @@ class Background:
 
     def revoke_paired(self):
         with self.lock:
-            for job_id in list(self.guards):
+            for job_id, guard in list(self.guards.items()):
+                if guard():
+                    continue
                 self.release(job_id)
                 if self.current == job_id and self.control is not None:
                     self.control.cancel()
             if self.current is None and self.spool_key and self.spool_key[0] not in self.pending:
                 self.drop_spool()
 
-    def submit(self, identity, name, token, start=0, *, refresh=None, guard=None):
+    def active_grant(self, job_id):
+        guard = self.guards.get(job_id)
+        return job_id in self.pending and (guard is None or guard())
+
+    def submit(self, identity, name, token, start=0, *, refresh=None, guard=None, preserve_active=False):
         manifest = self.runner.source.manifest(identity.item_id, token)
         if manifest.identity != identity:
             raise SourceError("stale_revision")
@@ -386,7 +392,7 @@ class Background:
             if guard is not None and not guard():
                 raise SourceError("unauthorized")
             job = self.store.submit(identity, name, profile(name, self.config), manifest.duration_ms, start)
-            if job.state == "pending":
+            if job.state == "pending" and not (preserve_active and self.active_grant(job.id)):
                 self.grant(job.id, token, refresh, guard)
             return self.status(job)
 
@@ -394,20 +400,21 @@ class Background:
         with self.lock:
             job = self.store.get(job.id)
             state = job.state
+            authorized = self.active_grant(job.id)
             if state == "pending":
                 state = ("processing" if self.current == job.id else "queued"
-                         if job.id in self.pending
+                         if authorized
                          else "waiting_credentials")
                 if state == "queued" and self.clock() < self.defer_until:
                     state = "waiting_resources"
             result = job.status(state)
-            entry = self.pending.get(job.id)
+            entry = self.pending.get(job.id) if authorized else None
             result["authorization_active"] = entry is not None
             result["authorization_remaining_seconds"] = None if entry else 0
             result["authorization_renewable"] = bool(entry and entry[1])
             return result
 
-    def action(self, job_id, token, action, *, refresh=None, guard=None):
+    def action(self, job_id, token, action, *, refresh=None, guard=None, preserve_active=False):
         job = self.store.get(job_id)
         if job.model == HEAVY_MODEL:
             self.authorize(job, token, exact=False)
@@ -422,14 +429,16 @@ class Background:
             if self.closed:
                 raise QueueError("worker_unavailable")
             job = self.store.get(job_id)
+            if guard is not None and not guard():
+                raise SourceError("unauthorized")
+            if preserve_active and action == "resume" and self.active_grant(job_id):
+                return self.status(job)
             if action == "reauthorize":
                 if job.state == "pending" and job_id not in self.pending and self.current != job_id:
                     self.check_model(job.model, require_memory=False)
                     self.grant(job_id, token, None, guard)
             elif action == "resume":
                 if job.state not in ("completed", "cancelled"):
-                    if guard is not None and not guard():
-                        raise SourceError("unauthorized")
                     job = self.store.transition(job_id, "pending")
                     self.grant(job_id, token, refresh, guard)
             else:
@@ -539,8 +548,14 @@ class Background:
         end = min(job.cursor_ms + MAX_WINDOW_MS, job.duration_ms)
         try:
             with self.runner.store.worker() as fd:
-                if control.cancelled():
-                    return
+                with self.lock:
+                    if control.cancelled():
+                        return
+                    guard = self.guards.get(job.id)
+                    if guard is not None and not guard():
+                        self.release(job.id)
+                        control.cancel()
+                        return
                 manifest = self.authorize(job, token)
                 if self._superseded(job, end):
                     raise QueueError("superior_transcript_available")
@@ -556,6 +571,14 @@ class Background:
                     now = time.monotonic()
                     if now >= next_check:
                         next_check = now + 1
+                        with self.lock:
+                            if control.cancelled():
+                                return True
+                            guard = self.guards.get(job.id)
+                            if guard is not None and not guard():
+                                self.release(job.id)
+                                control.cancel()
+                                return True
                         if self._superseded(job, end):
                             raise QueueError("superior_transcript_available")
                     return False

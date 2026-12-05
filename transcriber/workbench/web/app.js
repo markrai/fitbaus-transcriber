@@ -13,6 +13,8 @@ let renderedCovers = new Map();
 let visibleBooks = new Set();
 let observer = null;
 let visibleWorker = false;
+let jobVersion = 0;
+let jobBusy = false;
 
 function updateHint(id) {
     const hint = renderedHints.get(id);
@@ -166,6 +168,7 @@ function renderBooks() {
             clearCompanions();
             updateActions();
             discoverSelected();
+            if (hosted) refreshJobs();
         });
         const cover = element("img");
         const coverUrl = endpoint("/api/cover/" + encodeURIComponent(book.id));
@@ -205,6 +208,7 @@ async function refresh() {
         selected = new Set([...selected].filter(id => ids.has(id)));
         renderBooks();
         discoverSelected();
+        if (hosted) refreshJobs();
         $("error").textContent = "";
     } catch (error) {
         $("error").textContent = error.message;
@@ -385,12 +389,104 @@ $("start").addEventListener("click", async () => {
         updateActions();
     }
 });
+function jobLabel(value) {
+    return String(value || "").replaceAll("_", " ");
+}
+
+async function refreshJobs() {
+    if (!hosted) return;
+    const version = ++jobVersion;
+    const [item] = selected;
+    $("hosted-models").replaceChildren();
+    $("hosted-jobs").replaceChildren();
+    $("hosted-job-error").textContent = "";
+    $("hosted-refresh-jobs").disabled = true;
+    $("hosted-job-note").textContent = item ? "Checking transcription availability…" : "Select a book to view available models and jobs.";
+    if (!item) return;
+    try {
+        const data = await api("/api/jobs/" + encodeURIComponent(item));
+        if (version !== jobVersion || !selected.has(item)) return;
+        $("hosted-job-note").textContent = bookIndex.get(item)?.title || "Selected audiobook";
+        const mutate = async (action, field, value) => {
+            if (jobBusy || version !== jobVersion || !selected.has(item)) return;
+            jobBusy = true;
+            for (const button of document.querySelectorAll("#hosted-execution button")) button.disabled = true;
+            $("hosted-job-error").textContent = "";
+            let failure = "";
+            try {
+                await api("/api/jobs/" + encodeURIComponent(item), {
+                    method: "POST", headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({action, audio_revision: data.audio_revision, [field]: value})
+                });
+            } catch (error) {
+                failure = jobLabel(error.message);
+            } finally {
+                jobBusy = false;
+                await refreshJobs();
+                if (selected.has(item) && failure) $("hosted-job-error").textContent = failure;
+            }
+        };
+        for (const model of data.models) {
+            const tile = element("div", undefined, "model-tile");
+            tile.append(element("strong", model.id[0].toUpperCase() + model.id.slice(1)),
+                        element("p", model.available ? "CPU · Ready" : jobLabel(model.reason)));
+            const start = element("button", "Transcribe");
+            start.disabled = !model.available || jobBusy ||
+                data.jobs.some(job => job.model === model.id && job.start_ms === 0);
+            start.addEventListener("click", () => mutate("start", "model", model.id));
+            tile.append(start);
+            $("hosted-models").append(tile);
+        }
+        if (data.superior_transcript) {
+            const tile = element("div", undefined, "model-tile");
+            tile.append(element("strong", "Large-v3"), element("p", "Superior transcript available · Imported"));
+            $("hosted-models").append(tile);
+        }
+        for (const job of [...data.jobs, ...(data.superior_transcript ? [data.superior_transcript] : [])]) {
+            const row = element("div", undefined, "job");
+            const head = element("div", undefined, "job-head");
+            head.append(element("strong", job.model), element("span", jobLabel(job.state), "job-state"));
+            const progress = element("progress");
+            progress.max = job.total_ms || 1;
+            progress.value = job.processed_ms || 0;
+            row.append(head, progress);
+            if (job.start_ms) row.append(element("p", "Partial book · starts at " + duration(job.start_ms / 1000)));
+            if (job.error) row.append(element("p", jobLabel(job.error), "enrichment-error"));
+            if (job.state === "completed" && job.start_ms === 0) {
+                row.append(element("p", "Prepared transcript ID: " + job.job_id, "artifact-detail"));
+            }
+            if (job.model !== "large-v3" && !["completed", "cancelled"].includes(job.state)) {
+                const actions = element("div", undefined, "job-controls");
+                const active = ["queued", "processing", "waiting_resources"].includes(job.state);
+                for (const action of [active ? "pause" : "resume", "cancel"]) {
+                    const button = element("button", action[0].toUpperCase() + action.slice(1), "secondary");
+                    button.disabled = jobBusy || (action === "resume" && !!data.superior_transcript);
+                    button.addEventListener("click", () => {
+                        if (action !== "cancel" || window.confirm("Cancel this transcription job? Existing checkpoints are retained.")) {
+                            mutate(action, "job_id", job.job_id);
+                        }
+                    });
+                    actions.append(button);
+                }
+                row.append(actions);
+            }
+            $("hosted-jobs").append(row);
+        }
+    } catch (error) {
+        if (version === jobVersion) $("hosted-job-error").textContent = jobLabel(error.message);
+    } finally {
+        if (version === jobVersion) $("hosted-refresh-jobs").disabled = jobBusy;
+    }
+}
+
 if (hosted) {
     document.title = "FitBaus Transcriber | Workbench";
     $("brand").textContent = "FITBAUS / TRANSCRIBER";
     $("title").textContent = "Workbench";
-    $("description").textContent = "Browse your authorized audiobook library and companion ebooks. Hosted transcription and enrichment controls will follow.";
-    $("footer").textContent = "Server-hosted library preview. No transcription, publication or artifact changes are performed.";
+    $("description").textContent = "Browse your library and prepare audiobooks using available server CPU models.";
+    $("footer").textContent = "Hosted jobs use the existing background scheduler and yield to live transcription. Sign in again and resume if source authorization expires. GPU execution and enrichment remain available through local operator workflows.";
+    $("hosted-execution").hidden = false;
+    $("hosted-refresh-jobs").addEventListener("click", refreshJobs);
     $("logout").hidden = false;
     $("logout").addEventListener("click", async () => {
         try {
