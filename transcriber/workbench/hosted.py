@@ -13,6 +13,7 @@ from transcriber.audiobookshelf import SourceError
 from transcriber.enrichment.companions import CompanionError
 from transcriber.jobs import QueueError
 from .execution import describe_book, change_book
+from .publication import Publication, ROOT as PUBLICATION_ROOT
 from .coordinator import Library
 
 
@@ -47,6 +48,7 @@ class HostedWorkbench:
         self.source = source
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(2)
+        self.publication = Publication()
         self.attempts = deque()
         self.session = None
         self.assets = {route: (kind, (WEB / name).read_bytes())
@@ -158,6 +160,8 @@ class HostedWorkbench:
             return self._error(handler, 403, "Request rejected")
         if peer != self.config.peer or handler.headers.get_all("Host") != [self.config.host]:
             return self._error(handler, 403, "Request rejected")
+        if handler.path.startswith(PUBLICATION_ROOT):
+            return self.publication.handle(self, handler, method)
         if method == "POST" and (handler.headers.get_all("Origin") != [self.config.origin]
                 or len(handler.headers.get_all("Content-Type") or []) != 1
                 or handler.headers.get_content_type() != "application/json"):

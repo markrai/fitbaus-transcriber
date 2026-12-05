@@ -8,3 +8,5 @@
 [hidden]{display:none!important}.hosted #review-link,.hosted #execution-details,.hosted #execution-actions,.hosted #enrichment-option,.hosted #batch-section{display:none}#login{max-width:480px}#login input{display:block;width:100%;background:#101112;color:#eee;border:1px solid #444;border-radius:7px;padding:12px;margin-top:6px;font:inherit;font-size:15px}
 
 #hosted-execution{margin-top:24px;border-top:1px solid #333;padding-top:20px}.hosted-models{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:14px 0}.model-tile{padding:12px;background:#101112;border:1px solid #333;border-radius:8px}.model-tile p{font-size:12px;overflow-wrap:anywhere}.model-tile button{width:100%}.job-controls{display:flex;gap:8px;margin-top:10px}#hosted-job-error{color:#ff8989}
+
+.checkpoint-time{display:flex;justify-content:space-between;color:#ffce1b;font-size:13px;font-variant-numeric:tabular-nums;margin-top:6px}.checkpoint-count{color:#8ac99a;font-size:13px;margin:5px 0}.job progress{width:100%}

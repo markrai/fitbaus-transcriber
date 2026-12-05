@@ -282,7 +282,7 @@ See the [canonical roadmap](docs/ROADMAP.md) and [documentation index](docs/READ
 
 ### Server-hosted Workbench (opt-in)
 
-The integrated browser Workbench exposes the authorized audiobook catalog, covers, companion metadata and existing CPU background jobs. Start, pause, resume and cancel from the selected book; matching complete imported Large-v3 transcripts suppress inferior submissions. Native GPU/SSH execution remains available. The local `prepare-epub` command prepares enrichment from a complete retained CPU or imported Large-v3 transcript without GPU dependencies. Browser-triggered heavy parsing and direct publication are not yet exposed. See [hosted Workbench setup and security boundaries](docs/architecture/WORKBENCH.md).
+The integrated browser Workbench exposes the authorized audiobook catalog, covers, companion metadata and existing CPU background jobs. Start, pause, resume and cancel from the selected book; matching complete imported Large-v3 transcripts suppress inferior submissions. Native GPU/SSH execution remains available. The local `prepare-epub` command prepares enrichment from a complete retained CPU or imported Large-v3 transcript without GPU dependencies. Browser-triggered heavy parsing and direct publication are not yet exposed. See [hosted Workbench setup and security boundaries](docs/architecture/WORKBENCH.md). Native Workbench also supports optional direct publication with `--server-url` through the authenticated hosted receiver; SSH remains supported.
 
 No cloud service or FitBaus installation is required by the transcriber itself. Ordinary playback remains independent of transcription.
 

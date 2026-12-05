@@ -48,8 +48,8 @@ Phase IDs C.0–C.4 are the active migration sequence. The previous optional dis
 | C.1 | Complete: C1_CONSOLIDATION_PASS (#106). History, canonical packages, unified CI, physical compatibility and recovery evidence sealed. Legacy compatibility remains for migration and rollback. |
 | C.2A | Secure integrated Workbench: opt-in server-hosted library and companion UI, separate operator and source authorization, bounded browser sessions and explicit trusted transport. Keep native Workbench available. |
 | C.2B | Hosted CPU background controls and backend-independent retained EPUB preparation via the existing scheduler, static profiles, checkpoints and bounded enrichment. Native CUDA/SSH and local STEM remain supported; browser-triggered heavy parsing and publication require C.3 admission. |
-| C.2C | Representative CPU and optional local CUDA deployment/integration qualification; record essential runtime provenance. |
-| C.3 | Unify orchestration/model registry and direct publication through validated server-owned interfaces. Preserve live-ASR priority, cancellation, resource admission, resumability, retention and exact profiles. Replace local SSH import only after parity; retain legacy import for transition/rollback. |
+| C.2C | Operator accepted the isolated hosted CPU/browser qualification, retained EPUB and native Workbench checks; prior unchanged CUDA qualification reused. Detailed new physical reports not independently captured. |
+| C.3 | Reuse the existing scheduler and static model profiles; optional authenticated direct native publication, guarded retries and checkpoint progress. Preserve SSH operator workflow, exact source/profile and candidate validation. Browser-triggered heavy parsing and CPU visual delivery remain outside this release scope unless separately admitted and playback-qualified. |
 | C.4 | Qualify existing data/checkpoint migration, upgrade and rollback, API/Trainer compatibility, Workbench parity and Linux/Windows workflows as applicable. Archive Heavy only after a supported migration path exists; preserve Git history, licenses and links. |
 
 ## Operational decisions retained
