@@ -56,6 +56,25 @@ class NarrationNotationTests(unittest.TestCase):
         self.assertEqual(text[first.end:second.start], ", and then ")
         self.assertEqual(text[second.end:], ". The result is unchanged.")
 
+    def test_numeric_ordinal_fraction_equations_and_prose(self):
+        phrase = "1 3rd plus 1 6th equals 1 half"
+        self.assertEqual(self.pairs("The result is " + phrase + "."),
+                         [(phrase, r"\frac{1}{3}+\frac{1}{6}=\frac{1}{2}")])
+        for source in ("We stopped at 1 3rd Avenue.", "He finished in 1 4th place.",
+                       "The angle was measured. We took 1 3rd Street.",
+                       "The equation x equals 2 3rd.", "The result is x equals 1 4th place."):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
+    def test_fraction_context_in_rotations_and_generalized_solids(self):
+        for source, phrase, latex in (
+            ("We make a complete turn, so each step is one-third.", "one-third", r"\frac{1}{3}"),
+            ("It is one-third that of the generalized cylinder.", "one-third", r"\frac{1}{3}"),
+        ):
+            with self.subTest(source=source):
+                self.assertIn((phrase, latex), self.pairs(source))
+        self.assertEqual(self.pairs("The generalized cylinder consists of two halves."), [])
+
     def test_standalone_fractions_in_mathematical_context(self):
         for source, spoken, latex in (
             ("The angle measures one-fourth.", "one-fourth", r"\frac{1}{4}"),
@@ -402,6 +421,14 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_numeric_ordinal_denominator_across_cues(self):
+        matches = self.matches("The result is 1", "3rd plus 1 6th equals 1 half.")
+        self.assertEqual([m.latex for m in matches], [r"\frac{1}{3}+\frac{1}{6}=\frac{1}{2}"])
+        self.assertEqual([s.source_text for s in matches[0].spans],
+                         ["1", "3rd plus 1 6th equals 1 half"])
+        self.assertEqual(self.matches("The result is 1", "3rd plus 1 6th equals 1 half.",
+                                      gap=MAX_GAP_MS + 1), ())
 
     def test_standalone_fraction_restatement_needs_adjacent_context(self):
         matches = self.matches("The angles of the triangle are equal,",

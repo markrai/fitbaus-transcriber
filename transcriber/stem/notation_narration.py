@@ -8,7 +8,7 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, tokenize_explicit, trig_token
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v19"
+NARRATION_NOTATION_VERSION = "explicit-narration-v20"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -182,6 +182,12 @@ def prose_collision(run, before, after):
             return True
         if tail == "of" and last.kind in (Kind.NUMBER, Kind.FRACTION, Kind.SCIENTIFIC):
             return True
+        if (last.kind is Kind.FRACTION
+                and re.search(r"\b[0-9]+(?:nd|rd|th)$", last.source_text, re.IGNORECASE)
+                and tail in ("place", "rank", "position", "street", "avenue", "floor", "grade",
+                             "chapter", "edition", "century", "day", "month", "round", "prize",
+                             "row", "column", "birthday")):
+            return True
         if last.kind is Kind.FRACTION and compact_variables(after.source_text):
             return True
         if last.kind in (Kind.NUMBER, Kind.FRACTION, Kind.SCIENTIFIC) and after.start == last.end:
@@ -236,7 +242,8 @@ def named_symbol_context(source, tokens, first, last):
 FRACTION_MATH_CONTEXT = re.compile(
     r"\b(?:angles?|triangles?|radius|radii|diameters?|circumference|hypotenuse|areas?|volumes?|"
     r"ratios?|proportions?|reciprocal|sine|cosine|tangent|focal distance|horizontal position|"
-    r"vertical position|factor of|numerator|denominator|equations?|coefficients?|average|length)\b",
+    r"vertical position|factor of|numerator|denominator|equations?|coefficients?|average|length|"
+    r"(?:complete|full) turns?|generalized (?:cones?|cylinders?))\b",
     re.IGNORECASE,
 )
 FRACTION_COUNT_PREFIX = re.compile(

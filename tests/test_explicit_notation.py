@@ -19,6 +19,25 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_numeric_ordinal_denominators(self):
+        for source, latex in (
+            ("1 3rd plus 1 6th equals 1 half", r"\frac{1}{3}+\frac{1}{6}=\frac{1}{2}"),
+            ("x equals 1 4th", r"x=\frac{1}{4}"),
+            ("x equals one 8th", r"x=\frac{1}{8}"),
+            ("x equals 1-10th", r"x=\frac{1}{10}"),
+            ("10 to the 3rd power", "10^{3}"),
+        ):
+            with self.subTest(source=source):
+                result = recognize_explicit(source)
+                self.assertIsNotNone(result)
+                self.assertEqual(result.source_text, source)
+                self.assertEqual(result.latex(), latex)
+                validate(result.tree, source)
+        for source in ("x equals 2 3rd", "x equals 0 4th", "x equals 1 1st",
+                       "x equals 1 3th", "x equals 1 4th place"):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+
     def test_bounded_compound_function_relations(self):
         for source, latex in (
             ("L of ab equals L of a plus L of b", r"L\left(ab\right)=L\left(a\right)+L\left(b\right)"),

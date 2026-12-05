@@ -10,6 +10,9 @@ SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000,
 FRACTIONS = {
     "half": (2, False), "halves": (2, True),
     "quarter": (4, False), "quarters": (4, True),
+    "2nd": (2, False), "3rd": (3, False), "4th": (4, False),
+    "5th": (5, False), "6th": (6, False), "7th": (7, False),
+    "8th": (8, False), "9th": (9, False), "10th": (10, False),
     **{word + suffix: (n, bool(suffix))
        for n, word in ((3, "third"), (4, "fourth"), (5, "fifth"),
                        (6, "sixth"), (7, "seventh"), (8, "eighth"), (9, "ninth"),
