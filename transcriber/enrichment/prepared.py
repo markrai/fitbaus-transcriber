@@ -25,7 +25,7 @@ def retained_transcript(database, job_id, engine):
             job = BackgroundStore.row(db.execute("SELECT * FROM books WHERE id=?", (job_id,)).fetchone())
             expected_profile = (heavy_profile(engine) if job.model == HEAVY_MODEL else
                                 profile(job.model, engine) if job.model in MODELS else None)
-            if job.profile != expected_profile:
+            if expected_profile is None or job.profile != expected_profile:
                 raise QueueError("profile_changed")
             if (job.state != "completed" or job.start_ms != 0 or job.cursor_ms != job.duration_ms
                     or not 0 < job.duration_ms <= MAX_BOOK_MS):

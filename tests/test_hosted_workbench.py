@@ -11,6 +11,8 @@ from unittest.mock import Mock, patch
 
 from transcriber.audiobookshelf import SourceError
 from transcriber.config import Config
+from transcriber.background import HEAVY_MODEL, heavy_profile
+from transcriber.contract import AudioIdentity, TranscriptWindow
 from transcriber.server import Service
 from transcriber.workbench.coordinator import Library
 from transcriber.workbench.hosted import LOGIN_LIMIT
@@ -235,3 +237,77 @@ class HostedHttpTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/workbench/login", LOGIN)[0], 429)
         self.assertEqual(self.login_mock.call_count, LOGIN_LIMIT)
         self.assertIsNone(self.server.workbench.session)
+
+
+    def test_hosted_jobs_use_real_background_store_and_session_guard(self):
+        cookie = self.login()
+        path = "/workbench/api/jobs/book"
+        identity = AudioIdentity("fixture", "book", "c" * 64)
+        manifest = SimpleNamespace(identity=identity, duration_ms=1000)
+        background = self.server.background
+        background.defer_until = time.monotonic() + 3600
+        self.assertEqual(self.request("GET", path, cookie=cookie)[0], 404)
+        self.assertEqual(self.request("GET", "/workbench/api/books", cookie=cookie)[0], 200)
+        with patch.object(background.runner.source, "manifest", return_value=manifest) as source, \
+                patch.object(background, "check_model", return_value=None):
+            status, _, raw = self.request("GET", path, cookie=cookie)
+            self.assertEqual(status, 200, raw)
+            self.assertEqual([model["id"] for model in json.loads(raw)["models"]], ["tiny", "base", "small"])
+            body = {"action": "start", "model": "tiny", "audio_revision": identity.audio_revision}
+            self.assertEqual(self.request("POST", path, body, cookie=cookie,
+                                          headers={"Origin": "https://evil.example"})[0], 403)
+            self.assertEqual(self.request("POST", path, {**body, "audio_revision": "d" * 64}, cookie=cookie)[0], 409)
+            self.assertEqual(self.request("POST", path, {**body, "model": "large-v3"}, cookie=cookie)[0], 400)
+            status, _, raw = self.request("POST", path, body, cookie=cookie)
+            self.assertEqual(status, 200, raw)
+            job_id = json.loads(raw)["job_id"]
+            self.assertEqual(background.store.get(job_id).identity, identity)
+            self.assertEqual(background.pending[job_id][:2], ("source-token", None))
+            guard = background.guards[job_id]
+            self.assertTrue(guard())
+            self.assertEqual(self.request("POST", path, body, cookie=cookie)[0], 200)
+            self.assertIs(background.guards[job_id], guard)
+            action = {"action": "pause", "job_id": job_id, "audio_revision": identity.audio_revision}
+            self.assertEqual(self.request("POST", path, action, cookie=cookie)[0], 200)
+            self.assertEqual(background.store.get(job_id).state, "paused")
+            self.assertEqual(self.request("POST", path, {**action, "action": "resume"}, cookie=cookie)[0], 200)
+            current_guard = background.guards[job_id]
+            self.assertEqual(self.request("POST", "/workbench/logout", {}, cookie=cookie)[0], 200)
+            self.assertFalse(current_guard())
+            self.assertFalse(background.status(background.store.get(job_id))["authorization_active"])
+            self.assertEqual(self.request("POST", path, action, cookie=cookie)[0], 401)
+            cookie = self.login()
+            self.assertEqual(self.request("GET", "/workbench/api/books", cookie=cookie)[0], 200)
+            self.assertEqual(self.request("POST", path, {**action, "action": "resume"}, cookie=cookie)[0], 200)
+            self.assertTrue(background.guards[job_id]())
+            self.assertIsNot(background.guards[job_id], current_guard)
+            self.assertEqual(self.request("POST", path, {**action, "action": "cancel"}, cookie=cookie)[0], 200)
+            self.assertEqual(background.store.get(job_id).state, "cancelled")
+            self.assertNotIn(job_id, background.pending)
+            source.assert_called_with("book", "source-token")
+            self.assertNotIn(b"source-token", background.store.path.read_bytes())
+
+    def test_superior_transcript_and_source_denial(self):
+        cookie = self.login()
+        self.assertEqual(self.request("GET", "/workbench/api/books", cookie=cookie)[0], 200)
+        path = "/workbench/api/jobs/book"
+        identity = AudioIdentity("fixture", "book", "c" * 64)
+        manifest = SimpleNamespace(identity=identity, duration_ms=1000)
+        background = self.server.background
+        parent = background.store.submit(identity, HEAVY_MODEL, heavy_profile(background.config), 1000)
+        parent = background.store.checkpoint(parent, TranscriptWindow(identity, 0, 1000, ()))
+        body = {"action": "start", "model": "tiny", "audio_revision": identity.audio_revision}
+        with patch.object(background.runner.source, "manifest", return_value=manifest), \
+                patch.object(background, "check_model", return_value=None):
+            status, _, raw = self.request("GET", path, cookie=cookie)
+            self.assertEqual(status, 200, raw)
+            data = json.loads(raw)
+            self.assertEqual(data["superior_transcript"]["job_id"], parent.id)
+            self.assertTrue(all(not model["available"] for model in data["models"]))
+            self.assertEqual(self.request("POST", path, body, cookie=cookie)[0], 409)
+            self.assertEqual(self.request("POST", path, {
+                "action": "cancel", "job_id": parent.id, "audio_revision": identity.audio_revision
+            }, cookie=cookie)[0], 409)
+        with patch.object(background.runner.source, "manifest", side_effect=SourceError("forbidden")):
+            self.assertEqual(self.request("GET", path, cookie=cookie)[0], 403)
+            self.assertEqual(self.request("POST", path, body, cookie=cookie)[0], 403)

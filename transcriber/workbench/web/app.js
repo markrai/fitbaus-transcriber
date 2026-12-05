@@ -422,10 +422,8 @@ async function refreshJobs() {
                 failure = jobLabel(error.message);
             } finally {
                 jobBusy = false;
-                if (selected.has(item)) {
-                    await refreshJobs();
-                    if (selected.has(item) && failure) $("hosted-job-error").textContent = failure;
-                }
+                await refreshJobs();
+                if (selected.has(item) && failure) $("hosted-job-error").textContent = failure;
             }
         };
         for (const model of data.models) {
@@ -433,7 +431,8 @@ async function refreshJobs() {
             tile.append(element("strong", model.id[0].toUpperCase() + model.id.slice(1)),
                         element("p", model.available ? "CPU · Ready" : jobLabel(model.reason)));
             const start = element("button", "Transcribe");
-            start.disabled = !model.available || jobBusy;
+            start.disabled = !model.available || jobBusy ||
+                data.jobs.some(job => job.model === model.id && job.start_ms === 0);
             start.addEventListener("click", () => mutate("start", "model", model.id));
             tile.append(start);
             $("hosted-models").append(tile);
@@ -453,6 +452,9 @@ async function refreshJobs() {
             row.append(head, progress);
             if (job.start_ms) row.append(element("p", "Partial book · starts at " + duration(job.start_ms / 1000)));
             if (job.error) row.append(element("p", jobLabel(job.error), "enrichment-error"));
+            if (job.state === "completed" && job.start_ms === 0) {
+                row.append(element("p", "Prepared transcript ID: " + job.job_id, "artifact-detail"));
+            }
             if (job.model !== "large-v3" && !["completed", "cancelled"].includes(job.state)) {
                 const actions = element("div", undefined, "job-controls");
                 const active = ["queued", "processing", "waiting_resources"].includes(job.state);

@@ -366,7 +366,9 @@ class Background:
 
     def revoke_paired(self):
         with self.lock:
-            for job_id in list(self.guards):
+            for job_id, guard in list(self.guards.items()):
+                if guard():
+                    continue
                 self.release(job_id)
                 if self.current == job_id and self.control is not None:
                     self.control.cancel()
@@ -398,14 +400,15 @@ class Background:
         with self.lock:
             job = self.store.get(job.id)
             state = job.state
+            authorized = self.active_grant(job.id)
             if state == "pending":
                 state = ("processing" if self.current == job.id else "queued"
-                         if job.id in self.pending
+                         if authorized
                          else "waiting_credentials")
                 if state == "queued" and self.clock() < self.defer_until:
                     state = "waiting_resources"
             result = job.status(state)
-            entry = self.pending.get(job.id)
+            entry = self.pending.get(job.id) if authorized else None
             result["authorization_active"] = entry is not None
             result["authorization_remaining_seconds"] = None if entry else 0
             result["authorization_renewable"] = bool(entry and entry[1])
@@ -545,8 +548,14 @@ class Background:
         end = min(job.cursor_ms + MAX_WINDOW_MS, job.duration_ms)
         try:
             with self.runner.store.worker() as fd:
-                if control.cancelled():
-                    return
+                with self.lock:
+                    if control.cancelled():
+                        return
+                    guard = self.guards.get(job.id)
+                    if guard is not None and not guard():
+                        self.release(job.id)
+                        control.cancel()
+                        return
                 manifest = self.authorize(job, token)
                 if self._superseded(job, end):
                     raise QueueError("superior_transcript_available")
@@ -563,6 +572,8 @@ class Background:
                     if now >= next_check:
                         next_check = now + 1
                         with self.lock:
+                            if control.cancelled():
+                                return True
                             guard = self.guards.get(job.id)
                             if guard is not None and not guard():
                                 self.release(job.id)
