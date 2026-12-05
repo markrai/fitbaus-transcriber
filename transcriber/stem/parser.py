@@ -212,6 +212,15 @@ class _Parser:
             left = Binary(span(left, right), BinaryOp(op.value), left, right)
         return left
 
+    def trig_quotient_separator(self):
+        token = self.peek()
+        if (not self.explicit_notation or token is None or token.kind is not Kind.OPERATOR
+                or token.value != "/" or token.source_text.lower().split() != ["divided", "by"]
+                or self.position + 1 >= len(self.tokens)):
+            return False
+        following = self.tokens[self.position + 1]
+        return following.kind is Kind.FUNCTION and following.value in TRIG_FUNCTIONS
+
     def product(self):
         left = self.unary()
         count = 0
@@ -250,9 +259,17 @@ class _Parser:
                 break
             if spoken_division or (current_division and count):
                 raise ParseError("ambiguous_spoken_fraction")
+            trig_quotient = (current_division and not count and type(left) is Call
+                             and left.function.value in TRIG_FUNCTIONS
+                             and type(left.argument) is Symbol
+                             and token.source_text.lower().split() == ["divided", "by"])
             right = self.unary()
+            trig_quotient = (trig_quotient and type(right) is Call
+                             and right.function.value in TRIG_FUNCTIONS
+                             and type(right.argument) is Symbol and self.boundary())
             if (current_division and type(right) not in (Number, Symbol, Group, Subscript)
-                    and not (self.explicit_notation and calculus_quantity(right))):
+                    and not (self.explicit_notation and calculus_quantity(right))
+                    and not trig_quotient):
                 raise ParseError("ambiguous_spoken_denominator")
             left = Binary(span(left, right), op, left, right)
             count += 1
@@ -554,6 +571,16 @@ class _Parser:
                 self.take()
             if self.is_token(Kind.GROUP, "(") or self.is_token(Kind.GROUP, "["):
                 argument = self.group()
+            elif (self.explicit_notation and token.value in TRIG_FUNCTIONS
+                  and self.is_token(Kind.FUNCTION)
+                  and (self.peek().value in ("sqrt", "cbrt") or self.peek().value.startswith("root_"))
+                  and self.position + 1 < len(self.tokens)
+                  and self.tokens[self.position + 1].kind is Kind.WORD
+                  and self.tokens[self.position + 1].value.lower() == "of"):
+                with self.nested():
+                    argument = self.atom()
+                if not self.boundary():
+                    raise ParseError("ambiguous_nested_function_argument")
             else:
                 if self.is_token(Kind.OPERATOR) and self.peek().value in ("+", "-"):
                     sign = self.take()
@@ -578,7 +605,8 @@ class _Parser:
                         argument = Unary(Span(argument.span.start, marker.end), argument.op, degrees)
                     else:
                         raise ParseError("ambiguous_angular_argument")
-                if not self.boundary():
+                if not (self.boundary() or (token.value in TRIG_FUNCTIONS
+                        and type(argument) is Symbol and self.trig_quotient_separator())):
                     raise ParseError("ambiguous_function_argument")
             return Call(Span(token.start, argument.span.end), Function(token.value), argument)
         return self.scalar()
