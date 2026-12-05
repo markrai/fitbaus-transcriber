@@ -56,6 +56,18 @@ class NarrationNotationTests(unittest.TestCase):
         self.assertEqual(text[first.end:second.start], ", and then ")
         self.assertEqual(text[second.end:], ". The result is unchanged.")
 
+    def test_radical_chain_rule_preserves_differential_factor(self):
+        phrase = "d of cosine square root of z equals negative sine square root of z, d of square root of z"
+        expected = r"d\left(\cos\left(\sqrt{z}\right)\right)=-\sin\left(\sqrt{z}\right)\times d\left(\sqrt{z}\right)"
+        self.assertEqual(self.pairs("We obtain " + phrase + "."), [(phrase, expected)])
+        for source in (
+            phrase[:-1] + "y.",
+            phrase + " plus y.",
+            "d of cosine square root of z equals negative sine square root of z, d of the unknown.",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
     def test_compact_fraction_equations_and_radical_denominator_narration(self):
         phrase = "one-half ab equals z"
         self.assertEqual(self.pairs("We obtain " + phrase + "."),
@@ -447,6 +459,19 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_radical_chain_rule_across_cues_and_windows(self):
+        first = "d of cosine square root of z equals negative sine square root of z,"
+        second = "d of square root of z."
+        matches = self.matches(first, second)
+        self.assertEqual([m.latex for m in matches],
+                         [r"d\left(\cos\left(\sqrt{z}\right)\right)=-\sin\left(\sqrt{z}\right)\times d\left(\sqrt{z}\right)"])
+        self.assertEqual([s.source_text for s in matches[0].spans], [first, second[:-1]])
+        self.assertEqual(self.matches(first, "d of square root of y."), ())
+        prior = TranscriptWindow(self.identity, 0, 300000, (Cue(298000, 299900, first),))
+        current = TranscriptWindow(self.identity, 300000, 600000, (Cue(300000, 302000, second),))
+        self.assertEqual(recognize_window(prior, following_window=current).matches, ())
+        self.assertEqual(recognize_window(current, preceding_window=prior).matches, ())
 
     def test_radical_differential_quotient_across_cues(self):
         matches = self.matches("d of the square root of z equals",

@@ -456,6 +456,39 @@ def normalize_calculus_tokens(source, tokens):
     return result
 
 
+def radical_chain_rule(tokens):
+    if len(tokens) != 16:
+        return False
+    radical = tokens[2].value
+    if radical not in ("sqrt", "cbrt"):
+        return False
+    expected = (
+        (Kind.FUNCTION, "differential"), (Kind.FUNCTION, "cos"),
+        (Kind.FUNCTION, radical), (Kind.WORD, "of"), (Kind.SYMBOL, tokens[4].value),
+        (Kind.RELATION, "="), (Kind.OPERATOR, "-"), (Kind.FUNCTION, "sin"),
+        (Kind.FUNCTION, radical), (Kind.WORD, "of"), (Kind.SYMBOL, tokens[4].value),
+        (tokens[11].kind, tokens[11].value), (Kind.FUNCTION, "differential"),
+        (Kind.FUNCTION, radical), (Kind.WORD, "of"), (Kind.SYMBOL, tokens[4].value),
+    )
+    return (all((t.kind, t.value) == pair for t, pair in zip(tokens, expected))
+            and all(latin_variable(tokens[i]) and tokens[i].value == tokens[4].value
+                    for i in (4, 10, 15))
+            and ((tokens[11].kind is Kind.PUNCTUATION and tokens[11].value == ",")
+                 or (tokens[11].kind is Kind.SCOPE and tokens[11].value == "chain_product_separator")))
+
+
+def normalize_radical_chain_tokens(source, tokens):
+    result = list(tokens)
+    for i in range(len(tokens) - 15):
+        row = tokens[i:i + 16]
+        if (radical_chain_rule(row) and row[11].kind is Kind.PUNCTUATION
+                and all(horizontal_gap(source, left, right) for left, right in zip(row, row[1:]))):
+            comma = row[11]
+            result[i + 11] = Token(Kind.SCOPE, "chain_product_separator", Form.SPOKEN,
+                                   comma.start, comma.end, comma.source_text)
+    return result
+
+
 def tokenize_explicit(source):
     raw = tokenize(source, expanded=True)
     significant = tuple(t for t in raw if t.kind is not Kind.WHITESPACE)
@@ -578,7 +611,8 @@ def tokenize_explicit(source):
     normalized = normalize_function_tokens(source, normalized)
     normalized = normalize_log_tokens(source, normalized)
     normalized = normalize_named_functions(source, normalized)
-    for token in normalize_inverse_continuation(source, normalized):
+    normalized = normalize_inverse_continuation(source, normalized)
+    for token in normalize_radical_chain_tokens(source, normalized):
         if token.start > cursor:
             result.append(Token(Kind.WHITESPACE, source[cursor:token.start], Form.RAW,
                                 cursor, token.start, source[cursor:token.start]))

@@ -8,7 +8,7 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, tokenize_explicit, trig_token
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v22"
+NARRATION_NOTATION_VERSION = "explicit-narration-v23"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -298,8 +298,18 @@ def compact_tail(run):
             and run[-2].end == run[-1].start)
 
 
+SPOKEN_DIFFERENTIAL_EDGE = re.compile(r"^\s*,\s*(?:d|differential)\s+of\b", re.IGNORECASE)
+
+
+def spoken_differential_continuation(run, suffix):
+    return (SPOKEN_DIFFERENTIAL_EDGE.match(suffix) is not None
+            and any(t.kind is Kind.FUNCTION and t.value == "differential" for t in run)
+            and any(t.kind is Kind.RELATION for t in run))
+
+
 def incomplete_suffix(run, suffix):
-    if CLOSE_GROUP_EDGE.match(suffix) or NAMED_FACTOR_EDGE.match(suffix):
+    if (CLOSE_GROUP_EDGE.match(suffix) or NAMED_FACTOR_EDGE.match(suffix)
+            or spoken_differential_continuation(run, suffix)):
         return True
     differential = DIFFERENTIAL_EDGE.match(suffix)
     return (differential is not None and differential.group(1) in COMPACT_DIFFERENTIALS
@@ -330,6 +340,13 @@ def incomplete_boundary(source, tokens, first, last):
                                       suffix, re.IGNORECASE):
         return True
     if first > 0 and tokens[first - 1].source_text == "," and run[0].kind is Kind.FUNCTION:
+        boundary = first - 1
+        while boundary > 0 and mathematical(tokens[boundary - 1],
+                                             tokens[boundary - 2] if boundary > 1 else None):
+            boundary -= 1
+        if spoken_differential_continuation(tokens[boundary:first - 1],
+                                           source[tokens[first - 1].start:run[-1].end]):
+            return True
         prior = tokens[max(0, first - 4):first - 1]
         if compact_tail(prior):
             return True
@@ -397,6 +414,8 @@ def linked(left, right, left_tokens, right_tokens):
         return False
     last, first = left_tokens[-1], right_tokens[0]
     if starts_continuation(first) or ends_continuation(last):
+        return True
+    if lhs.endswith(",") and spoken_differential_continuation(left_tokens[:-1], ", " + rhs):
         return True
     if (not lhs.endswith(SENTENCE_END) and len(left_tokens) >= 2
             and left_tokens[-2].kind is Kind.FUNCTION and left_tokens[-2].value == "log_base"
@@ -532,6 +551,8 @@ def incomplete_preceding_cue(match, cue, previous_cue):
     current = significant(cue.text)
     if not before or not current:
         return False
+    if previous_cue.text.rstrip().endswith(",") and spoken_differential_continuation(before[:-1], ", " + cue.text):
+        return True
     prior = before[-2] if before[-1].source_text == "," and len(before) > 1 else before[-1]
     return ((starts_continuation(current[0]) and mathematical(prior, None))
             or ends_continuation(prior))

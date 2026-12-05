@@ -5,7 +5,7 @@ from .expression import (
     Postfix, PostfixOp, Relation, RelationOp, Span, Subscript, Symbol, Tree, Unary, UnaryOp, validate,
 )
 from .tokenizer import Form, Kind, POSTFIX_MODIFIERS, tokenize
-from .spoken_numbers import TRIG_FUNCTIONS, CALCULUS_QUANTITIES, latin_variable
+from .spoken_numbers import TRIG_FUNCTIONS, CALCULUS_QUANTITIES, latin_variable, radical_chain_rule
 
 PARSER_VERSION = "restricted-math-v1"
 MAX_PARSE_CHARS = 4096
@@ -123,6 +123,14 @@ class _Parser:
         def equality(left, right):
             self.position = len(tokens)
             return Relation(span(left, right), (left, right), (RelationOp.EQUAL,))
+
+        if radical_chain_rule(tokens) and tokens[11].kind is Kind.SCOPE:
+            radical = Function(tokens[2].value)
+            left = call(0, Function.DIFFERENTIAL, call(1, Function.COS, call(2, radical, symbol(4))))
+            sine = call(7, Function.SIN, call(8, radical, symbol(10)))
+            signed = Unary(Span(tokens[6].start, sine.span.end), UnaryOp.MINUS, sine)
+            factor = call(12, Function.DIFFERENTIAL, call(13, radical, symbol(15)))
+            return equality(left, binary(BinaryOp.MULTIPLY, signed, factor))
 
         if matches(((f, "log"), (w, "of"), (v, "x"), (p, "^"), (v, "m"),
                     (r, "="), (v, "m"), (o, "*"), (f, "log"), (w, "of"), (v, "x"))):
