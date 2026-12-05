@@ -373,6 +373,10 @@ class Background:
             if self.current is None and self.spool_key and self.spool_key[0] not in self.pending:
                 self.drop_spool()
 
+    def active_grant(self, job_id):
+        guard = self.guards.get(job_id)
+        return job_id in self.pending and (guard is None or guard())
+
     def submit(self, identity, name, token, start=0, *, refresh=None, guard=None, preserve_active=False):
         manifest = self.runner.source.manifest(identity.item_id, token)
         if manifest.identity != identity:
@@ -386,7 +390,7 @@ class Background:
             if guard is not None and not guard():
                 raise SourceError("unauthorized")
             job = self.store.submit(identity, name, profile(name, self.config), manifest.duration_ms, start)
-            if job.state == "pending" and not (preserve_active and job.id in self.pending):
+            if job.state == "pending" and not (preserve_active and self.active_grant(job.id)):
                 self.grant(job.id, token, refresh, guard)
             return self.status(job)
 
@@ -424,7 +428,7 @@ class Background:
             job = self.store.get(job_id)
             if guard is not None and not guard():
                 raise SourceError("unauthorized")
-            if preserve_active and action == "resume" and job_id in self.pending:
+            if preserve_active and action == "resume" and self.active_grant(job_id):
                 return self.status(job)
             if action == "reauthorize":
                 if job.state == "pending" and job_id not in self.pending and self.current != job_id:

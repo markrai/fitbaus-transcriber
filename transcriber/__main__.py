@@ -7,6 +7,7 @@ import tempfile
 import http.client
 import re
 import warnings
+from pathlib import Path
 
 from .audiobookshelf import Audiobookshelf, SourceError, valid_bearer, identifier
 from .config import Config
@@ -75,6 +76,11 @@ def main(argv=None):
     notation = commands.add_parser("stage-notation")
     notation.add_argument("--token-stdin", action="store_true", required=True)
     notation.add_argument("--candidate-id", required=True)
+    enrichment = commands.add_parser("prepare-epub")
+    enrichment.add_argument("--job-id", required=True)
+    enrichment.add_argument("--file-id", required=True)
+    enrichment.add_argument("--work-dir", type=Path, required=True)
+    enrichment.add_argument("--token-stdin", action="store_true")
     retirement = commands.add_parser("retirement-plan")
     retirement.add_argument("--item-id", required=True)
     retirement.add_argument("--token-stdin", action="store_true")
@@ -128,6 +134,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         config = Config.from_env()
+        if args.command == "prepare-epub":
+            from .enrichment.prepared import prepare_from_retained
+            from .workbench.coordinator import Library
+
+            token = source_credential(config, args.token_stdin)
+            library = Library(config.source.base_url, config.source.source_id, token)
+            result = prepare_from_retained(config.data_dir / "background" / "background.sqlite3",
+                                           args.job_id, config.engine, library,
+                                           args.file_id, args.work_dir.resolve())
+            print(json.dumps(result, indent=2))
+            return 0
         if args.command in ("retirement-plan", "qualify-supersession"):
             item = identifier(args.item_id)
             token = source_credential(config, args.token_stdin)
