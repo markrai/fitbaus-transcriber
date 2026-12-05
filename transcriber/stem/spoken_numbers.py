@@ -166,7 +166,13 @@ def expand_compact_products(source, tokens):
         fractional = (previous is not None and previous.kind is Kind.FRACTION and index >= 2
                       and tokens[index - 2].kind is Kind.RELATION
                       and horizontal_gap(source, previous, token))
-        if token.kind is Kind.WORD and (attached or fractional) and compact_variables(token.source_text):
+        fractional_lhs = (previous is not None and previous.kind is Kind.FRACTION
+                          and index + 1 < len(tokens)
+                          and tokens[index + 1].kind is Kind.RELATION
+                          and tokens[index + 1].value == "="
+                          and horizontal_gap(source, previous, token)
+                          and horizontal_gap(source, token, tokens[index + 1]))
+        if token.kind is Kind.WORD and (attached or fractional or fractional_lhs) and compact_variables(token.source_text):
             result.extend(Token(Kind.SYMBOL, char, Form.SYMBOLIC, token.start + offset,
                                 token.start + offset + 1, char)
                           for offset, char in enumerate(token.source_text))
@@ -308,6 +314,25 @@ def normalize_function_tokens(source, tokens):
                                 following.end, source[token.start:following.end]))
             i += 2
             continue
+        if (token.kind is Kind.WORD and token.value.lower() == "the"
+                and following is not None and following.kind is Kind.FUNCTION
+                and following.value in ("sqrt", "cbrt")
+                and i + 2 < len(tokens) and tokens[i + 2].kind is Kind.WORD
+                and tokens[i + 2].value.lower() == "of"
+                and result and horizontal_gap(source, result[-1], token)
+                and horizontal_gap(source, token, following)
+                and horizontal_gap(source, following, tokens[i + 2])):
+            differential = result[-1].kind is Kind.FUNCTION and result[-1].value == "differential"
+            quantity_product = (len(result) >= 3 and result[-3].kind is Kind.SCOPE
+                                and result[-3].value == "quantity"
+                                and result[-2].kind is Kind.NUMBER
+                                and result[-1].kind is Kind.OPERATOR
+                                and result[-1].value == "*" and result[-1].form is Form.SPOKEN)
+            if differential or quantity_product:
+                result.append(Token(Kind.FUNCTION, following.value, following.form,
+                                    token.start, following.end, source[token.start:following.end]))
+                i += 2
+                continue
         if (token.source_text == "," and following is not None and trig_token(following)
                 and equation_product(tokens, i) and horizontal_gap(source, token, following)):
             argument_index = i + 2

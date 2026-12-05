@@ -56,6 +56,20 @@ class NarrationNotationTests(unittest.TestCase):
         self.assertEqual(text[first.end:second.start], ", and then ")
         self.assertEqual(text[second.end:], ". The result is unchanged.")
 
+    def test_compact_fraction_equations_and_radical_denominator_narration(self):
+        phrase = "one-half ab equals z"
+        self.assertEqual(self.pairs("We obtain " + phrase + "."),
+                         [(phrase, r"\frac{1}{2}ab=z")])
+        phrase = "d of the square root of z equals dz over the quantity of 2 times the square root of z"
+        self.assertEqual(self.pairs("We obtain " + phrase + "."),
+                         [(phrase, r"d\left(\sqrt{z}\right)=\frac{dz}{2\times\sqrt{z}}")])
+        for source in ("We spent one-half my savings.",
+                       "One-half kg equals z.",
+                       "The quantity of 2 times the square root of z plus y.",
+                       "d of the square root of z plus y."):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
     def test_trig_quotient_and_nested_radical_narration(self):
         phrase = "sine capital X divided by sine capital Y equals p over lowercase q"
         self.assertEqual(self.pairs("We obtain " + phrase + "."),
@@ -433,6 +447,18 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_radical_differential_quotient_across_cues(self):
+        matches = self.matches("d of the square root of z equals",
+                               "dz over the quantity of 2 times the square root of z.")
+        self.assertEqual([m.latex for m in matches],
+                         [r"d\left(\sqrt{z}\right)=\frac{dz}{2\times\sqrt{z}}"])
+        self.assertEqual([s.source_text for s in matches[0].spans],
+                         ["d of the square root of z equals",
+                          "dz over the quantity of 2 times the square root of z"])
+        self.assertEqual(self.matches("d of the square root of z equals",
+                                      "dz over the quantity of 2 times the square root of z.",
+                                      gap=MAX_GAP_MS + 1), ())
 
     def test_trigonometric_quotient_across_cues(self):
         matches = self.matches("Sine capital X divided by sine capital Y",
