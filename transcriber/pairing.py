@@ -68,12 +68,17 @@ class Pairing:
     def authorized(self, token):
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
             return False
+        return self.authorized_digest(self.digest(token))
+
+    def authorized_digest(self, digest):
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            return False
         with self.lock:
             if not self.path.exists():
                 return False
             db = self._connect()
             try:
-                return db.execute("SELECT 1 FROM devices WHERE digest = ?", (self.digest(token),)).fetchone() is not None
+                return db.execute("SELECT 1 FROM devices WHERE digest = ?", (digest,)).fetchone() is not None
             finally:
                 db.close()
 
