@@ -1,0 +1,368 @@
+{
+  "schema": "fitbaus.stem.confirmation-label-plan/v1",
+  "engine_revision": "ba0ce5010948aea5147f7ecac2b871467b7dfb9a",
+  "policy": {
+    "recognition": "explicit-notation-v24",
+    "latex": "explicit-ast-latex-v13",
+    "narration": "explicit-narration-v27"
+  },
+  "manifest": "v27-confirm-20261206-092917-5809bd82-manifest.json",
+  "sources": [
+    {
+      "genre": "stem",
+      "sample_sha256": "cf1a3acd7fb137420de77663e4a8aa3f905622f5e2e5de3bac503d9ca900b798",
+      "draft_sha256": "5d0c2f0764716542cbf9ffb5da7c4d7efde7a4c644983c362ebf7621eaeb504d",
+      "windows": [
+        {
+          "start_ms": 1500000,
+          "expected": []
+        },
+        {
+          "start_ms": 1800000,
+          "expected": []
+        },
+        {
+          "start_ms": 2100000,
+          "expected": [
+            {
+              "latex": "\\frac{1}{2}",
+              "spans": [
+                {
+                  "cue_index": 23,
+                  "start": 20,
+                  "end": 28
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{1}{2}",
+              "spans": [
+                {
+                  "cue_index": 24,
+                  "start": 37,
+                  "end": 66
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{1}{3}",
+              "spans": [
+                {
+                  "cue_index": 24,
+                  "start": 68,
+                  "end": 77
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{3}{4}",
+              "spans": [
+                {
+                  "cue_index": 26,
+                  "start": 24,
+                  "end": 38
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{3}{4}=\\frac{1}{2}+\\frac{1}{4}",
+              "spans": [
+                {
+                  "cue_index": 26,
+                  "start": 87,
+                  "end": 92
+                },
+                {
+                  "cue_index": 27,
+                  "start": 0,
+                  "end": 62
+                }
+              ]
+            },
+            {
+              "latex": "3\\frac{1}{3}",
+              "spans": [
+                {
+                  "cue_index": 31,
+                  "start": 60,
+                  "end": 77
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "start_ms": 2400000,
+          "expected": [
+            {
+              "latex": "\\frac{8}{9}",
+              "spans": [
+                {
+                  "cue_index": 23,
+                  "start": 9,
+                  "end": 21
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{8}{9}",
+              "spans": [
+                {
+                  "cue_index": 24,
+                  "start": 40,
+                  "end": 52
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{1}{100}",
+              "spans": [
+                {
+                  "cue_index": 26,
+                  "start": 42,
+                  "end": 63
+                }
+              ]
+            },
+            {
+              "latex": "3^{2}+4^{2}=25",
+              "spans": [
+                {
+                  "cue_index": 47,
+                  "start": 50,
+                  "end": 101
+                },
+                {
+                  "cue_index": 48,
+                  "start": 0,
+                  "end": 14
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "start_ms": 2700000,
+          "expected": [
+            {
+              "latex": "119^{2}+120^{2}=169^{2}",
+              "spans": [
+                {
+                  "cue_index": 1,
+                  "start": 65,
+                  "end": 94
+                },
+                {
+                  "cue_index": 2,
+                  "start": 0,
+                  "end": 28
+                }
+              ]
+            },
+            {
+              "latex": "4601^{2}+4800^{2}=6649^{2}",
+              "spans": [
+                {
+                  "cue_index": 6,
+                  "start": 18,
+                  "end": 41
+                },
+                {
+                  "cue_index": 7,
+                  "start": 0,
+                  "end": 50
+                },
+                {
+                  "cue_index": 8,
+                  "start": 0,
+                  "end": 56
+                }
+              ]
+            },
+            {
+              "latex": "4601-3600=1001",
+              "spans": [
+                {
+                  "cue_index": 31,
+                  "start": 28,
+                  "end": 69
+                },
+                {
+                  "cue_index": 32,
+                  "start": 0,
+                  "end": 42
+                }
+              ]
+            },
+            {
+              "latex": "\\sqrt{2}",
+              "spans": [
+                {
+                  "cue_index": 40,
+                  "start": 60,
+                  "end": 78
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "start_ms": 3000000,
+          "expected": [
+            {
+              "latex": "\\frac{24}{60}",
+              "spans": [
+                {
+                  "cue_index": 9,
+                  "start": 71,
+                  "end": 83
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{24}{60}",
+              "spans": [
+                {
+                  "cue_index": 10,
+                  "start": 29,
+                  "end": 41
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{51}{60\\times60}",
+              "spans": [
+                {
+                  "cue_index": 12,
+                  "start": 69,
+                  "end": 93
+                },
+                {
+                  "cue_index": 13,
+                  "start": 0,
+                  "end": 9
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{10}{60\\times60\\times60}",
+              "spans": [
+                {
+                  "cue_index": 14,
+                  "start": 48,
+                  "end": 86
+                }
+              ]
+            },
+            {
+              "latex": "\\sqrt{2}",
+              "spans": [
+                {
+                  "cue_index": 17,
+                  "start": 86,
+                  "end": 92
+                },
+                {
+                  "cue_index": 18,
+                  "start": 0,
+                  "end": 9
+                }
+              ]
+            },
+            {
+              "latex": "\\sqrt{2}\\approx1+\\frac{24}{60}+\\frac{51}{60\\times60}+\\frac{10}{60\\times60\\times60}\\approx1.414213",
+              "spans": [
+                {
+                  "cue_index": 18,
+                  "start": 84,
+                  "end": 95
+                },
+                {
+                  "cue_index": 19,
+                  "start": 0,
+                  "end": 97
+                },
+                {
+                  "cue_index": 20,
+                  "start": 0,
+                  "end": 72
+                }
+              ]
+            },
+            {
+              "latex": "\\sqrt{2}",
+              "spans": [
+                {
+                  "cue_index": 21,
+                  "start": 47,
+                  "end": 63
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{1}{1000000}",
+              "spans": [
+                {
+                  "cue_index": 22,
+                  "start": 0,
+                  "end": 21
+                }
+              ]
+            },
+            {
+              "latex": "\\frac{3}{4}",
+              "spans": [
+                {
+                  "cue_index": 33,
+                  "start": 52,
+                  "end": 66
+                }
+              ]
+            },
+            {
+              "latex": "x^{2}+x=\\frac{3}{4}",
+              "spans": [
+                {
+                  "cue_index": 35,
+                  "start": 13,
+                  "end": 51
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "genre": "non-stem",
+      "sample_sha256": "b483625ba26da1c3bee8827026b80a31c8151fa174286bd6a77f0760f373544d",
+      "draft_sha256": "31bfa1d61507d387738d275f956e46d11a0969af1ceb1333ab5a1cebbaad5067",
+      "windows": [
+        {
+          "start_ms": 1500000,
+          "expected": []
+        },
+        {
+          "start_ms": 1800000,
+          "expected": []
+        },
+        {
+          "start_ms": 2100000,
+          "expected": []
+        },
+        {
+          "start_ms": 2400000,
+          "expected": []
+        },
+        {
+          "start_ms": 2700000,
+          "expected": []
+        },
+        {
+          "start_ms": 3000000,
+          "expected": []
+        }
+      ]
+    }
+  ]
+}
