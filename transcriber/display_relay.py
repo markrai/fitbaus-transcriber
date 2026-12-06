@@ -11,6 +11,8 @@ SCHEMA = "fitbaus.display/v1"
 MAX_SESSIONS = 16
 SESSION_TTL = 12 * 3600
 FRAME_TTL = 8
+PRESENCE_TTL = 12
+MAX_RECEIVERS = 32
 TEXT_LIMITS = {"title": 200, "author": 160, "clock": 64,
                "narration": 480, "summary": 240, "status": 64}
 READER_PATTERN = re.compile(r"tv_[0-9a-f]{32}")
@@ -60,8 +62,12 @@ class DisplayRelay:
         self.clock = clock
         self.lock = threading.Lock()
         self.sessions = {}
+        self.receivers = {}
 
     def _prune(self, now):
+        for key, deadline in list(self.receivers.items()):
+            if now >= deadline:
+                del self.receivers[key]
         for key, session in list(self.sessions.items()):
             if now >= session.expires:
                 del self.sessions[key]
@@ -73,11 +79,30 @@ class DisplayRelay:
             raise DisplayError(401, "display_unauthorized")
 
     def start(self, owner, reader):
-        digest = reader_digest(reader)
+        return self._start(owner, reader_digest(reader), False)
+
+    def start_discovered(self, owner, display_id):
+        if not isinstance(display_id, str) or re.fullmatch(r"[0-9a-f]{64}", display_id) is None:
+            raise DisplayError(400, "invalid_display_id")
+        return self._start(owner, display_id, True)
+
+    def available(self, owner):
+        with self.lock:
+            self._prune(self.clock())
+            self._owner(owner)
+            return {"displays": [
+                {"id": key, "name": "Roku · " + key[-6:].upper()}
+                for key in sorted(self.receivers)
+                if key not in self.sessions or self.sessions[key].owner == owner
+            ]}
+
+    def _start(self, owner, digest, discovered):
         with self.lock:
             now = self.clock()
             self._prune(now)
             self._owner(owner)
+            if discovered and digest not in self.receivers:
+                raise DisplayError(404, "display_not_found")
             existing = self.sessions.get(digest)
             if existing is not None and existing.owner != owner:
                 raise DisplayError(409, "display_in_use")
@@ -121,10 +146,15 @@ class DisplayRelay:
             del self.sessions[session.reader]
             return {"stopped": True}
 
-    def read(self, reader):
+    def read(self, reader, announce=False):
         digest = reader_digest(reader)
         with self.lock:
-            self._prune(self.clock())
+            now = self.clock()
+            self._prune(now)
+            if announce:
+                if digest not in self.receivers and len(self.receivers) >= MAX_RECEIVERS:
+                    raise DisplayError(429, "display_receiver_limit")
+                self.receivers[digest] = now + PRESENCE_TTL
             session = self.sessions.get(digest)
             if session is None:
                 raise DisplayError(404, "display_not_found")
@@ -138,3 +168,4 @@ class DisplayRelay:
     def clear(self):
         with self.lock:
             self.sessions.clear()
+            self.receivers.clear()
