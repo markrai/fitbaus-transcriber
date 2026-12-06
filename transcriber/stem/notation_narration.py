@@ -8,10 +8,11 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import (
     COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, bounded_power_value, compact_variables,
-    bounded_numeric_restatement, power_value_indices, restatement_indices, tokenize_explicit, trig_token,
+    bounded_numeric_restatement, explicit_negation_marker, power_value_indices,
+    restatement_indices, tokenize_explicit, trig_token,
 )
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v25"
+NARRATION_NOTATION_VERSION = "explicit-narration-v26"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -156,7 +157,7 @@ def punctuation_continuation(tokens, first, last):
     return following > last and following < len(tokens) and starts_continuation(tokens[following])
 
 
-def prose_collision(run, before, after):
+def prose_collision(run, before, after, *, signed_alternative=False):
     first, last = run[0], run[-1]
     if any(t.kind is Kind.SCIENTIFIC for t in run):
         if before is not None and before.value.lower() in ("model", "version", "serial", "code", "part"):
@@ -201,9 +202,8 @@ def prose_collision(run, before, after):
             return True
         if last.kind is Kind.EXPONENT and tail in ("away", "off"):
             return True
-        if all(t.kind in (Kind.NUMBER, Kind.OPERATOR) for t in run) and all(
-            t.form is Form.SPOKEN for t in run
-        ):
+        if (not signed_alternative and all(t.kind in (Kind.NUMBER, Kind.OPERATOR) for t in run)
+                and all(t.form is Form.SPOKEN for t in run)):
             return True
     if any(integral_marker(t) for t in run) and after is not None:
         if after.kind is Kind.WORD and after.value.lower() in ("constant", "with", "from", "to", "evaluated"):
@@ -429,6 +429,67 @@ def restatement_context(source, run):
     return not suffix or suffix[0] in ".,;!"
 
 
+SIGNED_SCALAR_SUBJECT = re.compile(
+    r"\b(?:number|value|residual|error|difference|coefficient|coordinate|result|"
+    r"integer|scalar|quantity|score)[ \t]+(?:is|was|of|equals)"
+    r"(?:[ \t]+(?:about|approximately))?[ \t]*$",
+    re.IGNORECASE,
+)
+DETACHED_QUANTITY = re.compile(
+    r"\b(?:number|count|sum|product|total|average|mean|length|area|volume|"
+    r"difference|value|amount|quantity|size|weight|height|width|distance)"
+    r"[ \t]+of[ \t]+(?:[A-Za-z]+[ \t]+){1,5}$",
+    re.IGNORECASE,
+)
+
+
+def signed_scalar(run):
+    return (len(run) == 2 and run[0].kind is Kind.OPERATOR
+            and run[0].value in ("+", "-")
+            and run[1].kind in (Kind.NUMBER, Kind.FRACTION, Kind.SCIENTIFIC))
+
+
+def explicit_signed_scalar(run):
+    return (signed_scalar(run) and run[1].kind is Kind.NUMBER
+            and run[0].source_text.lower() in ("positive", "negative"))
+
+
+def signed_scalar_prefix(source, run, preceding_context=""):
+    prefix = source[:run[0].start]
+    if preceding_context and not re.search(r"[.!?;…]", prefix):
+        prefix = preceding_context[-120:] + " " + prefix
+    return re.split(r"[.!?;…]", prefix[-160:])[-1]
+
+
+def signed_scalar_alternative(source, tokens, first, last):
+    run = tokens[first:last]
+    if (not explicit_signed_scalar(run)
+            or not SIGNED_SCALAR_SUBJECT.search(signed_scalar_prefix(source, run))
+            or last + 2 >= len(tokens) or not word(tokens[last], "or")):
+        return False
+    other = tokens[last + 1:last + 3]
+    if (not explicit_signed_scalar(other) or other[0].value == run[0].value
+            or any(c not in " \t" for left, right in zip(
+                tokens[last - 1:last + 2], tokens[last:last + 3])
+                   for c in source[left.end:right.start])):
+        return False
+    suffix = source[other[-1].end:].lstrip(" \t")
+    return not suffix or suffix[0] in ".,;!"
+
+
+def signed_scalar_context(source, run, preceding_context):
+    if not signed_scalar(run):
+        return True
+    prefix = signed_scalar_prefix(source, run, preceding_context)
+    if explicit_negation_marker(run[0]):
+        suffix = source[run[-1].end:].lstrip(" \t")
+        return (SIGNED_SCALAR_SUBJECT.search(prefix) is not None
+                and (not suffix or suffix[0] in ".,;!"))
+    if run[0].source_text.lower() in ("plus", "minus"):
+        return DETACHED_QUANTITY.search(prefix) is None
+    return True
+
+
 def recognize_narration(source: str, *, preceding_context="") -> tuple[NarrationNotation, ...]:
     if not isinstance(source, str) or len(source) > MAX_SOURCE_CHARS:
         raise ValueError("Invalid notation narration source")
@@ -470,10 +531,12 @@ def recognize_narration(source: str, *, preceding_context="") -> tuple[Narration
         if (end - start <= MAX_PARSE_CHARS and not (numeric_punctuation or numeric_suffix or numeric_unit)
                 and not incomplete_boundary(source, tokens, first, last)
                 and not punctuation_continuation(tokens, first, last)
-                and not prose_collision(run, before, after)
+                and not prose_collision(run, before, after, signed_alternative=
+                                        signed_scalar_alternative(source, tokens, first, last))
                 and power_value_context(source, run, after)
                 and restatement_context(source, run)
-                and not restatement_unit_continuation(source, tokens, first)):
+                and not restatement_unit_continuation(source, tokens, first)
+                and signed_scalar_context(source, run, preceding_context)):
             candidate = source[start:end]
             result = recognize_explicit(candidate)
             if (result is not None and degree_context(source, run) and fraction_context(source, run, preceding_context)

@@ -675,6 +675,38 @@ def normalize_numeric_restatements(source, tokens):
     return result
 
 
+def explicit_negation_marker(token):
+    return (token.kind is Kind.OPERATOR and token.value == "-"
+            and token.form is Form.SPOKEN
+            and token.source_text.lower().split() == ["negative", "of"])
+
+
+def bounded_explicit_negation(tokens):
+    indices = tuple(i for i, token in enumerate(tokens) if explicit_negation_marker(token))
+    return (not indices or (indices == (0,) and len(tokens) == 2
+                            and tokens[1].kind is Kind.NUMBER))
+
+
+def normalize_explicit_negation(source, tokens):
+    result = []
+    i = 0
+    while i < len(tokens):
+        row = tokens[i:i + 3]
+        if (len(row) == 3 and row[0].kind is Kind.OPERATOR
+                and row[0].source_text.lower() == "negative"
+                and row[1].kind is Kind.WORD and row[1].source_text.lower() == "of"
+                and row[2].kind in (Kind.NUMBER, Kind.NUMERIC_INVALID)
+                and all(horizontal_gap(source, left, right)
+                        for left, right in zip(row, row[1:]))):
+            result.append(Token(Kind.OPERATOR, "-", Form.SPOKEN, row[0].start,
+                                row[1].end, source[row[0].start:row[1].end]))
+            i += 2
+        else:
+            result.append(tokens[i])
+            i += 1
+    return result
+
+
 def tokenize_explicit(source):
     raw = tokenize(source, expanded=True)
     significant = tuple(t for t in raw if t.kind is not Kind.WHITESPACE)
@@ -800,7 +832,8 @@ def tokenize_explicit(source):
     normalized = normalize_inverse_continuation(source, normalized)
     normalized = normalize_radical_chain_tokens(source, normalized)
     normalized = normalize_power_value_relations(source, normalized)
-    for token in normalize_numeric_restatements(source, normalized):
+    normalized = normalize_numeric_restatements(source, normalized)
+    for token in normalize_explicit_negation(source, normalized):
         if token.start > cursor:
             result.append(Token(Kind.WHITESPACE, source[cursor:token.start], Form.RAW,
                                 cursor, token.start, source[cursor:token.start]))

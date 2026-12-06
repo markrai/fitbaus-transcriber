@@ -15,6 +15,35 @@ class NarrationNotationTests(unittest.TestCase):
             self.assertEqual(source[match.start:match.end], match.source_text)
         return [(match.source_text, match.latex) for match in matches]
 
+    def test_signed_numeric_alternatives(self):
+        self.assertEqual(self.pairs("Whether a number is positive five or negative five,"),
+                         [("positive five", "+5"), ("negative five", "-5")])
+        self.assertEqual(self.pairs("The residual is negative two or positive three."),
+                         [("negative two", "-2"), ("positive three", "+3")])
+        self.assertEqual(self.pairs("The value is about negative of 5."),
+                         [("negative of 5", "-5")])
+        self.assertEqual(self.pairs("The negative of 5 people arrived."), [])
+        self.assertEqual(self.pairs("The residual is negative of 5 meters."), [])
+        self.assertEqual(self.pairs("The survey was positive five or negative five ratings."), [])
+        self.assertEqual(self.pairs("The value is positive five or negative five percent."), [])
+        self.assertNotIn(("positive five", "+5"),
+                         self.pairs("The value is positive five or positive three."))
+
+    def test_detached_quantity_operations(self):
+        for source in (
+            "Divide by the number of points minus 2.",
+            "The total of all observations plus 3.",
+            "The length of the path minus 4.",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+        self.assertEqual(self.pairs("The number of points. Consider minus 2."),
+                         [("minus 2", "-2")])
+        self.assertEqual(self.pairs("Average plus 5 and minus 5, and you get 0."),
+                         [("plus 5", "+5"), ("minus 5", "-5")])
+        self.assertEqual(self.pairs("The number of points minus 2. Then x squared."),
+                         [("x squared", "x^{2}")])
+
     def test_verified_numeric_restatements_in_context(self):
         for phrase, suffix, expected in (
             ("three times a thousand, or three thousand", " square miles.", r"3\times1000=3000"),
@@ -505,6 +534,23 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_signed_scalar_and_quantity_cue_boundaries(self):
+        matches = self.matches("The residual is about negative", "of 5,")
+        self.assertEqual([m.latex for m in matches], ["-5"])
+        self.assertEqual([p.source_text for p in matches[0].spans], ["negative", "of 5"])
+        self.assertEqual(self.matches("The residual is about negative", "of 5,",
+                                      gap=MAX_GAP_MS + 1), ())
+        self.assertEqual(self.matches("Divide by the number of points", "minus 2."), ())
+        self.assertEqual(self.matches("The residual is about negative of", "5 meters."), ())
+        current = TranscriptWindow(self.identity, 0, 300000, (
+            Cue(295000, 300000, "The residual is about negative"),
+        ))
+        following = TranscriptWindow(self.identity, 300000, 600000, (
+            Cue(300000, 305000, "of 5,"),
+        ))
+        self.assertEqual(recognize_window(current, following).matches, ())
+        self.assertEqual(recognize_window(following, preceding_window=current).matches, ())
 
     def test_verified_numeric_restatement_cue_boundaries(self):
         for left, right, expected, spans in (

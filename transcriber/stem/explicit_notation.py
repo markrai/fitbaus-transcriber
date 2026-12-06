@@ -6,10 +6,11 @@ from .notation_latex import to_latex
 from .parser import MAX_PARSE_CHARS, ParseError, parse_tokens
 from .tokenizer import Form, GREEK, Kind, POSTFIX_MODIFIERS, Token
 from .spoken_numbers import (
-    CALCULUS_QUANTITIES, bounded_numeric_restatement, bounded_power_value, latin_variable, tokenize_explicit,
+    CALCULUS_QUANTITIES, bounded_explicit_negation, bounded_numeric_restatement,
+    bounded_power_value, latin_variable, tokenize_explicit,
 )
 
-NOTATION_VERSION = "explicit-notation-v22"
+NOTATION_VERSION = "explicit-notation-v23"
 NAMED_SYMBOL_RULE = "named_math_symbol"
 NAMED_SYMBOLS = frozenset(GREEK) | frozenset(name.capitalize() for name in GREEK) | {"hbar"}
 
@@ -122,7 +123,8 @@ def recognize_explicit(source: str) -> ExplicitNotation | None:
             tree = parse_tokens(text, canonical, explicit_notation=True)
             return ExplicitNotation(start, start + len(text), text, tree, MASS_ENERGY_MARKER)
         significant = tuple(t for t in tokens if t.kind is not Kind.WHITESPACE)
-        if not bounded_power_value(text, significant) or not bounded_numeric_restatement(significant):
+        if (not bounded_power_value(text, significant) or not bounded_numeric_restatement(significant)
+                or not bounded_explicit_negation(significant)):
             return None
         if not supported_calculus_context(tokens):
             return None
