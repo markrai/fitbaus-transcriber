@@ -19,6 +19,24 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_explicit_bounded_numeric_negation(self):
+        for source, expected in (
+            ("negative of five", "-5"),
+            ("negative of 2.5", "-2.5"),
+            ("positive five", "+5"),
+        ):
+            with self.subTest(source=source):
+                match = recognize_explicit(source)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.source_text, source)
+                self.assertEqual(match.latex(), expected)
+                validate(match.tree, source)
+        for source in ("negative of x", "negative of five plus 2",
+                       "x equals negative of five", "negative of 5 meters",
+                       "negative of 5 squared", "negative of 1,5"):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+
     def test_verified_numeric_product_restatements(self):
         for source, expected in (
             ("three times a thousand, or three thousand", r"3\times1000=3000"),
