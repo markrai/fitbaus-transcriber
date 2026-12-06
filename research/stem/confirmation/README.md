@@ -31,3 +31,15 @@ Only after reviewing and approving the entire proposed label set, run:
 This explicitly attests complete blind labels and writes two new local labeled packs through the existing exclusive-write review API. It does not run recognition. If approval is interrupted between writes, retain the successful file and inspect the local state before retrying; the tool will not overwrite an existing pack. The review plan is model-assisted; human semantic accuracy and independent label provenance are not established by hash or span validation.
 
 Scoring is a separate step on the exact frozen engine revision. Do not score before approval or change the labels after inspecting predictions. Report all mismatches, retain the original acceptance thresholds, and do not use this now-exposed label plan as a new unseen corpus for future revisions. Rendering, deployment and physical playback are separate gates.
+
+## Score the approved v27 confirmation
+
+The operator has reported both approved label hashes. The scoring runner pins them and both sample hashes, validates both packs before any inference, and invokes the original evaluator from an isolated detached worktree. From the updated canonical checkout:
+
+```powershell
+$Python = 'C:\dev\project\fitbaus-heavy-transcriber\.venv\Scripts\python.exe'
+$Work = 'C:\dev\project\fitbaus-heavy-transcriber\work'
+& $Python -B -m research.stem.confirmation_score --work-dir $Work
+```
+
+The runner writes per-genre full discrepancy reports and a combined summary to the local stem-qualification directory under unique names. Console output includes counts and hashes but not narration. Numeric targets are at least 98% precision, 90% recall, and zero non-STEM false positives. With 24 positive labels, that means at least 22 exact matches and no false positives. Even when these numeric gates are met, the result is REVIEW_REQUIRED until mismatch and invention review is complete. This is retained-text evaluation only; no new transcription, rendering, deployment, or label modification. Keep local reports private.
