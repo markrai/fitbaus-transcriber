@@ -124,6 +124,7 @@ if [[ "$mode" == tests ]]; then
     bash -n scripts/verify-nas-stack.sh
     bash -n ci.sh
     bash -n legacy-heavy/ci.sh
+    bash -n heavy.sh
     test -x deploy.sh
     printf '\nPASS  tests\n'
     exit 0
