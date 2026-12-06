@@ -6,9 +6,12 @@ from transcriber.contract import Cue, TranscriptWindow
 from .explicit_notation import MASS_ENERGY, NAMED_SYMBOL_RULE, NAMED_SYMBOLS, recognize_explicit
 from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
-from .spoken_numbers import COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, tokenize_explicit, trig_token
+from .spoken_numbers import (
+    COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, power_value_relation,
+    power_value_subject, tokenize_explicit, trig_token,
+)
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v23"
+NARRATION_NOTATION_VERSION = "explicit-narration-v24"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -353,6 +356,46 @@ def incomplete_boundary(source, tokens, first, last):
     return False
 
 
+def power_value_relations(source, tokens):
+    for i in range(2, len(tokens) - 1):
+        if (power_value_relation(tokens[i])
+                and power_value_subject(source, tokens[i - 2], tokens[i - 1])):
+            yield i
+
+
+def power_value_crosses(source, tokens, boundary):
+    for i in power_value_relations(source, tokens):
+        j = i + 1
+        if tokens[j].kind is Kind.OPERATOR and j + 1 < len(tokens):
+            j += 1
+        if tokens[i - 2].start < boundary < tokens[j].end:
+            yield tokens[i - 2].start
+
+
+def power_value_context(source, run, after):
+    relations = tuple(power_value_relations(source, run))
+    if not relations:
+        return True
+    if relations != (2,) or len(run) not in (4, 5):
+        return False
+    if len(run) == 5 and (run[3].kind is not Kind.OPERATOR or run[3].value not in ("+", "-")):
+        return False
+    if run[-1].kind is not Kind.NUMBER:
+        return False
+    nominal = run[2].source_text.lower() == "of"
+    if nominal and not re.search(r"\b(?:our|your|their|its|the|a|an|with)\s*$",
+                                 source[:run[0].start], re.IGNORECASE):
+        return False
+    if after is None or after.kind is Kind.PUNCTUATION and after.source_text in (".", ",", ";", "!"):
+        return True
+    suffix = source[run[-1].end:]
+    if re.match(r"^[ \t]+after[ \t]+all[ \t]*(?:[.!;,]|$)", suffix, re.IGNORECASE):
+        return True
+    return nominal and re.match(
+        r"^[ \t]+(?:is|was)[ \t]+(?!not\b|about\b|approximately\b|equal\b)[A-Za-z]{3,}\b",
+        suffix, re.IGNORECASE) is not None
+
+
 def recognize_narration(source: str, *, preceding_context="") -> tuple[NarrationNotation, ...]:
     if not isinstance(source, str) or len(source) > MAX_SOURCE_CHARS:
         raise ValueError("Invalid notation narration source")
@@ -391,7 +434,8 @@ def recognize_narration(source: str, *, preceding_context="") -> tuple[Narration
         if (end - start <= MAX_PARSE_CHARS and not (numeric_punctuation or numeric_suffix or numeric_unit)
                 and not incomplete_boundary(source, tokens, first, last)
                 and not punctuation_continuation(tokens, first, last)
-                and not prose_collision(run, before, after)):
+                and not prose_collision(run, before, after)
+                and power_value_context(source, run, after)):
             candidate = source[start:end]
             result = recognize_explicit(candidate)
             if (result is not None and degree_context(source, run) and fraction_context(source, run, preceding_context)
@@ -441,7 +485,10 @@ def linked(left, right, left_tokens, right_tokens):
     boundary = len(lhs)
     if any(m.start() < boundary < m.end() for m in MASS_SPLIT.finditer(joined)):
         return True
-    for token in significant(joined):
+    joined_tokens = significant(joined)
+    if not lhs.endswith(SENTENCE_END) and any(True for _ in power_value_crosses(joined, joined_tokens, boundary)):
+        return True
+    for token in joined_tokens:
         if (not lhs.endswith(SENTENCE_END) and token.start == boundary + 1
                 and token.kind is Kind.RELATION and token.source_text.lower().split() == ["which", "equals"]):
             return True
@@ -513,6 +560,12 @@ def incomplete_following_cue(match, cue, next_cue):
     if next_cue is None or not 0 <= next_cue.start_ms - cue.end_ms <= MAX_GAP_MS:
         return False
     last = match.spans[-1]
+    lhs = cue.text.rstrip()
+    joined = lhs + " " + next_cue.text.lstrip()
+    if not lhs.endswith(SENTENCE_END) and any(
+            last.start <= start < last.end
+            for start in power_value_crosses(joined, significant(joined), len(lhs))):
+        return True
     if cue.text[last.end:].strip(" \t,.!?;…"):
         return False
     source = " ".join(span.source_text for span in match.spans)

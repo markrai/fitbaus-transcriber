@@ -155,6 +155,7 @@ class NotationDeliveryTests(unittest.TestCase):
             ("explicit-notation-v18", "explicit-ast-latex-v12", "explicit-narration-v21"),
             ("explicit-notation-v19", "explicit-ast-latex-v12", "explicit-narration-v22"),
             ("explicit-notation-v20", "explicit-ast-latex-v12", "explicit-narration-v23"),
+            ("explicit-notation-v21", "explicit-ast-latex-v12", "explicit-narration-v24"),
         ):
             self.value["policy"].update(recognition=recognition, latex=latex, narration=narration)
             self.assertFalse(self.stage()["reused"])

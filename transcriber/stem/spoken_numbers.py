@@ -489,6 +489,74 @@ def normalize_radical_chain_tokens(source, tokens):
     return result
 
 
+POWER_VALUE_CONNECTOR = re.compile(
+    r"(?:(?:value[ \t]+)?(?:is|was)(?:[ \t]+(?:about|approximately))?|of)(?![\w])",
+    re.IGNORECASE,
+)
+POWER_VALUE_EXISTING = frozenset({"is approximately"})
+POWER_VALUE_STATISTIC = re.compile(r"[Rr][\-‐‑]squared", re.IGNORECASE | re.ASCII)
+
+
+def power_value_subject(source, left, exponent):
+    return (latin_variable(left) and exponent.kind is Kind.EXPONENT
+            and exponent.value in ("2", "3")
+            and horizontal_gap(source, left, exponent))
+
+
+def power_value_relation(token):
+    phrase = " ".join(token.source_text.lower().split())
+    return (token.kind is Kind.RELATION and token.form is Form.SPOKEN
+            and phrase not in POWER_VALUE_EXISTING
+            and POWER_VALUE_CONNECTOR.fullmatch(phrase) is not None)
+
+
+def normalize_power_value_relations(source, tokens):
+    result = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if (len(result) >= 2 and power_value_subject(source, result[-2], result[-1])
+                and horizontal_gap(source, result[-1], token)
+                and (marker := POWER_VALUE_CONNECTOR.match(source, token.start))):
+            phrase = " ".join(marker.group().lower().split())
+            nominal = phrase == "of"
+            statistic = POWER_VALUE_STATISTIC.fullmatch(
+                source[result[-2].start:result[-1].end]) is not None
+            j = i
+            while j < len(tokens) and tokens[j].end <= marker.end():
+                j += 1
+            if (j > i and tokens[j - 1].end == marker.end() and j < len(tokens)
+                    and phrase not in POWER_VALUE_EXISTING and (not nominal or statistic)
+                    and horizontal_gap(source, tokens[j - 1], tokens[j])):
+                scalar = j
+                if tokens[scalar].kind is Kind.OPERATOR and tokens[scalar].value in ("+", "-"):
+                    scalar += 1
+                if scalar < len(tokens) and (scalar == j or horizontal_gap(source, tokens[j], tokens[scalar])):
+                    number = tokens[scalar]
+                    leading_decimal = (number.source_text == "." and scalar + 1 < len(tokens)
+                                       and tokens[scalar + 1].kind is Kind.NUMBER
+                                       and tokens[scalar + 1].form is Form.SYMBOLIC
+                                       and DIGITS.fullmatch(tokens[scalar + 1].value)
+                                       and number.end == tokens[scalar + 1].start
+                                       and len(tokens[scalar + 1].value) <= MAX_DECIMAL_DIGITS)
+                    if number.kind in (Kind.NUMBER, Kind.NUMERIC_INVALID, Kind.FRACTION, Kind.SCIENTIFIC) or leading_decimal:
+                        relation = "approx" if phrase.endswith(("about", "approximately")) else "="
+                        result.append(Token(Kind.RELATION, relation, Form.SPOKEN, token.start,
+                                            marker.end(), source[token.start:marker.end()]))
+                        if leading_decimal:
+                            result.extend(tokens[j:scalar])
+                            end = tokens[scalar + 1].end
+                            result.append(Token(Kind.NUMBER, "0." + tokens[scalar + 1].value,
+                                                Form.SYMBOLIC, number.start, end, source[number.start:end]))
+                            i = scalar + 2
+                        else:
+                            i = j
+                        continue
+        result.append(token)
+        i += 1
+    return result
+
+
 def tokenize_explicit(source):
     raw = tokenize(source, expanded=True)
     significant = tuple(t for t in raw if t.kind is not Kind.WHITESPACE)
@@ -612,7 +680,8 @@ def tokenize_explicit(source):
     normalized = normalize_log_tokens(source, normalized)
     normalized = normalize_named_functions(source, normalized)
     normalized = normalize_inverse_continuation(source, normalized)
-    for token in normalize_radical_chain_tokens(source, normalized):
+    normalized = normalize_radical_chain_tokens(source, normalized)
+    for token in normalize_power_value_relations(source, normalized):
         if token.start > cursor:
             result.append(Token(Kind.WHITESPACE, source[cursor:token.start], Form.RAW,
                                 cursor, token.start, source[cursor:token.start]))
