@@ -9,10 +9,10 @@ from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import (
     COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, bounded_power_value, compact_variables,
     bounded_numeric_restatement, explicit_negation_marker, power_value_indices,
-    restatement_indices, tokenize_explicit, trig_token,
+    mean_regions, restatement_indices, tokenize_explicit, trig_token,
 )
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v26"
+NARRATION_NOTATION_VERSION = "explicit-narration-v27"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -494,7 +494,16 @@ def recognize_narration(source: str, *, preceding_context="") -> tuple[Narration
     if not isinstance(source, str) or len(source) > MAX_SOURCE_CHARS:
         raise ValueError("Invalid notation narration source")
     tokens = significant(source)
+    regions = tuple(mean_regions(source))
     matches = []
+    for start, end in regions:
+        result = recognize_explicit(source[start:end])
+        if result is not None:
+            try:
+                latex = result.latex()
+            except ValueError:
+                continue
+            matches.append(NarrationNotation(start, end, source[start:end], latex, result.rule))
     first = 0
     while first < len(tokens):
         if not mathematical(tokens[first], None):
@@ -528,7 +537,8 @@ def recognize_narration(source: str, *, preceding_context="") -> tuple[Narration
                           and (before.source_text in (",", ":") or before.end == start))
         numeric_unit = (after is not None and after.source_text in ("%", "‰", "‱")
                         and run[-1].kind in (Kind.NUMBER, Kind.FRACTION, Kind.SCIENTIFIC))
-        if (end - start <= MAX_PARSE_CHARS and not (numeric_punctuation or numeric_suffix or numeric_unit)
+        if (not any(start < b and a < end for a, b in regions)
+                and end - start <= MAX_PARSE_CHARS and not (numeric_punctuation or numeric_suffix or numeric_unit)
                 and not incomplete_boundary(source, tokens, first, last)
                 and not punctuation_continuation(tokens, first, last)
                 and not prose_collision(run, before, after, signed_alternative=
@@ -550,7 +560,7 @@ def recognize_narration(source: str, *, preceding_context="") -> tuple[Narration
                     begin, finish = start + result.start, start + result.end
                     matches.append(NarrationNotation(begin, finish, source[begin:finish], latex, result.rule))
         first = last
-    return tuple(matches)
+    return tuple(sorted(matches, key=lambda match: (match.start, match.end)))
 
 
 def linked(left, right, left_tokens, right_tokens):
@@ -584,6 +594,8 @@ def linked(left, right, left_tokens, right_tokens):
         return True
     joined = lhs + " " + rhs
     boundary = len(lhs)
+    if not lhs.endswith(SENTENCE_END) and any(a < boundary < b for a, b in mean_regions(joined)):
+        return True
     if any(m.start() < boundary < m.end() for m in MASS_SPLIT.finditer(joined)):
         return True
     joined_tokens = significant(joined)
@@ -667,6 +679,10 @@ def incomplete_following_cue(match, cue, next_cue):
     joined = lhs + " " + next_cue.text.lstrip()
     joined_tokens = significant(joined)
     if not lhs.endswith(SENTENCE_END) and any(
+            a < len(lhs) < b and a < last.end and last.start < b
+            for a, b in mean_regions(joined)):
+        return True
+    if not lhs.endswith(SENTENCE_END) and any(
             last.start <= start < last.end
             for start in (*power_value_crosses(joined, joined_tokens, len(lhs)),
                           *restatement_crosses(joined_tokens, len(lhs)))):
@@ -699,6 +715,14 @@ def incomplete_following_cue(match, cue, next_cue):
 def incomplete_preceding_cue(match, cue, previous_cue):
     if previous_cue is None or not 0 <= cue.start_ms - previous_cue.end_ms <= MAX_GAP_MS:
         return False
+    lhs = previous_cue.text.rstrip()
+    rhs = cue.text.lstrip()
+    offset = len(lhs) + 1 - (len(cue.text) - len(rhs))
+    first = match.spans[0]
+    if not lhs.endswith(SENTENCE_END) and any(
+            a < len(lhs) < b and a < offset + first.end and offset + first.start < b
+            for a, b in mean_regions(lhs + " " + rhs)):
+        return True
     if cue.text[:match.spans[0].start].strip(" \t,"):
         return False
     if OPEN_GROUP_EDGE.search(previous_cue.text):
