@@ -3,8 +3,9 @@ from enum import Enum
 import re
 
 from .tokenizer import GREEK, MAX_SOURCE_CHARS
+from .spoken_numbers import mean_parts
 
-AST_VERSION = "math-ast-v1"
+AST_VERSION = "math-ast-v2"
 MAX_NODES = 256
 MAX_DEPTH = 32
 MAX_NUMBER_CHARS = 64
@@ -181,6 +182,12 @@ class Postfix(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class ArithmeticMean(Expr):
+    operands: tuple[Expr, ...]
+    result: Expr
+
+
+@dataclass(frozen=True, slots=True)
 class Relation:
     span: Span
     operands: tuple[Expr, ...]
@@ -188,13 +195,36 @@ class Relation:
 
 
 Expression = Number | Scientific | Fraction | Symbol | Unary | Binary | Power | Subscript | Call | NamedCall | BasedLog | Integral | Group | Factorial | Postfix
-Tree = Expression | Relation
+Tree = Expression | Relation | ArithmeticMean
 
 
 @dataclass(frozen=True, slots=True)
 class Validation:
     nodes: int
     depth: int
+
+
+def parse_arithmetic_mean(source):
+    parts = mean_parts(source)
+    if parts is None:
+        return None
+    operands, result = parts
+    if result is None or sum(row[2] for row in operands) != result[2] * len(operands):
+        return None
+
+    def scalar(row):
+        sign, number, _ = row
+        span = Span(number.start, number.end)
+        if "/" in number.value:
+            numerator, denominator = map(int, number.value.split("/"))
+            node = Fraction(span, numerator, denominator)
+        else:
+            node = Number(span, number.value)
+        if sign is not None:
+            return Unary(Span(sign.start, number.end), UnaryOp(sign.value), node)
+        return node
+
+    return ArithmeticMean(Span(0, len(source)), tuple(map(scalar, operands)), scalar(result))
 
 
 def validate(tree: Tree, source: str) -> Validation:
@@ -213,7 +243,7 @@ def validate(tree: Tree, source: str) -> Validation:
             raise ValueError("Expression complexity limit")
         deepest = max(deepest, depth)
         kind = type(node)
-        if kind not in (Number, Scientific, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, NamedCall, BasedLog, Integral, Group, Factorial, Postfix, Relation):
+        if kind not in (Number, Scientific, Fraction, Symbol, Unary, Binary, Power, Subscript, Call, NamedCall, BasedLog, Integral, Group, Factorial, Postfix, Relation, ArithmeticMean):
             raise ValueError("Unsupported expression node")
         if id(node) in seen:
             raise ValueError("Expression must be a tree without shared nodes")
@@ -303,6 +333,10 @@ def validate(tree: Tree, source: str) -> Validation:
             children = (node.operand,)
         elif kind in (Group, Factorial):
             children = (node.operand,)
+        elif kind is ArithmeticMean:
+            if parent is not None or node != parse_arithmetic_mean(source):
+                raise ValueError("Invalid arithmetic mean recitation")
+            children = (*node.operands, node.result)
         elif kind is Relation:
             if parent is not None:
                 raise ValueError("Relation is allowed only at the root")
@@ -320,7 +354,7 @@ def validate(tree: Tree, source: str) -> Validation:
                 raise ValueError("Overlapping or unordered child spans")
             previous_end = child.span.end
 
-        if kind in (Integral, BasedLog):
+        if kind in (Integral, BasedLog, ArithmeticMean):
             if not span.start < children[0].span.start or children[-1].span.end != span.end:
                 raise ValueError("Invalid integral or logarithm span")
         elif kind is NamedCall:
@@ -413,6 +447,8 @@ def structural_key(tree: Tree, source: str) -> tuple:
             return ("factorial", key(node.operand))
         if kind is Postfix:
             return ("postfix", node.op.value, key(node.operand))
+        if kind is ArithmeticMean:
+            return ("arithmetic_mean", tuple(key(operand) for operand in node.operands), key(node.result))
         return ("relation", tuple(op.value for op in node.operators),
                 tuple(key(operand) for operand in node.operands))
 

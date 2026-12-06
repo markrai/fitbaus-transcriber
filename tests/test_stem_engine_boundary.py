@@ -15,7 +15,7 @@ class StemEngineBoundaryTests(unittest.TestCase):
     def test_current_policy_tuple(self):
         self.assertEqual(
             (NOTATION_VERSION, LATEX_VERSION, NARRATION_NOTATION_VERSION),
-            ("explicit-notation-v23", "explicit-ast-latex-v12", "explicit-narration-v26"),
+            ("explicit-notation-v24", "explicit-ast-latex-v13", "explicit-narration-v27"),
         )
 
     def test_partial_book_window_needs_no_model_or_full_book(self):

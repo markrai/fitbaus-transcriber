@@ -842,3 +842,89 @@ def tokenize_explicit(source):
     if cursor < len(source):
         result.append(Token(Kind.WHITESPACE, source[cursor:], Form.RAW, cursor, len(source), source[cursor:]))
     return tuple(result)
+
+
+MEAN_PREFIX = re.compile(r"\b(?:arithmetic[ \t]+mean[ \t]+of|average(?:[ \t]+of)?)[ \t]+", re.IGNORECASE | re.ASCII)
+MEAN_RESULT = re.compile(r"(?:,[ \t]+and[ \t]+you[ \t]+get|,[ \t]+which[ \t]+is(?:[ \t]+also)?|[ \t]+equals)[ \t]+", re.IGNORECASE | re.ASCII)
+MEAN_END = re.compile(r"[!?;…\r\n]|\.(?![0-9])")
+MAX_MEAN_CHARS = 512
+MAX_MEAN_OPERANDS = 8
+
+
+def mean_tokens(source, start, end):
+    tokens = tuple(t for t in tokenize_explicit(source[start:end]) if t.kind is not Kind.WHITESPACE)
+    return tuple(Token(t.kind, t.value, t.form, t.start + start, t.end + start,
+                       t.source_text) for t in tokens)
+
+
+def mean_scalar(tokens, index):
+    if index >= len(tokens):
+        return None
+    sign = None
+    if tokens[index].kind is Kind.OPERATOR and tokens[index].value in ("+", "-"):
+        sign = tokens[index]
+        index += 1
+    if index >= len(tokens):
+        return None
+    number = tokens[index]
+    if number.kind is Kind.FRACTION:
+        value = Fraction(number.value)
+    else:
+        value = restatement_value(number)
+    if value is None:
+        return None
+    if sign is not None and sign.value == "-":
+        value = -value
+    return (sign, number, value), index + 1
+
+
+def mean_parts(source):
+    if len(source) > MAX_MEAN_CHARS:
+        return None
+    prefix = MEAN_PREFIX.match(source)
+    if prefix is None:
+        return None
+    marker = MEAN_RESULT.search(source, prefix.end())
+    if marker is None:
+        return None
+    tokens = mean_tokens(source, prefix.end(), marker.start())
+    operands = []
+    index = 0
+    while True:
+        part = mean_scalar(tokens, index)
+        if part is None:
+            return None
+        scalar, index = part
+        operands.append(scalar)
+        if len(operands) >= MAX_MEAN_OPERANDS or index >= len(tokens):
+            return None
+        separator = tokens[index].source_text.lower()
+        index += 1
+        if separator == "," and index < len(tokens) and tokens[index].source_text.lower() == "and":
+            separator = "and"
+            index += 1
+        if separator == "and":
+            last = mean_scalar(tokens, index)
+            if last is None or last[1] != len(tokens):
+                return None
+            operands.append(last[0])
+            break
+        if separator != ",":
+            return None
+    answer = mean_tokens(source, marker.end(), len(source))
+    result = mean_scalar(answer, 0)
+    if result is None or result[1] != len(answer):
+        return tuple(operands), None
+    return tuple(operands), result[0]
+
+
+def mean_regions(source):
+    for prefix in MEAN_PREFIX.finditer(source):
+        limit = min(len(source), prefix.start() + MAX_MEAN_CHARS + 1)
+        terminal = MEAN_END.search(source, prefix.end(), limit)
+        if terminal is None and limit != len(source):
+            continue
+        end = terminal.start() if terminal is not None else limit
+        end = prefix.start() + len(source[prefix.start():end].rstrip(" \t"))
+        if end > prefix.end() and mean_parts(source[prefix.start():end]) is not None:
+            yield prefix.start(), end
