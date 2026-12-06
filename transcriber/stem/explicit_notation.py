@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 import re
 
-from .expression import Tree, structural_key
+from .expression import Tree, parse_arithmetic_mean, structural_key
 from .notation_latex import to_latex
 from .parser import MAX_PARSE_CHARS, ParseError, parse_tokens
 from .tokenizer import Form, GREEK, Kind, POSTFIX_MODIFIERS, Token
@@ -10,7 +10,7 @@ from .spoken_numbers import (
     bounded_power_value, latin_variable, tokenize_explicit,
 )
 
-NOTATION_VERSION = "explicit-notation-v23"
+NOTATION_VERSION = "explicit-notation-v24"
 NAMED_SYMBOL_RULE = "named_math_symbol"
 NAMED_SYMBOLS = frozenset(GREEK) | frozenset(name.capitalize() for name in GREEK) | {"hbar"}
 
@@ -117,6 +117,9 @@ def recognize_explicit(source: str) -> ExplicitNotation | None:
     if not text:
         return None
     try:
+        mean = parse_arithmetic_mean(text)
+        if mean is not None:
+            return ExplicitNotation(start, start + len(text), text, mean, "literal_expression")
         tokens = tokenize_explicit(text)
         canonical = mass_energy_tokens(text, tokens)
         if canonical is not None:
