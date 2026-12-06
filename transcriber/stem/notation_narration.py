@@ -7,8 +7,8 @@ from .explicit_notation import MASS_ENERGY, NAMED_SYMBOL_RULE, NAMED_SYMBOLS, re
 from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import (
-    COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, compact_variables, power_value_relation,
-    power_value_subject, tokenize_explicit, trig_token,
+    COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, bounded_power_value, compact_variables,
+    power_value_indices, tokenize_explicit, trig_token,
 )
 
 NARRATION_NOTATION_VERSION = "explicit-narration-v24"
@@ -356,15 +356,8 @@ def incomplete_boundary(source, tokens, first, last):
     return False
 
 
-def power_value_relations(source, tokens):
-    for i in range(2, len(tokens) - 1):
-        if (power_value_relation(tokens[i])
-                and power_value_subject(source, tokens[i - 2], tokens[i - 1])):
-            yield i
-
-
 def power_value_crosses(source, tokens, boundary):
-    for i in power_value_relations(source, tokens):
+    for i in power_value_indices(source, tokens):
         j = i + 1
         if tokens[j].kind is Kind.OPERATOR and j + 1 < len(tokens):
             j += 1
@@ -373,14 +366,9 @@ def power_value_crosses(source, tokens, boundary):
 
 
 def power_value_context(source, run, after):
-    relations = tuple(power_value_relations(source, run))
-    if not relations:
+    if not power_value_indices(source, run):
         return True
-    if relations != (2,) or len(run) not in (4, 5):
-        return False
-    if len(run) == 5 and (run[3].kind is not Kind.OPERATOR or run[3].value not in ("+", "-")):
-        return False
-    if run[-1].kind is not Kind.NUMBER:
+    if not bounded_power_value(source, run):
         return False
     nominal = run[2].source_text.lower() == "of"
     if nominal and not re.search(r"\b(?:our|your|their|its|the|a|an|with)\s*$",
@@ -486,7 +474,7 @@ def linked(left, right, left_tokens, right_tokens):
     if any(m.start() < boundary < m.end() for m in MASS_SPLIT.finditer(joined)):
         return True
     joined_tokens = significant(joined)
-    if not lhs.endswith(SENTENCE_END) and any(True for _ in power_value_crosses(joined, joined_tokens, boundary)):
+    if not lhs.endswith(SENTENCE_END) and next(power_value_crosses(joined, joined_tokens, boundary), None) is not None:
         return True
     for token in joined_tokens:
         if (not lhs.endswith(SENTENCE_END) and token.start == boundary + 1

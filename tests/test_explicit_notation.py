@@ -36,7 +36,7 @@ class ExplicitNotationTests(unittest.TestCase):
                 self.assertEqual(match.latex(), expected)
                 validate(match.tree, source)
         for source in ("x is five", "x squared of 5", "x squared is about",
-                       "x squared is 5 meters", "R-squared was .8.9",
+                       "x squared is 5 meters", "x squared is 5 plus y", "R-squared was .8.9",
                        "R-squared value is about 0.87 percent"):
             with self.subTest(source=source):
                 self.assertIsNone(recognize_explicit(source))

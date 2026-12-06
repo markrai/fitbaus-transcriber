@@ -510,6 +510,21 @@ def power_value_relation(token):
             and POWER_VALUE_CONNECTOR.fullmatch(phrase) is not None)
 
 
+def power_value_indices(source, tokens):
+    return tuple(i for i in range(2, len(tokens) - 1)
+                 if power_value_relation(tokens[i])
+                 and power_value_subject(source, tokens[i - 2], tokens[i - 1]))
+
+
+def bounded_power_value(source, tokens):
+    indices = power_value_indices(source, tokens)
+    if not indices:
+        return True
+    if indices != (2,) or len(tokens) not in (4, 5) or tokens[-1].kind is not Kind.NUMBER:
+        return False
+    return len(tokens) == 4 or (tokens[3].kind is Kind.OPERATOR and tokens[3].value in ("+", "-"))
+
+
 def normalize_power_value_relations(source, tokens):
     result = []
     i = 0
