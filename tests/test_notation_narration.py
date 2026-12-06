@@ -40,9 +40,17 @@ class NarrationNotationTests(unittest.TestCase):
         self.assertEqual(self.pairs("The number of points. Consider minus 2."),
                          [("minus 2", "-2")])
         self.assertEqual(self.pairs("Average plus 5 and minus 5, and you get 0."),
-                         [("plus 5", "+5"), ("minus 5", "-5")])
+                         [("Average plus 5 and minus 5, and you get 0", r"\frac{+5-5}{2}=0")])
         self.assertEqual(self.pairs("The number of points minus 2. Then x squared."),
                          [("x squared", "x^{2}")])
+
+    def test_bounded_arithmetic_mean_context(self):
+        phrase = "average of one, one, nine, and nine, which is also five"
+        self.assertEqual(self.pairs("The mean is the " + phrase + ". Then x squared."),
+                         [(phrase, r"\frac{1+1+9+9}{4}=5"), ("x squared", "x^{2}")])
+        self.assertEqual(self.pairs("Average plus 7 and minus 7, and you get 1."), [])
+        self.assertEqual(self.pairs("Average plus 7 and minus 7, and you get 0 meters."), [])
+        self.assertEqual(self.pairs("The average distance was five miles."), [])
 
     def test_verified_numeric_restatements_in_context(self):
         for phrase, suffix, expected in (
@@ -534,6 +542,24 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_arithmetic_mean_cue_boundaries(self):
+        left = "The result is the average of one, one, nine, and nine,"
+        right = "which is also five."
+        matches = self.matches(left, right)
+        self.assertEqual([m.latex for m in matches], [r"\frac{1+1+9+9}{4}=5"])
+        self.assertEqual([p.source_text for p in matches[0].spans],
+                         ["average of one, one, nine, and nine,", "which is also five"])
+        self.assertEqual(self.matches(left, right, gap=MAX_GAP_MS + 1), ())
+        self.assertEqual(self.matches(left, "which is also six."), ())
+        current = TranscriptWindow(self.identity, 0, 300000, (
+            Cue(295000, 300000, left),
+        ))
+        following = TranscriptWindow(self.identity, 300000, 600000, (
+            Cue(300000, 305000, right),
+        ))
+        self.assertEqual(recognize_window(current, following).matches, ())
+        self.assertEqual(recognize_window(following, preceding_window=current).matches, ())
 
     def test_signed_scalar_and_quantity_cue_boundaries(self):
         matches = self.matches("The residual is about negative", "of 5,")
