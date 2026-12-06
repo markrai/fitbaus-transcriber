@@ -15,6 +15,33 @@ class NarrationNotationTests(unittest.TestCase):
             self.assertEqual(source[match.start:match.end], match.source_text)
         return [(match.source_text, match.latex) for match in matches]
 
+    def test_ambiguous_ascii_hyphen_admission(self):
+        for source in (
+            "The survey covered 2011-12.",
+            "The novel was named Story-17.",
+            "Read the digits as 7-2.",
+            "The latter digit order is 7-2.",
+            "They counted 40-40s in the next position.",
+            "Their numeral was 40-40s, repeated as 40-40s.",
+            "7-2",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
+    def test_explicit_subtraction_and_signed_numbers_remain(self):
+        for source, expected in (
+            ("Compute 7-2.", ("7-2", "7-2")),
+            ("7-2=5.", ("7-2=5", "7-2=5")),
+            ("7 - 2.", ("7 - 2", "7-2")),
+            ("7−2.", ("7−2", "7-2")),
+            ("The value is -5.", ("-5", "-5")),
+            ("The value is negative five.", ("negative five", "-5")),
+            ("x equals 7-2.", ("x equals 7-2", "x=7-2")),
+            ("x equals -5.", ("x equals -5", "x=-5")),
+        ):
+            with self.subTest(source=source):
+                self.assertIn(expected, self.pairs(source))
+
     def test_signed_numeric_alternatives(self):
         self.assertEqual(self.pairs("Whether a number is positive five or negative five,"),
                          [("positive five", "+5"), ("negative five", "-5")])
