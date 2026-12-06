@@ -19,6 +19,29 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_verified_numeric_product_restatements(self):
+        for source, expected in (
+            ("three times a thousand, or three thousand", r"3\times1000=3000"),
+            ("2,000 times 3, or 6,000", r"2000\times3=6000"),
+            ("a hundred times two, or two hundred", r"100\times2=200"),
+            ("0.1 times 0.2, or 0.02", r"0.1\times0.2=0.02"),
+        ):
+            with self.subTest(source=source):
+                match = recognize_explicit(source)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.source_text, source)
+                self.assertEqual(match.latex(), expected)
+                validate(match.tree, source)
+        for source in (
+            "3 times 5, or 16", "3 times 5, or 1,5",
+            "0.1 times 0.2, or 0.020000000000000004",
+            "x equals 3 times 5, or 15", "3 times 5, or 15 plus 1",
+            "3 times 5, or 15 or 20", "3 times 5, or 15 percent",
+            "three times a thousand, or three thousand square miles",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+
     def test_bounded_power_value_relations(self):
         for source, expected in (
             ("R-squared value is about 0.87", r"R^{2}\approx0.87"),

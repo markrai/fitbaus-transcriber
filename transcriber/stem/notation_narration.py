@@ -8,10 +8,10 @@ from .parser import MAX_PARSE_CHARS, EXPLICIT_ORDINALS, SYMBOLIC_ORDINALS
 from .tokenizer import Form, Kind, MAX_SOURCE_CHARS, POSTFIX_MODIFIERS
 from .spoken_numbers import (
     COMPACT_DIFFERENTIALS, NUMERIC_TAIL_WORDS, bounded_power_value, compact_variables,
-    power_value_indices, tokenize_explicit, trig_token,
+    bounded_numeric_restatement, power_value_indices, restatement_indices, tokenize_explicit, trig_token,
 )
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v24"
+NARRATION_NOTATION_VERSION = "explicit-narration-v25"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -384,6 +384,51 @@ def power_value_context(source, run, after):
         suffix, re.IGNORECASE) is not None
 
 
+RESTATEMENT_MEASURE_SUFFIX = re.compile(
+    r"[ \t]+(?:square|cubic)[ \t]+(?:miles?|yards?|feet|foot|inches?|inch|"
+    r"(?:kilo|centi|milli)?met(?:er|re)s?)(?![\w])",
+    re.IGNORECASE,
+)
+RESTATEMENT_MORE = re.compile(
+    r"^[ \t]*,?[ \t]*(?:or|and|to|through|plus|minus|times|divided|equals|which equals)\b",
+    re.IGNORECASE,
+)
+
+
+def restatement_crosses(tokens, boundary):
+    for i in restatement_indices(tokens):
+        if i >= 3 and i + 1 < len(tokens) and tokens[i - 3].start < boundary < tokens[i + 1].end:
+            yield tokens[i - 3].start
+
+
+def restatement_unit_continuation(source, tokens, first):
+    if not starts_continuation(tokens[first]):
+        return False
+    for i in range(max(0, first - 5), first - 1):
+        if not restatement_indices(tokens[i:i + 1]) or tokens[i + 1].kind is not Kind.NUMBER:
+            continue
+        gap = source[tokens[i + 1].end:tokens[first].start]
+        measure = RESTATEMENT_MEASURE_SUFFIX.match(gap)
+        if measure is not None and re.fullmatch(r"[ \t]*,?[ \t]*", gap[measure.end():]):
+            return True
+    return False
+
+
+def restatement_context(source, run):
+    if not restatement_indices(run):
+        return True
+    if not bounded_numeric_restatement(run):
+        return False
+    suffix = source[run[-1].end:]
+    measure = RESTATEMENT_MEASURE_SUFFIX.match(suffix)
+    if measure is not None:
+        suffix = suffix[measure.end():]
+    if RESTATEMENT_MORE.match(suffix):
+        return False
+    suffix = suffix.lstrip(" \t")
+    return not suffix or suffix[0] in ".,;!"
+
+
 def recognize_narration(source: str, *, preceding_context="") -> tuple[NarrationNotation, ...]:
     if not isinstance(source, str) or len(source) > MAX_SOURCE_CHARS:
         raise ValueError("Invalid notation narration source")
@@ -396,6 +441,9 @@ def recognize_narration(source: str, *, preceding_context="") -> tuple[Narration
             continue
         last = first + 1
         while last < len(tokens):
+            if (RESTATEMENT_MEASURE_SUFFIX.match(source, tokens[last - 1].end)
+                    and restatement_indices(tokens[first:last])):
+                break
             gap = source[tokens[last - 1].end:tokens[last].start]
             comma_before_differential = (
                 tokens[last].source_text == "," and last + 2 < len(tokens)
@@ -423,7 +471,9 @@ def recognize_narration(source: str, *, preceding_context="") -> tuple[Narration
                 and not incomplete_boundary(source, tokens, first, last)
                 and not punctuation_continuation(tokens, first, last)
                 and not prose_collision(run, before, after)
-                and power_value_context(source, run, after)):
+                and power_value_context(source, run, after)
+                and restatement_context(source, run)
+                and not restatement_unit_continuation(source, tokens, first)):
             candidate = source[start:end]
             result = recognize_explicit(candidate)
             if (result is not None and degree_context(source, run) and fraction_context(source, run, preceding_context)
@@ -475,6 +525,8 @@ def linked(left, right, left_tokens, right_tokens):
         return True
     joined_tokens = significant(joined)
     if not lhs.endswith(SENTENCE_END) and next(power_value_crosses(joined, joined_tokens, boundary), None) is not None:
+        return True
+    if not lhs.endswith(SENTENCE_END) and next(restatement_crosses(joined_tokens, boundary), None) is not None:
         return True
     for token in joined_tokens:
         if (not lhs.endswith(SENTENCE_END) and token.start == boundary + 1
@@ -550,9 +602,11 @@ def incomplete_following_cue(match, cue, next_cue):
     last = match.spans[-1]
     lhs = cue.text.rstrip()
     joined = lhs + " " + next_cue.text.lstrip()
+    joined_tokens = significant(joined)
     if not lhs.endswith(SENTENCE_END) and any(
             last.start <= start < last.end
-            for start in power_value_crosses(joined, significant(joined), len(lhs))):
+            for start in (*power_value_crosses(joined, joined_tokens, len(lhs)),
+                          *restatement_crosses(joined_tokens, len(lhs)))):
         return True
     if cue.text[last.end:].strip(" \t,.!?;…"):
         return False

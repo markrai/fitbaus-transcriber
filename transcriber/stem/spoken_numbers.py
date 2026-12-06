@@ -1,4 +1,5 @@
 import re
+from fractions import Fraction
 
 from .tokenizer import Form, Kind, NUMBERS, Token, tokenize
 
@@ -575,6 +576,105 @@ def normalize_power_value_relations(source, tokens):
     return result
 
 
+RESTATEMENT_SEPARATOR = re.compile(r",[ \t]+or", re.IGNORECASE)
+
+
+def restatement_number(source, tokens, i):
+    if i >= len(tokens):
+        return None
+    token = tokens[i]
+    if token.kind in (Kind.NUMBER, Kind.NUMERIC_INVALID):
+        return token, i + 1
+    if (token.kind is Kind.SYMBOL and token.source_text.lower() == "a"
+            and i + 1 < len(tokens) and horizontal_gap(source, token, tokens[i + 1])):
+        scale = {"hundred": 100, **SCALES}.get(tokens[i + 1].source_text.lower())
+        if scale is not None:
+            end = tokens[i + 1].end
+            return Token(Kind.NUMBER, str(scale), Form.SPOKEN, token.start, end,
+                         source[token.start:end]), i + 2
+    return None
+
+
+def restatement_value(token):
+    if (token.kind is not Kind.NUMBER or not DECIMAL.fullmatch(token.value)
+            or len(token.value.split(".")[0]) > 15
+            or ("." in token.value and len(token.value.split(".")[1]) > MAX_DECIMAL_DIGITS)):
+        return None
+    return Fraction(token.value)
+
+
+def restatement_marker(token):
+    return (token.kind in (Kind.RELATION, Kind.NUMERIC_INVALID)
+            and RESTATEMENT_SEPARATOR.fullmatch(token.source_text) is not None)
+
+
+def restatement_indices(tokens):
+    return tuple(i for i, token in enumerate(tokens) if restatement_marker(token))
+
+
+def bounded_numeric_restatement(tokens):
+    indices = restatement_indices(tokens)
+    if not indices:
+        return True
+    if (indices != (3,) or len(tokens) != 5
+            or tokens[1].kind is not Kind.OPERATOR or tokens[1].value != "*"
+            or tokens[3].kind is not Kind.RELATION or tokens[3].value != "="):
+        return False
+    left, right, result = (restatement_value(tokens[i]) for i in (0, 2, 4))
+    return None not in (left, right, result) and left * right == result
+
+
+def numeric_restatement_at(source, tokens, i):
+    lhs = restatement_number(source, tokens, i)
+    if lhs is None:
+        return None
+    left, j = lhs
+    if j >= len(tokens):
+        return None
+    op = tokens[j]
+    if (op.kind is not Kind.OPERATOR or op.value != "*" or op.form is not Form.SPOKEN
+            or not horizontal_gap(source, left, op)):
+        return None
+    rhs = restatement_number(source, tokens, j + 1)
+    if rhs is None:
+        return None
+    right, k = rhs
+    if (not horizontal_gap(source, op, right) or k + 2 >= len(tokens)
+            or tokens[k].source_text != "," or tokens[k + 1].source_text.lower() != "or"
+            or not horizontal_gap(source, right, tokens[k])
+            or not horizontal_gap(source, tokens[k], tokens[k + 1])):
+        return None
+    answer = restatement_number(source, tokens, k + 2)
+    if answer is None:
+        return None
+    value, end = answer
+    if not horizontal_gap(source, tokens[k + 1], value):
+        return None
+    separator = source[tokens[k].start:tokens[k + 1].end]
+    if RESTATEMENT_SEPARATOR.fullmatch(separator) is None:
+        return None
+    a, b, c = map(restatement_value, (left, right, value))
+    valid = None not in (a, b, c) and a * b == c
+    marker = Token(Kind.RELATION if valid else Kind.NUMERIC_INVALID,
+                   "=" if valid else separator, Form.SPOKEN,
+                   tokens[k].start, tokens[k + 1].end, separator)
+    return (left, op, right, marker, value), end
+
+
+def normalize_numeric_restatements(source, tokens):
+    result = []
+    i = 0
+    while i < len(tokens):
+        match = numeric_restatement_at(source, tokens, i)
+        if match is None:
+            result.append(tokens[i])
+            i += 1
+        else:
+            parts, i = match
+            result.extend(parts)
+    return result
+
+
 def tokenize_explicit(source):
     raw = tokenize(source, expanded=True)
     significant = tuple(t for t in raw if t.kind is not Kind.WHITESPACE)
@@ -699,7 +799,8 @@ def tokenize_explicit(source):
     normalized = normalize_named_functions(source, normalized)
     normalized = normalize_inverse_continuation(source, normalized)
     normalized = normalize_radical_chain_tokens(source, normalized)
-    for token in normalize_power_value_relations(source, normalized):
+    normalized = normalize_power_value_relations(source, normalized)
+    for token in normalize_numeric_restatements(source, normalized):
         if token.start > cursor:
             result.append(Token(Kind.WHITESPACE, source[cursor:token.start], Form.RAW,
                                 cursor, token.start, source[cursor:token.start]))
