@@ -19,6 +19,31 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_bounded_arithmetic_means(self):
+        for source, expected in (
+            ("Average plus 7 and minus 7, and you get 0", r"\frac{+7-7}{2}=0"),
+            ("average of one, one, nine, and nine, which is also five", r"\frac{1+1+9+9}{4}=5"),
+            ("arithmetic mean of 2 and 3 equals 2.5", r"\frac{2+3}{2}=2.5"),
+            ("average of zero and one equals one half", r"\frac{0+1}{2}=\frac{1}{2}"),
+        ):
+            with self.subTest(source=source):
+                result = recognize_explicit(source)
+                self.assertIsNotNone(result)
+                self.assertEqual(result.latex(), expected)
+                self.assertEqual(result.source_text, source)
+                validate(result.tree, source)
+        for source in (
+            "Average plus 7 and minus 7, and you get 1",
+            "average of 2 or 3 equals 2.5",
+            "average of 2, 3, and so on equals 2.5",
+            "average of 2 and 3",
+            "average of 2 and 3 equals 2.5 meters",
+            "average of one hundred and five equals 52.5",
+            "average of 1, 1, 1, 1, 1, 1, 1, 1, and 1 equals 1",
+        ):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+
     def test_explicit_bounded_numeric_negation(self):
         for source, expected in (
             ("negative of five", "-5"),
