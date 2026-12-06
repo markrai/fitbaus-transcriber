@@ -12,7 +12,7 @@ from .spoken_numbers import (
     mean_regions, restatement_indices, tokenize_explicit, trig_token,
 )
 
-NARRATION_NOTATION_VERSION = "explicit-narration-v27"
+NARRATION_NOTATION_VERSION = "explicit-narration-v28"
 MAX_JOIN_CUES = 3
 MAX_GAP_MS = 1000
 MAX_JOIN_DURATION_MS = 30000
@@ -490,6 +490,23 @@ def signed_scalar_context(source, run, preceding_context):
     return True
 
 
+COMPACT_NUMERIC_HYPHEN = re.compile(r"[0-9]+-[0-9]+[sS]?")
+EXPLICIT_ARITHMETIC_PREFIX = re.compile(
+    r"\b(?:calculate|compute|evaluate|simplify|subtract)[ \t]+$", re.IGNORECASE,
+)
+
+
+def hyphen_operator_context(source, run, preceding_context=""):
+    start, end = run[0].start, run[-1].end
+    if (run[0].kind is Kind.OPERATOR and run[0].source_text == "-"
+            and start > 0 and (source[start - 1].isalnum() or source[start - 1] == "_")):
+        return False
+    if COMPACT_NUMERIC_HYPHEN.fullmatch(source[start:end]) is None:
+        return True
+    prefix = signed_scalar_prefix(source, run, preceding_context)
+    return EXPLICIT_ARITHMETIC_PREFIX.search(prefix) is not None
+
+
 def recognize_narration(source: str, *, preceding_context="") -> tuple[NarrationNotation, ...]:
     if not isinstance(source, str) or len(source) > MAX_SOURCE_CHARS:
         raise ValueError("Invalid notation narration source")
@@ -546,7 +563,8 @@ def recognize_narration(source: str, *, preceding_context="") -> tuple[Narration
                 and power_value_context(source, run, after)
                 and restatement_context(source, run)
                 and not restatement_unit_continuation(source, tokens, first)
-                and signed_scalar_context(source, run, preceding_context)):
+                and signed_scalar_context(source, run, preceding_context)
+                and hyphen_operator_context(source, run, preceding_context)):
             candidate = source[start:end]
             result = recognize_explicit(candidate)
             if (result is not None and degree_context(source, run) and fraction_context(source, run, preceding_context)
