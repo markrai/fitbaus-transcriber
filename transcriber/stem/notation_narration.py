@@ -401,6 +401,19 @@ def restatement_crosses(tokens, boundary):
             yield tokens[i - 3].start
 
 
+def restatement_unit_continuation(source, tokens, first):
+    if not starts_continuation(tokens[first]):
+        return False
+    for i in range(max(0, first - 5), first - 1):
+        if not restatement_indices(tokens[i:i + 1]) or tokens[i + 1].kind is not Kind.NUMBER:
+            continue
+        gap = source[tokens[i + 1].end:tokens[first].start]
+        measure = RESTATEMENT_MEASURE_SUFFIX.match(gap)
+        if measure is not None and re.fullmatch(r"[ \t]*,?[ \t]*", gap[measure.end():]):
+            return True
+    return False
+
+
 def restatement_context(source, run):
     if not restatement_indices(run):
         return True
@@ -459,7 +472,8 @@ def recognize_narration(source: str, *, preceding_context="") -> tuple[Narration
                 and not punctuation_continuation(tokens, first, last)
                 and not prose_collision(run, before, after)
                 and power_value_context(source, run, after)
-                and restatement_context(source, run)):
+                and restatement_context(source, run)
+                and not restatement_unit_continuation(source, tokens, first)):
             candidate = source[start:end]
             result = recognize_explicit(candidate)
             if (result is not None and degree_context(source, run) and fraction_context(source, run, preceding_context)

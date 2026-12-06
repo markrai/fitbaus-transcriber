@@ -30,11 +30,17 @@ class NarrationNotationTests(unittest.TestCase):
             "Consider 3 times 5, or 15 percent.", "Consider 3 times 5, or 15 years.",
             "Consider 3 times 5, or 15 or 20.", "Consider 3 times 5, or 15, or 20.",
             "Consider 3 times 5, or 15 square miles plus 2.",
+            "Consider 3 times 5, or 15 square miles, minus 2.",
+            "Consider 3 times 5, or 16 cubic metres plus 2.",
             "Consider x equals 3 times 5, or 15.",
             "Consider 0.1 times 0.2, or 0.020000000000000004.",
         ):
             with self.subTest(source=source):
                 self.assertEqual(self.pairs(source), [])
+
+    def test_numeric_restatement_unit_boundary_preserves_independent_expression(self):
+        self.assertEqual(self.pairs("Consider 3 times 5, or 15 square miles. Then x squared."),
+                         [("3 times 5, or 15", r"3\times5=15"), ("x squared", "x^{2}")])
 
     def test_power_value_relations_in_context(self):
         for source, phrase, expected in (
@@ -516,6 +522,7 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(self.matches(left, right, gap=MAX_GAP_MS + 1), ())
         self.assertEqual(self.matches("The value is 3 times 5,", "or 16."), ())
         self.assertEqual(self.matches("The value is 3 times 5,", "or 15 percent."), ())
+        self.assertEqual(self.matches("The area is 3 times 5,", "or 15 square miles", "plus 2."), ())
         current = TranscriptWindow(self.identity, 0, 300000, (
             Cue(295000, 300000, "The value is 3 times 5,"),
         ))
