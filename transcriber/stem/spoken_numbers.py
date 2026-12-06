@@ -534,11 +534,9 @@ def normalize_power_value_relations(source, tokens):
                 if scalar < len(tokens) and (scalar == j or horizontal_gap(source, tokens[j], tokens[scalar])):
                     number = tokens[scalar]
                     leading_decimal = (number.source_text == "." and scalar + 1 < len(tokens)
-                                       and tokens[scalar + 1].kind is Kind.NUMBER
+                                       and tokens[scalar + 1].kind in (Kind.NUMBER, Kind.NUMERIC_INVALID, Kind.SCIENTIFIC)
                                        and tokens[scalar + 1].form is Form.SYMBOLIC
-                                       and DIGITS.fullmatch(tokens[scalar + 1].value)
-                                       and number.end == tokens[scalar + 1].start
-                                       and len(tokens[scalar + 1].value) <= MAX_DECIMAL_DIGITS)
+                                       and number.end == tokens[scalar + 1].start)
                     if number.kind in (Kind.NUMBER, Kind.NUMERIC_INVALID, Kind.FRACTION, Kind.SCIENTIFIC) or leading_decimal:
                         relation = "approx" if phrase.endswith(("about", "approximately")) else "="
                         result.append(Token(Kind.RELATION, relation, Form.SPOKEN, token.start,
@@ -546,8 +544,13 @@ def normalize_power_value_relations(source, tokens):
                         if leading_decimal:
                             result.extend(tokens[j:scalar])
                             end = tokens[scalar + 1].end
-                            result.append(Token(Kind.NUMBER, "0." + tokens[scalar + 1].value,
-                                                Form.SYMBOLIC, number.start, end, source[number.start:end]))
+                            digits = tokens[scalar + 1].value
+                            valid = (tokens[scalar + 1].kind is Kind.NUMBER and DIGITS.fullmatch(digits)
+                                     and len(digits) <= MAX_DECIMAL_DIGITS)
+                            kind = Kind.NUMBER if valid else Kind.NUMERIC_INVALID
+                            value = "0." + digits if valid else source[number.start:end]
+                            result.append(Token(kind, value, Form.SYMBOLIC, number.start,
+                                                end, source[number.start:end]))
                             i = scalar + 2
                         else:
                             i = j
