@@ -257,13 +257,20 @@ class Handler(BaseHTTPRequestHandler):
         relay = self.server.display_relay
         try:
             if action == "read":
-                return self._json(200, relay.read(token))
+                announce = self.headers.get_all("X-Fitbaus-Receiver") or []
+                if announce and announce != ["roku-v1"]:
+                    return self._json(400, {"error": "invalid_request"})
+                return self._json(200, relay.read(token, announce=bool(announce)))
             if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token) or self._operator_authorized():
                 return self._json(401, {"error": "display_unauthorized"})
             owner = self.server.pairing.digest(token)
             if not self.server.pairing.authorized_digest(owner):
                 return self._json(401, {"error": "display_unauthorized"})
+            if action == "available":
+                return self._json(200, relay.available(owner))
             body = self._body()
+            if action == "start" and isinstance(body, dict) and set(body) == {"display_id"}:
+                return self._json(200, relay.start_discovered(owner, body["display_id"]))
             expected = {"start": {"reader"}, "publish": {"session", "sequence", "frame"},
                         "stop": {"session"}}[action]
             if not isinstance(body, dict) or set(body) != expected:
@@ -284,6 +291,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == DISPLAY_ROOT + "/frame":
             return self._display_request("read")
+        if self.path == DISPLAY_ROOT + "/available":
+            return self._display_request("available")
         if self.path == "/workbench" or self.path.startswith("/workbench/"):
             if self.server.workbench is None:
                 return self._json(404, {"error": "not_found"})
@@ -327,6 +336,7 @@ class Handler(BaseHTTPRequestHandler):
                 "inference_timeout_seconds": self.server.config.engine.inference_timeout,
                 "pairing_api": True,
                 "display_relay_api": True,
+                "display_discovery_api": True,
                 "summary_provider": summary_capability(self.server.config.summary_provider),
                 "summary_api": True,
                 "summary_diagram_api": True,

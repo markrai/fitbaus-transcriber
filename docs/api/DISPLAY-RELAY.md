@@ -23,3 +23,7 @@ Use HTTPS with verified certificates for real content wherever possible; this HT
 ## Qualification
 
 Unit tests exercise bounds, ownership, read-only scope, sequence ordering, expiry, revocation and replacement. HTTP routing and physical sender/receiver qualification are separate gates. No changes to transcription, summaries, STEM recognition or existing playback behavior.
+
+## R.2B discovery
+
+An open Roku receiver polls GET /v1/display/frame with its private reader bearer and X-Fitbaus-Receiver: roku-v1. This registers only a 12-second in-memory presence lease keyed by the credential digest, even when no session exists (404). At most 32 presence records. GET /v1/display/available requires the existing paired publisher token and returns only opaque digest IDs and a short disambiguating label. POST /v1/display/start also accepts {"display_id":"<64 hex>"} for an available receiver. No reader bearer is disclosed. Discovery is not authentication of a physical TV: on a trusted LAN, a local process can advertise a receiver or exhaust the presence slots. The publisher must explicitly select a display, never silently send narration to a newly discovered receiver. Do not expose the discovery service on a public/untrusted network. HTTP is not confidential. The existing secret-based start remains compatible.

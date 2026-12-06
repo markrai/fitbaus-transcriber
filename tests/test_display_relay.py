@@ -68,6 +68,24 @@ class DisplayRelayTests(unittest.TestCase):
         self.assert_status(400, self.relay.publish, "owner-a", self.session, True, self.frame)
         self.assert_status(404, self.relay.read, self.reader)
 
+    def test_discovery_does_not_share_reader_secret(self):
+        from transcriber.display_relay import reader_digest, PRESENCE_TTL
+        other = "tv_" + "b" * 32
+        display_id = reader_digest(other)
+        self.assert_status(404, self.relay.read, other, True)
+        rows = self.relay.available("owner-b")["displays"]
+        self.assertEqual([row["id"] for row in rows], [display_id])
+        self.assertNotIn(other, str(rows))
+        self.assert_status(401, self.relay.available, other)
+        self.assert_status(401, self.relay.read, display_id)
+        session = self.relay.start_discovered("owner-b", display_id)["session"]
+        self.relay.publish("owner-b", session, 0, self.frame)
+        self.assertEqual(self.relay.read(other, True)["title"], "Book")
+        self.assertEqual(self.relay.available("owner-a")["displays"], [])
+        self.now += PRESENCE_TTL
+        self.assertEqual(self.relay.available("owner-b")["displays"], [])
+        self.assert_status(404, self.relay.start_discovered, "owner-b", display_id)
+
     def test_bounded_capacity(self):
         for i in range(MAX_SESSIONS - 1):
             owner = "other-" + str(i)
