@@ -9,6 +9,7 @@ import time
 from dataclasses import replace
 
 from .pairing import Pairing, TTL_SECONDS
+from .display_relay import DisplayRelay, DisplayError, ROOT as DISPLAY_ROOT
 
 from .audiobookshelf import Audiobookshelf, SourceError, valid_bearer
 
@@ -52,6 +53,7 @@ class Service(ThreadingHTTPServer):
             from .workbench.hosted import HostedWorkbench
             self.workbench = HostedWorkbench(config.workbench, config.source)
         self.pairing = Pairing(config.data_dir)
+        self.display_relay = DisplayRelay(self.pairing.authorized_digest)
         self.source = Audiobookshelf(config.source) if config.source else None
         self.slots = threading.BoundedSemaphore(8)
         self.summary_slot = ProviderAdmission()
@@ -226,6 +228,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"code": self.server.pairing.issue(), "expires_in": TTL_SECONDS})
             try:
                 self.server.pairing.revoke_all()
+                self.server.display_relay.clear()
                 if self.server.dispatcher is not None:
                     self.server.dispatcher.revoke_paired()
                 if self.server.background is not None:
@@ -246,7 +249,41 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, sqlite3.Error):
             return self._json(503, {"error": "pairing_storage_error"})
 
+    def _display_request(self, action):
+        values = self.headers.get_all("Authorization") or []
+        if len(values) != 1 or not values[0].startswith("Bearer "):
+            return self._json(401, {"error": "display_unauthorized"})
+        token = values[0][7:]
+        relay = self.server.display_relay
+        try:
+            if action == "read":
+                return self._json(200, relay.read(token))
+            if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token) or self._operator_authorized():
+                return self._json(401, {"error": "display_unauthorized"})
+            owner = self.server.pairing.digest(token)
+            if not self.server.pairing.authorized_digest(owner):
+                return self._json(401, {"error": "display_unauthorized"})
+            body = self._body()
+            expected = {"start": {"reader"}, "publish": {"session", "sequence", "frame"},
+                        "stop": {"session"}}[action]
+            if not isinstance(body, dict) or set(body) != expected:
+                return self._json(400, {"error": "invalid_request"})
+            result = getattr(relay, action)(owner, **body) if action == "start" else (
+                relay.publish(owner, body["session"], body["sequence"], body["frame"]) if action == "publish"
+                else relay.stop(owner, body["session"]))
+            return self._json(200, result)
+        except DisplayError as error:
+            return self._json(error.status, {"error": str(error)})
+        except TimeoutError:
+            return self._json(408, {"error": "request_timeout"})
+        except (ValueError, TypeError, UnicodeError, RecursionError):
+            return self._json(400, {"error": "invalid_request"})
+        except (OSError, sqlite3.Error):
+            return self._json(503, {"error": "display_unavailable"})
+
     def do_GET(self):
+        if self.path == DISPLAY_ROOT + "/frame":
+            return self._display_request("read")
         if self.path == "/workbench" or self.path.startswith("/workbench/"):
             if self.server.workbench is None:
                 return self._json(404, {"error": "not_found"})
@@ -289,6 +326,7 @@ class Handler(BaseHTTPRequestHandler):
                 "running_job_cancel": True,
                 "inference_timeout_seconds": self.server.config.engine.inference_timeout,
                 "pairing_api": True,
+                "display_relay_api": True,
                 "summary_provider": summary_capability(self.server.config.summary_provider),
                 "summary_api": True,
                 "summary_diagram_api": True,
@@ -463,6 +501,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(503, {"error": "download_unavailable"})
 
     def do_POST(self):
+        if self.path in (DISPLAY_ROOT + "/start", DISPLAY_ROOT + "/publish", DISPLAY_ROOT + "/stop"):
+            return self._display_request(self.path.rsplit("/", 1)[1])
         if self.path == "/workbench" or self.path.startswith("/workbench/"):
             if self.server.workbench is None:
                 return self._json(404, {"error": "not_found"})
