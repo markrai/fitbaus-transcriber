@@ -19,6 +19,28 @@ class ExplicitNotationTests(unittest.TestCase):
         validate(match.tree, match.source_text)
         return match
 
+    def test_bounded_power_value_relations(self):
+        for source, expected in (
+            ("R-squared value is about 0.87", r"R^{2}\approx0.87"),
+            ("R-squared is 0.02", "R^{2}=0.02"),
+            ("r-squared of 0.87", "r^{2}=0.87"),
+            ("r-squared is zero", "r^{2}=0"),
+            ("R-squared was .88", "R^{2}=0.88"),
+            ("u cubed value was about negative five", r"u^{3}\approx-5"),
+            ("z squared is 12", "z^{2}=12"),
+        ):
+            with self.subTest(source=source):
+                match = recognize_explicit(source)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.source_text, source)
+                self.assertEqual(match.latex(), expected)
+                validate(match.tree, source)
+        for source in ("x is five", "x squared of 5", "x squared is about",
+                       "x squared is 5 meters", "x squared is 5 plus y", "R-squared was .8.9",
+                       "R-squared value is about 0.87 percent"):
+            with self.subTest(source=source):
+                self.assertIsNone(recognize_explicit(source))
+
     def test_complete_bounded_radical_chain_rule(self):
         for root, radical in (("square root", r"\sqrt{z}"), ("cube root", r"\sqrt[3]{z}")):
             source = f"d of cosine {root} of z equals negative sine {root} of z, d of {root} of z"

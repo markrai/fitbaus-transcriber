@@ -489,6 +489,92 @@ def normalize_radical_chain_tokens(source, tokens):
     return result
 
 
+POWER_VALUE_CONNECTOR = re.compile(
+    r"(?:(?:value[ \t]+)?(?:is|was)(?:[ \t]+(?:about|approximately))?|of)(?![\w])",
+    re.IGNORECASE,
+)
+POWER_VALUE_EXISTING = frozenset({"is approximately"})
+POWER_VALUE_STATISTIC = re.compile(r"[Rr][\-‐‑]squared", re.IGNORECASE | re.ASCII)
+
+
+def power_value_subject(source, left, exponent):
+    return (latin_variable(left) and exponent.kind is Kind.EXPONENT
+            and exponent.value in ("2", "3")
+            and horizontal_gap(source, left, exponent))
+
+
+def power_value_relation(token):
+    phrase = " ".join(token.source_text.lower().split())
+    return (token.kind is Kind.RELATION and token.form is Form.SPOKEN
+            and phrase not in POWER_VALUE_EXISTING
+            and POWER_VALUE_CONNECTOR.fullmatch(phrase) is not None)
+
+
+def power_value_indices(source, tokens):
+    return tuple(i for i in range(2, len(tokens) - 1)
+                 if power_value_relation(tokens[i])
+                 and power_value_subject(source, tokens[i - 2], tokens[i - 1]))
+
+
+def bounded_power_value(source, tokens):
+    indices = power_value_indices(source, tokens)
+    if not indices:
+        return True
+    if indices != (2,) or len(tokens) not in (4, 5) or tokens[-1].kind is not Kind.NUMBER:
+        return False
+    return len(tokens) == 4 or (tokens[3].kind is Kind.OPERATOR and tokens[3].value in ("+", "-"))
+
+
+def normalize_power_value_relations(source, tokens):
+    result = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if (len(result) >= 2 and power_value_subject(source, result[-2], result[-1])
+                and horizontal_gap(source, result[-1], token)
+                and (marker := POWER_VALUE_CONNECTOR.match(source, token.start))):
+            phrase = " ".join(marker.group().lower().split())
+            nominal = phrase == "of"
+            statistic = POWER_VALUE_STATISTIC.fullmatch(
+                source[result[-2].start:result[-1].end]) is not None
+            j = i
+            while j < len(tokens) and tokens[j].end <= marker.end():
+                j += 1
+            if (j > i and tokens[j - 1].end == marker.end() and j < len(tokens)
+                    and phrase not in POWER_VALUE_EXISTING and (not nominal or statistic)
+                    and horizontal_gap(source, tokens[j - 1], tokens[j])):
+                scalar = j
+                if tokens[scalar].kind is Kind.OPERATOR and tokens[scalar].value in ("+", "-"):
+                    scalar += 1
+                if scalar < len(tokens) and (scalar == j or horizontal_gap(source, tokens[j], tokens[scalar])):
+                    number = tokens[scalar]
+                    leading_decimal = (number.source_text == "." and scalar + 1 < len(tokens)
+                                       and tokens[scalar + 1].kind in (Kind.NUMBER, Kind.NUMERIC_INVALID, Kind.SCIENTIFIC)
+                                       and tokens[scalar + 1].form is Form.SYMBOLIC
+                                       and number.end == tokens[scalar + 1].start)
+                    if number.kind in (Kind.NUMBER, Kind.NUMERIC_INVALID, Kind.FRACTION, Kind.SCIENTIFIC) or leading_decimal:
+                        relation = "approx" if phrase.endswith(("about", "approximately")) else "="
+                        result.append(Token(Kind.RELATION, relation, Form.SPOKEN, token.start,
+                                            marker.end(), source[token.start:marker.end()]))
+                        if leading_decimal:
+                            result.extend(tokens[j:scalar])
+                            end = tokens[scalar + 1].end
+                            digits = tokens[scalar + 1].value
+                            valid = (tokens[scalar + 1].kind is Kind.NUMBER and DIGITS.fullmatch(digits)
+                                     and len(digits) <= MAX_DECIMAL_DIGITS)
+                            kind = Kind.NUMBER if valid else Kind.NUMERIC_INVALID
+                            value = "0." + digits if valid else source[number.start:end]
+                            result.append(Token(kind, value, Form.SYMBOLIC, number.start,
+                                                end, source[number.start:end]))
+                            i = scalar + 2
+                        else:
+                            i = j
+                        continue
+        result.append(token)
+        i += 1
+    return result
+
+
 def tokenize_explicit(source):
     raw = tokenize(source, expanded=True)
     significant = tuple(t for t in raw if t.kind is not Kind.WHITESPACE)
@@ -612,7 +698,8 @@ def tokenize_explicit(source):
     normalized = normalize_log_tokens(source, normalized)
     normalized = normalize_named_functions(source, normalized)
     normalized = normalize_inverse_continuation(source, normalized)
-    for token in normalize_radical_chain_tokens(source, normalized):
+    normalized = normalize_radical_chain_tokens(source, normalized)
+    for token in normalize_power_value_relations(source, normalized):
         if token.start > cursor:
             result.append(Token(Kind.WHITESPACE, source[cursor:token.start], Form.RAW,
                                 cursor, token.start, source[cursor:token.start]))

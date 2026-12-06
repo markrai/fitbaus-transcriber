@@ -15,6 +15,25 @@ class NarrationNotationTests(unittest.TestCase):
             self.assertEqual(source[match.start:match.end], match.source_text)
         return [(match.source_text, match.latex) for match in matches]
 
+    def test_power_value_relations_in_context(self):
+        for source, phrase, expected in (
+            ("The statistic R-squared value is about 0.87.", "R-squared value is about 0.87", r"R^{2}\approx0.87"),
+            ("Here R-squared is 0.02.", "R-squared is 0.02", "R^{2}=0.02"),
+            ("Our r-squared of 0.87 is quite good.", "r-squared of 0.87", "r^{2}=0.87"),
+            ("So r-squared is zero.", "r-squared is zero", "r^{2}=0"),
+            ("The R-squared was .88 after all.", "R-squared was .88", "R^{2}=0.88"),
+            ("The computed u cubed value was about negative five.", "u cubed value was about negative five", r"u^{3}\approx-5"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [(phrase, expected)])
+        for source in ("The x is five.", "The result is 5 meters.",
+                       "Consider x squared is 5 meters.", "Consider x squared is 5%.",
+                       "R-squared is about 0.87 percent.", "R-squared was .8.9.",
+                       "R-squared of 0.87 is unclear.", "x squared is 5 plus y."):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+        self.assertEqual(self.pairs("Consider x squared is useful."), [("x squared", "x^{2}")])
+
     def test_radical_spelling_aliases(self):
         for separator in (" ", "-", "‐", "‑"):
             for name, argument, expected in (
@@ -459,6 +478,25 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_power_value_relation_cue_boundaries(self):
+        for left, right in (("The R-squared", "value is about 0.87."),
+                            ("The R-squared value is", "about 0.87."),
+                            ("The R-squared was", ".87.")):
+            with self.subTest(left=left, right=right):
+                matches = self.matches(left, right)
+                expected = "R^{2}=0.87" if left.endswith("was") else r"R^{2}\approx0.87"
+                self.assertEqual([m.latex for m in matches], [expected])
+                self.assertEqual(len(matches[0].spans), 2)
+                self.assertEqual(self.matches(left, right, gap=MAX_GAP_MS + 1), ())
+        current = TranscriptWindow(self.identity, 0, 300000, (
+            Cue(295000, 300000, "The R-squared"),
+        ))
+        following = TranscriptWindow(self.identity, 300000, 600000, (
+            Cue(300000, 305000, "value is about 0.87."),
+        ))
+        self.assertEqual(recognize_window(current, following).matches, ())
+        self.assertEqual(recognize_window(following, preceding_window=current).matches, ())
 
     def test_radical_chain_rule_across_cues_and_windows(self):
         first = "d of cosine square root of z equals negative sine square root of z,"
