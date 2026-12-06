@@ -12,7 +12,7 @@ class EnhancedBenchmarkTests(unittest.TestCase):
             (Cue(0, 1000, "A fraction: one half."),
              Cue(1000, 2000, "Then one third equals"),
              Cue(2000, 3000, "one over three."),
-             Cue(3000, 4000, "One half and one half.")))
+             Cue(3000, 4000, "Repeat one half and one half.")))
 
     def proposal(self, latex, *parts):
         return {"latex": latex, "spans": [
@@ -43,6 +43,17 @@ class EnhancedBenchmarkTests(unittest.TestCase):
             self.proposal(r"\write{bad}", (1, "one third")))
         self.assertEqual(len(keys), 1)
         self.assertEqual(len(rejected), 7)
+
+    def test_case_sensitive_quotes_distinguish_capitalization(self):
+        window = TranscriptWindow(
+            self.window.identity, 0, 300000,
+            (Cue(0, 1000, "One half and one half."),))
+        keys, rejected = resolve(json.dumps({"annotations": [
+            self.proposal(r"\frac{1}{2}", (0, "one half"))
+        ]}), window)
+        self.assertEqual(rejected, [])
+        self.assertEqual(len(keys), 1)
+        self.assertIn((r"\frac{1}{2}", ((0, 13, 21, 0, 1000, "one half"),)), keys)
 
     def test_abstention_and_bad_envelopes(self):
         keys, rejected = self.run_proposals()
