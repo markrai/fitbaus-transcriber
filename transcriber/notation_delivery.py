@@ -40,6 +40,7 @@ POLICY_V21 = ("explicit-notation-v18", "explicit-ast-latex-v12", "explicit-narra
 POLICY_V22 = ("explicit-notation-v19", "explicit-ast-latex-v12", "explicit-narration-v22")
 POLICY_V23 = ("explicit-notation-v20", "explicit-ast-latex-v12", "explicit-narration-v23")
 POLICY_V24 = ("explicit-notation-v21", "explicit-ast-latex-v12", "explicit-narration-v24")
+POLICY_V25 = ("explicit-notation-v22", "explicit-ast-latex-v12", "explicit-narration-v25")
 MAX_CUES = 100000
 MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 MAX_JOIN_CUES = 3
@@ -56,7 +57,7 @@ def valid_text(value, limit):
 def validate_policy(policy):
     require_keys(policy, "recognition latex narration renderer")
     version = (policy["recognition"], policy["latex"], policy["narration"])
-    if version not in (POLICY_V1, POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10, POLICY_V11, POLICY_V12, POLICY_V13, POLICY_V14, POLICY_V15, POLICY_V16, POLICY_V17, POLICY_V18, POLICY_V19, POLICY_V20, POLICY_V21, POLICY_V22, POLICY_V23, POLICY_V24):
+    if version not in (POLICY_V1, POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10, POLICY_V11, POLICY_V12, POLICY_V13, POLICY_V14, POLICY_V15, POLICY_V16, POLICY_V17, POLICY_V18, POLICY_V19, POLICY_V20, POLICY_V21, POLICY_V22, POLICY_V23, POLICY_V24, POLICY_V25):
         raise DeliveryError("Unsupported notation recognition policy")
     renderer = policy["renderer"]
     require_keys(renderer, "policy lock_sha256 worker_sha256")
@@ -64,7 +65,7 @@ def validate_policy(policy):
         raise DeliveryError("Unsupported notation renderer policy")
     digest(renderer["lock_sha256"])
     digest(renderer["worker_sha256"])
-    return RULES | {"named_math_symbol"} if version in (POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10, POLICY_V11, POLICY_V12, POLICY_V13, POLICY_V14, POLICY_V15, POLICY_V16, POLICY_V17, POLICY_V18, POLICY_V19, POLICY_V20, POLICY_V21, POLICY_V22, POLICY_V23, POLICY_V24) else RULES
+    return RULES | {"named_math_symbol"} if version in (POLICY_V2, POLICY_V3, POLICY_V4, POLICY_V5, POLICY_V6, POLICY_V7, POLICY_V8, POLICY_V9, POLICY_V10, POLICY_V11, POLICY_V12, POLICY_V13, POLICY_V14, POLICY_V15, POLICY_V16, POLICY_V17, POLICY_V18, POLICY_V19, POLICY_V20, POLICY_V21, POLICY_V22, POLICY_V23, POLICY_V24, POLICY_V25) else RULES
 
 
 def validate_pngs(images):

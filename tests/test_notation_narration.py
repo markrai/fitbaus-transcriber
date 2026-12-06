@@ -15,6 +15,27 @@ class NarrationNotationTests(unittest.TestCase):
             self.assertEqual(source[match.start:match.end], match.source_text)
         return [(match.source_text, match.latex) for match in matches]
 
+    def test_verified_numeric_restatements_in_context(self):
+        for phrase, suffix, expected in (
+            ("three times a thousand, or three thousand", " square miles.", r"3\times1000=3000"),
+            ("2,000 times 3, or 6,000", " square miles.", r"2000\times3=6000"),
+            ("two times 3, or six", " cubic metres.", r"2\times3=6"),
+            ("0.1 times 0.2, or 0.02", ".", r"0.1\times0.2=0.02"),
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(self.pairs("The value is about " + phrase + suffix),
+                                 [(phrase, expected)])
+        for source in (
+            "Consider 3 times 5, or 16.", "Consider 3 times 5, or 15%.",
+            "Consider 3 times 5, or 15 percent.", "Consider 3 times 5, or 15 years.",
+            "Consider 3 times 5, or 15 or 20.", "Consider 3 times 5, or 15, or 20.",
+            "Consider 3 times 5, or 15 square miles plus 2.",
+            "Consider x equals 3 times 5, or 15.",
+            "Consider 0.1 times 0.2, or 0.020000000000000004.",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.pairs(source), [])
+
     def test_power_value_relations_in_context(self):
         for source, phrase, expected in (
             ("The statistic R-squared value is about 0.87.", "R-squared value is about 0.87", r"R^{2}\approx0.87"),
@@ -478,6 +499,31 @@ class CueNotationTests(unittest.TestCase):
                 self.assertEqual(cue.text[part.start:part.end], part.source_text)
                 self.assertEqual((part.start_ms, part.end_ms), (cue.start_ms, cue.end_ms))
         return result.matches
+
+    def test_verified_numeric_restatement_cue_boundaries(self):
+        for left, right, expected, spans in (
+            ("The area is about three times a thousand,", "or three thousand square miles.",
+             r"3\times1000=3000", ["three times a thousand,", "or three thousand"]),
+            ("The area is about 2,000 times 3,", "or 6,000 square miles.",
+             r"2000\times3=6000", ["2,000 times 3,", "or 6,000"]),
+            ("The value is 3 times 5, or", "15.",
+             r"3\times5=15", ["3 times 5, or", "15"]),
+        ):
+            with self.subTest(left=left, right=right):
+                matches = self.matches(left, right)
+                self.assertEqual([m.latex for m in matches], [expected])
+                self.assertEqual([p.source_text for p in matches[0].spans], spans)
+                self.assertEqual(self.matches(left, right, gap=MAX_GAP_MS + 1), ())
+        self.assertEqual(self.matches("The value is 3 times 5,", "or 16."), ())
+        self.assertEqual(self.matches("The value is 3 times 5,", "or 15 percent."), ())
+        current = TranscriptWindow(self.identity, 0, 300000, (
+            Cue(295000, 300000, "The value is 3 times 5,"),
+        ))
+        following = TranscriptWindow(self.identity, 300000, 600000, (
+            Cue(300000, 305000, "or 15."),
+        ))
+        self.assertEqual(recognize_window(current, following).matches, ())
+        self.assertEqual(recognize_window(following, preceding_window=current).matches, ())
 
     def test_power_value_relation_cue_boundaries(self):
         for left, right in (("The R-squared", "value is about 0.87."),
