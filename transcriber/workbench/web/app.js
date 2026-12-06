@@ -235,7 +235,17 @@ async function status() {
             const progress = element("progress");
             progress.max = job.total || 1;
             progress.value = job.done || 0;
-            row.append(head, progress);
+            progress.setAttribute("aria-label", job.title + " transcription progress");
+            const times = element("div", undefined, "checkpoint-time");
+            if (job.total > 0) {
+                const done = Math.max(0, Math.min(job.done || 0, job.total));
+                const percent = (100 * done / job.total).toFixed(1);
+                times.append(element("span", clockTime(done) + " / " + clockTime(job.total)),
+                             element("span", percent + "%"));
+            } else {
+                times.append(element("span", "Awaiting audio duration"));
+            }
+            row.append(head, progress, times);
             if (job.error) row.append(element("p", job.error + " · select again to retry from checkpoints"));
             if (job.enrichment_state) row.append(element("p", "Ebook: " + job.enrichment_state));
             if (job.enrichment_error) row.append(element("p", job.enrichment_error, "enrichment-error"));
