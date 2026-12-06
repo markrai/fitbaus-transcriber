@@ -1,12 +1,12 @@
 from .latex_validation import validate_latex
 from .expression import (
-    BasedLog, Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Integral, NamedCall, Number, Power, Scientific,
+    ArithmeticMean, BasedLog, Binary, BinaryOp, Call, Factorial, Fraction, Function, Group, Integral, NamedCall, Number, Power, Scientific,
     Postfix, PostfixOp, Relation, RelationOp, Subscript, Symbol, Tree, Unary, UnaryOp, validate,
 )
 from .tokenizer import GREEK
 from .spoken_numbers import TRIG_FUNCTIONS, CALCULUS_QUANTITIES
 
-LATEX_VERSION = "explicit-ast-latex-v12"
+LATEX_VERSION = "explicit-ast-latex-v13"
 
 LOWER_GREEK = {name: "\\" + name for name in GREEK if name != "omicron"}
 LOWER_GREEK["omicron"] = "o"
@@ -164,6 +164,12 @@ def to_latex(tree: Tree, source: str) -> str:
             if node.function.value in ("sin2", "sin3", "cos2", "cos3", "tan2", "tan3"):
                 return FUNCTION_TEX[Function(node.function.value[:-1])] + "^{" + node.function.value[-1] + "}" + delimited(argument)
             return FUNCTION_TEX[node.function] + delimited(argument)
+        if kind is ArithmeticMean:
+            numerator = emit(node.operands[0])
+            for operand in node.operands[1:]:
+                term = emit(operand)
+                numerator += term if term.startswith(("+", "-")) else "+" + term
+            return r"\frac{" + numerator + "}{" + str(len(node.operands)) + "}=" + emit(node.result)
         if kind is Relation:
             text = emit(node.operands[0])
             for op, operand in zip(node.operators, node.operands[1:]):
