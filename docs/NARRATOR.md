@@ -25,3 +25,18 @@ This is an explicit local trust-on-first-use binding. The operator must select t
 
 Official implementation: https://github.com/breezeblue-ai/breeze-tts
 Model: https://huggingface.co/BreezeBlue/Breeze-TTS-2
+
+## N.1 source preparation
+
+From the repository root (Python 3.12), prepare a private reading-order manifest:
+
+```powershell
+python -m transcriber.narrator_source "D:\Private books\Book.epub" | Set-Content -Encoding utf8 "D:\Private books\Book.source.json"
+python -m transcriber.narrator_source "D:\Private books\Book.pdf" | Set-Content -Encoding utf8 "D:\Private books\Book.source.json"
+```
+
+Choose separate new destination files; PowerShell redirection can replace an existing file. The command reads the ebook without changing it, writes the manifest to stdout only and runs no inference. Keep manifests private because they contain extracted book text. On PDF use locally installed, maintained Poppler `pdfinfo` and `pdftotext` on PATH (e.g. `sudo apt-get install poppler-utils` in the isolated Ubuntu environment). No dependency is downloaded or installed by FitBaus. PDF extraction uses a private temporary copy, bounded tool output and per-command deadline; it is not a PDF security sandbox, so only prepare trusted local documents.
+
+EPUB reuses the existing archive admission, metadata, spine order and hardened XHTML parser. It retains punctuation, case, inline text, paragraph boundaries, headings, asides and captions; whitespace is normalized. Nonlinear entries, visual/foreign elements, hidden content, executable/non-narrative elements and complex layout are explicitly recorded for review. CSS is not interpreted. PDF accepts unencrypted selectable-text documents, preserves the extractor's page order and line breaks, and records blank pages instead of silently dropping them. Scanned-only documents, malformed extraction and mismatched page counts fail closed. No OCR or semantic chapter inference is attempted.
+
+The versioned manifest records the source byte hash, section locators, text hashes, word counts, review findings, extractor identity and deterministic manifest hash. Spine entries and PDF pages are source sections, not guaranteed chapter boundaries. Metadata for PDFs remains unset pending a reviewed metadata workflow. The entire artifact requires review and is not qualified for synthesis. No browser upload route, GPU invocation, publication, original ebook modification or Whisper dependency change is introduced. Later phases must explicitly resolve omitted content and approve the narration plan before rendering.
