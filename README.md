@@ -34,6 +34,10 @@ The existing `FITBAUS_ABS_URL`, `FITBAUS_SSH_HOST` and `FITBAUS_REMOTE_DIR` sett
 
 Run `heavy.bat --help` (Windows) or `bash heavy.sh --help` (Linux) for the Workbench options. Direct HTTPS publication remains available via `--server-url`. Avoid running multiple workbenches against the same work directory.
 
+## Narrator (local research foundation)
+
+The experimental ebook-to-audiobook work begins with a single private synthetic narrator reference. See [Narrator reference binding and qualification](docs/NARRATOR.md). This phase does not expose synthesis jobs or change existing transcription behavior.
+
 ## NAS and Portainer deployment
 
 For a GUI-based installation, use [Portainer, Synology and UGREEN instructions](docs/deployment/NAS-DEPLOYMENT.md). Portainer Docker Standalone uses [compose.release.yaml](compose.release.yaml) and its environment-variable editor. Synology Container Manager and UGREEN Docker projects can use the self-contained [compose.nas.yaml](compose.nas.yaml) template after replacing its placeholders. Pair from the container's GUI terminal without host SSH. Linux AMD64 only; physical NAS and first public image qualification remain pending.
