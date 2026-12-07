@@ -12,6 +12,10 @@ MAX_SESSIONS = 16
 SESSION_TTL = 12 * 3600
 FRAME_TTL = 8
 CONTROL_TTL = 3
+AUDIO_REPORT_TTL = 5
+AUDIO_FORMATS = frozenset({"mp3", "mp4", "flac", "es.aac-adts"})
+AUDIO_STATES = frozenset({"loading", "playing", "paused", "stopped", "finished", "error"})
+MAX_AUDIO_GENERATION = 2**31 - 1
 PRESENCE_TTL = 12
 MAX_RECEIVERS = 32
 TEXT_LIMITS = {"title": 200, "author": 160, "clock": 64,
@@ -69,6 +73,10 @@ class Session:
     pending: tuple[bool, float] | None = None
     control_after: float = 0
     audio: object | None = field(default=None, repr=False)
+    audio_generation: int = -1
+    audio_command: dict | None = None
+    audio_report: dict | None = None
+    audio_report_expires: float = 0
 
 
 class DisplayRelay:
@@ -78,11 +86,15 @@ class DisplayRelay:
         self.lock = threading.Lock()
         self.sessions = {}
         self.receivers = {}
+        self.audio_receivers = {}
 
     def _prune(self, now):
         for key, deadline in list(self.receivers.items()):
             if now >= deadline:
                 del self.receivers[key]
+        for key, deadline in list(self.audio_receivers.items()):
+            if now >= deadline:
+                del self.audio_receivers[key]
         for key, session in list(self.sessions.items()):
             if now >= session.expires:
                 del self.sessions[key]
@@ -91,9 +103,16 @@ class DisplayRelay:
                 session.pending = None
                 session.intent = None
                 session.control = False
-                session.audio = None
+                self._withdraw_audio(session)
             elif session.audio is not None and now >= session.audio.expires:
-                session.audio = None
+                self._withdraw_audio(session)
+
+    @staticmethod
+    def _withdraw_audio(session):
+        session.audio = None
+        session.audio_command = None
+        session.audio_report = None
+        session.audio_report_expires = 0
 
     def _owner(self, owner):
         if not self.authorized(owner):
@@ -112,7 +131,8 @@ class DisplayRelay:
             self._prune(self.clock())
             self._owner(owner)
             return {"displays": [
-                {"id": key, "name": "Roku · " + key[-6:].upper()}
+                {"id": key, "name": "Roku · " + key[-6:].upper(),
+                 **({"audio": True} if key in self.audio_receivers else {})}
                 for key in sorted(self.receivers)
                 if key not in self.sessions or self.sessions[key].owner == owner
             ]}
@@ -161,7 +181,7 @@ class DisplayRelay:
                 session.pending = None
                 session.control_after = 0
             if not control or intent is None:
-                session.audio = None
+                self._withdraw_audio(session)
             session.control = control
             session.intent = intent
             session.sequence = sequence
@@ -173,6 +193,8 @@ class DisplayRelay:
                 session.pending = None
                 if now < deadline and intent is not None and desired != intent:
                     result["playback_control"] = {"playing": desired}
+            if session.audio_report is not None and now < session.audio_report_expires:
+                result["audio_report"] = dict(session.audio_report)
             return result
 
     def stop(self, owner, identifier):
@@ -182,7 +204,7 @@ class DisplayRelay:
             del self.sessions[session.reader]
             return {"stopped": True}
 
-    def read(self, reader, announce=False):
+    def read(self, reader, announce=False, *, audio_receiver=False):
         digest = reader_digest(reader)
         with self.lock:
             now = self.clock()
@@ -191,6 +213,10 @@ class DisplayRelay:
                 if digest not in self.receivers and len(self.receivers) >= MAX_RECEIVERS:
                     raise DisplayError(429, "display_receiver_limit")
                 self.receivers[digest] = now + PRESENCE_TTL
+                if audio_receiver:
+                    self.audio_receivers[digest] = now + PRESENCE_TTL
+                else:
+                    self.audio_receivers.pop(digest, None)
             session = self.sessions.get(digest)
             if session is None:
                 raise DisplayError(404, "display_not_found")
@@ -202,6 +228,8 @@ class DisplayRelay:
             result = {"schema": SCHEMA, **session.frame}
             if session.control and session.intent is not None:
                 result["control"] = {"session": session.identifier, "epoch": session.control_epoch}
+            if audio_receiver and session.audio is not None and session.audio_command is not None:
+                result["audio"] = {"session": session.identifier, **session.audio_command}
             return result
 
     def command(self, reader, identifier, epoch, playing):
@@ -263,7 +291,69 @@ class DisplayRelay:
         except DisplayError:
             return False
 
+    def set_audio_command(self, owner, identifier, command):
+        if (not isinstance(command, dict) or set(command) !=
+                {"generation", "seek", "track", "position_ms", "mode", "format"}):
+            raise DisplayError(400, "invalid_display_audio_command")
+        generation, seek, index, position = (command[k] for k in ("generation", "seek", "track", "position_ms"))
+        mode, fmt = command["mode"], command["format"]
+        if (type(generation) is not int or not 0 <= generation <= MAX_AUDIO_GENERATION
+                or type(seek) is not int or not 0 <= seek <= generation
+                or type(index) is not int or type(position) is not int
+                or not isinstance(mode, str) or mode not in {"playing", "paused", "stopped"}
+                or not isinstance(fmt, str) or fmt not in AUDIO_FORMATS):
+            raise DisplayError(400, "invalid_display_audio_command")
+        with self.lock:
+            now = self.clock()
+            self._prune(now)
+            session = self._session(owner, identifier)
+            if (session.reader not in self.audio_receivers or session.audio is None or session.frame is None
+                    or not session.control or session.intent is None):
+                raise DisplayError(409, "display_audio_inactive")
+            tracks = session.audio.manifest.tracks
+            if not 0 <= index < len(tracks) or not 0 <= position <= min(tracks[index].duration_ms, MAX_AUDIO_GENERATION):
+                raise DisplayError(400, "invalid_display_audio_position")
+            if generation <= session.audio_generation:
+                if generation == session.audio_generation and command == session.audio_command:
+                    return {"accepted": True}
+                raise DisplayError(409, "display_audio_stale_generation")
+            previous = session.audio_command
+            if previous is not None and (seek < previous["seek"] or
+                    (seek == previous["seek"] and
+                     (index != previous["track"] or fmt != previous["format"] or
+                      position != previous["position_ms"]))):
+                raise DisplayError(409, "display_audio_stale_seek")
+            session.audio_generation = generation
+            session.audio_command = dict(command)
+            session.audio_report = None
+            session.audio_report_expires = 0
+            return {"accepted": True}
+
+    def report_audio(self, reader, identifier, report):
+        digest = reader_digest(reader)
+        if (not isinstance(report, dict) or set(report) != {"generation", "track", "position_ms", "state"}
+                or any(type(report[k]) is not int for k in ("generation", "track", "position_ms"))
+                or not isinstance(report["state"], str) or report["state"] not in AUDIO_STATES):
+            raise DisplayError(400, "invalid_display_audio_report")
+        with self.lock:
+            now = self.clock()
+            self._prune(now)
+            session = self.sessions.get(digest)
+            if (session is None or session.identifier != identifier or not self.authorized(session.owner)
+                    or session.audio is None or session.audio_command is None or session.frame is None):
+                raise DisplayError(404, "display_audio_not_found")
+            command = session.audio_command
+            if report["generation"] != command["generation"] or report["track"] != command["track"]:
+                raise DisplayError(409, "display_audio_stale_report")
+            duration = session.audio.manifest.tracks[command["track"]].duration_ms
+            if not 0 <= report["position_ms"] <= min(duration, MAX_AUDIO_GENERATION):
+                raise DisplayError(400, "invalid_display_audio_position")
+            session.audio_report = dict(report)
+            session.audio_report_expires = now + AUDIO_REPORT_TTL
+            return {"accepted": True}
+
     def clear(self):
         with self.lock:
             self.sessions.clear()
             self.receivers.clear()
+            self.audio_receivers.clear()
