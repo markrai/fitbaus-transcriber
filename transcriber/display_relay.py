@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 import secrets
 import threading
@@ -16,6 +17,7 @@ AUDIO_REPORT_TTL = 5
 AUDIO_FORMATS = frozenset({"mp3", "mp4", "flac", "es.aac-adts"})
 AUDIO_STATES = frozenset({"loading", "playing", "paused", "stopped", "finished", "error"})
 MAX_AUDIO_GENERATION = 2**31 - 1
+MAX_TIMED_CUES = 12
 PRESENCE_TTL = 12
 MAX_RECEIVERS = 32
 TEXT_LIMITS = {"title": 200, "author": 160, "clock": 64,
@@ -36,8 +38,34 @@ def reader_digest(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
+def validate_timed_cues(packet):
+    if not isinstance(packet, dict) or set(packet) != {"track", "seek", "rows"}:
+        raise DisplayError(400, "invalid_display_cues")
+    track, seek, rows = packet["track"], packet["seek"], packet["rows"]
+    if (type(track) is not int or not 0 <= track <= 999 or
+            type(seek) is not int or not 0 <= seek <= MAX_AUDIO_GENERATION or
+            not isinstance(rows, list) or len(rows) > MAX_TIMED_CUES):
+        raise DisplayError(400, "invalid_display_cues")
+    previous_end = 0
+    clean = []
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"start_ms", "end_ms", "text"}:
+            raise DisplayError(400, "invalid_display_cues")
+        start, end, text = row["start_ms"], row["end_ms"], row["text"]
+        if (type(start) is not int or type(end) is not int or
+                not previous_end <= start < end <= MAX_AUDIO_GENERATION or
+                not isinstance(text, str) or not text.strip() or len(text) > TEXT_LIMITS["narration"] or
+                any(ord(c) < 32 and c != "\n" or ord(c) == 127 or
+                    0xd800 <= ord(c) <= 0xdfff for c in text)):
+            raise DisplayError(400, "invalid_display_cues")
+        previous_end = end
+        clean.append(dict(row))
+    return {"track": track, "seek": seek, "rows": clean}
+
+
 def validate_frame(frame):
-    if not isinstance(frame, dict) or set(frame) != set(TEXT_LIMITS) | {"progress"}:
+    required = set(TEXT_LIMITS) | {"progress"}
+    if not isinstance(frame, dict) or set(frame) not in (required, required | {"timed_cues"}):
         raise DisplayError(400, "invalid_display_frame")
     for key, limit in TEXT_LIMITS.items():
         value = frame[key]
@@ -47,7 +75,12 @@ def validate_frame(frame):
             raise DisplayError(400, "invalid_display_frame")
     if type(frame["progress"]) is not int or not 0 <= frame["progress"] <= 1000:
         raise DisplayError(400, "invalid_display_frame")
-    return dict(frame)
+    result = dict(frame)
+    if "timed_cues" in result:
+        result["timed_cues"] = validate_timed_cues(result["timed_cues"])
+        if len(json.dumps(result, separators=(",", ":"))) > 6500:
+            raise DisplayError(400, "invalid_display_cues")
+    return result
 
 
 def playback_intent(status):

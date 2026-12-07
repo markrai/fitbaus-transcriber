@@ -68,6 +68,42 @@ class DisplayRelayTests(unittest.TestCase):
         self.assert_status(400, self.relay.publish, "owner-a", self.session, True, self.frame)
         self.assert_status(404, self.relay.read, self.reader)
 
+    def test_timed_cues_are_optional_ordered_bounded_and_session_scoped(self):
+        packet = {"track": 0, "seek": 2, "rows": [
+            {"start_ms": 1000, "end_ms": 2000, "text": "First"},
+            {"start_ms": 2000, "end_ms": 3000, "text": "Second"},
+        ]}
+        self.relay.publish("owner-a", self.session, 0, {**self.frame, "timed_cues": packet})
+        packet["rows"][0]["text"] = "mutated"
+        self.assertEqual(self.relay.read(self.reader)["timed_cues"]["rows"][0]["text"], "First")
+        self.assert_status(404, self.relay.read, "tv_" + "b" * 32)
+        self.relay.publish("owner-a", self.session, 1, self.frame)
+        self.assertNotIn("timed_cues", self.relay.read(self.reader))
+        self.relay.publish("owner-a", self.session, 2, {**self.frame, "timed_cues": {**packet, "rows": []}})
+        self.assertEqual(self.relay.read(self.reader)["timed_cues"]["rows"], [])
+        self.relay.stop("owner-a", self.session)
+        self.assert_status(404, self.relay.read, self.reader)
+
+    def test_invalid_timed_cues_do_not_replace_frame(self):
+        valid = {"track": 0, "seek": 0, "rows": [
+            {"start_ms": 10, "end_ms": 20, "text": "First"},
+            {"start_ms": 20, "end_ms": 30, "text": "Second"},
+        ]}
+        self.relay.publish("owner-a", self.session, 0, {**self.frame, "timed_cues": valid})
+        for packet in (
+            {**valid, "track": True}, {**valid, "seek": -1}, {**valid, "track": 1000},
+            {**valid, "rows": valid["rows"] * 7}, {**valid, "rows": list(reversed(valid["rows"]))},
+            {**valid, "rows": [{"start_ms": 10, "end_ms": 10, "text": "x"}]},
+            {**valid, "rows": [{"start_ms": 0, "end_ms": 10, "text": " "} ]},
+            {**valid, "rows": [{"start_ms": 0, "end_ms": 10, "text": "x" * 481}]},
+            {**valid, "rows": [{"start_ms": 0, "end_ms": 10, "text": "\x00"}]},
+            {**valid, "rows": [{"start_ms": i, "end_ms": i + 1, "text": "é" * 480}
+                                for i in range(12)]},
+        ):
+            self.assert_status(400, self.relay.publish, "owner-a", self.session, 1,
+                               {**self.frame, "timed_cues": packet})
+        self.assertEqual(self.relay.read(self.reader)["timed_cues"], valid)
+
     def test_discovery_does_not_share_reader_secret(self):
         from transcriber.display_relay import reader_digest, PRESENCE_TTL
         other = "tv_" + "b" * 32
