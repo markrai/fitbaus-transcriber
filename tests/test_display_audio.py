@@ -78,6 +78,79 @@ class AudioTransportTests(unittest.TestCase):
             self.publish(sequence)
         self.assertFalse(self.relay.audio_active(self.reader, self.session, grant))
 
+    def announce_audio(self):
+        self.relay.read(self.reader, announce=True, audio_receiver=True)
+
+    def audio_command(self, generation=0, seek=0, mode="playing"):
+        return dict(generation=generation, seek=seek, track=0, position_ms=500,
+                    mode=mode, format="mp3")
+
+    def test_audio_clock_is_opt_in_and_scoped(self):
+        self.publish(0)
+        self.attach()
+        command = self.audio_command()
+        with self.assertRaises(DisplayError):
+            self.relay.set_audio_command("owner", self.session, command)
+        self.announce_audio()
+        self.assertTrue(self.relay.available("owner")["displays"][0]["audio"])
+        self.relay.set_audio_command("owner", self.session, command)
+        self.assertNotIn("audio", self.relay.read(self.reader))
+        advertised = self.relay.read(self.reader, announce=True, audio_receiver=True)["audio"]
+        self.assertEqual(advertised, {"session": self.session, **command, "duration_ms": 1000})
+        self.assertNotIn("source-secret", str(advertised))
+        report = dict(generation=0, track=0, position_ms=600, state="playing")
+        with self.assertRaises(DisplayError):
+            self.relay.report_audio("tv_" + "b" * 32, self.session, report)
+        self.relay.report_audio(self.reader, self.session, report)
+        self.assertEqual(self.publish(1)["audio_report"], report)
+        self.now += 5
+        self.assertNotIn("audio_report", self.publish(2))
+
+    def test_audio_command_generation_and_seek(self):
+        self.publish(0)
+        self.attach()
+        self.announce_audio()
+        first = self.audio_command()
+        self.relay.set_audio_command("owner", self.session, first)
+        self.assertTrue(self.relay.set_audio_command("owner", self.session, first)["accepted"])
+        report = dict(generation=0, track=0, position_ms=600, state="playing")
+        self.relay.report_audio(self.reader, self.session, report)
+        paused = self.audio_command(generation=1, mode="paused")
+        self.relay.set_audio_command("owner", self.session, paused)
+        self.assertNotIn("audio_report", self.publish(1))
+        for stale in (first, {**paused, "position_ms": 600}, {**paused, "generation": 2, "position_ms": 600}):
+            with self.assertRaises(DisplayError):
+                self.relay.set_audio_command("owner", self.session, stale)
+        with self.assertRaises(DisplayError):
+            self.relay.report_audio(self.reader, self.session, report)
+        seek = {**paused, "generation": 2, "seek": 2, "position_ms": 700}
+        self.relay.set_audio_command("owner", self.session, seek)
+        with self.assertRaises(DisplayError):
+            self.relay.report_audio(self.reader, self.session, {**report, "generation": 2, "position_ms": 1001})
+        stopped = {**seek, "generation": 3, "mode": "stopped"}
+        self.relay.set_audio_command("owner", self.session, stopped)
+        stopped_report = dict(generation=3, track=0, position_ms=700, state="stopped")
+        self.relay.report_audio(self.reader, self.session, stopped_report)
+        self.assertEqual(self.publish(2)["audio_report"], stopped_report)
+
+    def test_audio_clock_withdrawal_does_not_replay(self):
+        self.publish(0)
+        self.attach()
+        self.announce_audio()
+        first = self.audio_command()
+        self.relay.set_audio_command("owner", self.session, first)
+        self.now += FRAME_TTL
+        self.publish(1)
+        self.attach()
+        self.announce_audio()
+        self.assertNotIn("audio", self.relay.read(self.reader, audio_receiver=True))
+        with self.assertRaises(DisplayError):
+            self.relay.set_audio_command("owner", self.session, first)
+        self.relay.set_audio_command("owner", self.session, self.audio_command(generation=1, seek=1))
+        self.relay.stop("owner", self.session)
+        with self.assertRaises(DisplayError):
+            self.relay.report_audio(self.reader, self.session, dict(generation=1, track=0, position_ms=500, state="stopped"))
+
     def test_byte_ranges(self):
         for value, expected in ((None, (0, 7, False)), ("bytes=2-4", (2, 4, True)),
                                 ("bytes=6-", (6, 7, True)), ("bytes=-3", (5, 7, True)),
