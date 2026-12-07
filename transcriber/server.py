@@ -13,6 +13,7 @@ from .display_relay import DisplayRelay, DisplayError, ROOT as DISPLAY_ROOT
 
 from .audiobookshelf import Audiobookshelf, SourceError, valid_bearer, identifier
 from .display_audio import open_audio, copy_audio
+from .display_cover import fetch_cover
 
 from .contract import AudioIdentity, SCHEMA, MAX_WINDOW_MS
 from .dispatcher import Dispatcher
@@ -58,6 +59,7 @@ class Service(ThreadingHTTPServer):
         self.source = Audiobookshelf(config.source) if config.source else None
         self.slots = threading.BoundedSemaphore(8)
         self.display_audio_slots = threading.BoundedSemaphore(2)
+        self.display_cover_slots = threading.BoundedSemaphore(1)
         self.summary_slot = ProviderAdmission()
         self.section_plan_slot = threading.BoundedSemaphore(1)
         self.visual_slot = threading.BoundedSemaphore(1)
@@ -369,6 +371,39 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.server.display_audio_slots.release()
 
+    def _display_cover(self, session):
+        values = self.headers.get_all("Authorization") or []
+        if len(values) != 1 or not values[0].startswith("Bearer "):
+            return self._json(401, {"error": "display_unauthorized"})
+        reader = values[0][7:]
+        relay = self.server.display_relay
+        if not self.server.display_cover_slots.acquire(blocking=False):
+            return self._json(503, {"error": "display_cover_busy"})
+        sent = False
+        try:
+            grant, manifest, token = relay.audio_snapshot(reader, session)
+            if self.server.source is None:
+                raise DisplayError(503, "source_not_configured")
+            kind, data = fetch_cover(self.server.source, manifest, token)
+            if not relay.audio_active(reader, session, grant):
+                raise DisplayError(404, "display_audio_not_found")
+            sent = True
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+        except (DisplayError, OSError, sqlite3.Error) as error:
+            if sent:
+                self.close_connection = True
+            elif isinstance(error, DisplayError):
+                self._json(error.status, {"error": str(error)})
+            else:
+                self._json(503, {"error": "display_cover_unavailable"})
+        finally:
+            self.server.display_cover_slots.release()
+
     def do_HEAD(self):
         match = re.fullmatch(DISPLAY_ROOT + r"/audio/([0-9a-f]{32})/([0-9]{1,4})", self.path)
         if match:
@@ -376,6 +411,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_GET(self):
+        cover = re.fullmatch(DISPLAY_ROOT + r"/cover/([0-9a-f]{32})", self.path)
+        if cover:
+            return self._display_cover(cover.group(1))
         match = re.fullmatch(DISPLAY_ROOT + r"/audio/([0-9a-f]{32})/([0-9]{1,4})", self.path)
         if match:
             return self._display_audio(match.group(1), int(match.group(2)))
@@ -431,6 +469,7 @@ class Handler(BaseHTTPRequestHandler):
                 "display_audio_transport_api": True,
                 "display_audio_clock_api": True,
                 "display_timed_cues_api": True,
+                "display_cover_api": True,
                 "summary_provider": summary_capability(self.server.config.summary_provider),
                 "summary_api": True,
                 "summary_diagram_api": True,
