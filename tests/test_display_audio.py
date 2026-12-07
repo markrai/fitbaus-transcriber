@@ -95,7 +95,10 @@ class AudioTransportTests(unittest.TestCase):
         self.assertTrue(self.relay.available("owner")["displays"][0]["audio"])
         self.relay.set_audio_command("owner", self.session, command)
         self.assertNotIn("audio", self.relay.read(self.reader))
-        advertised = self.relay.read(self.reader, announce=True, audio_receiver=True)["audio"]
+        self.assertNotIn("cover_available", self.relay.read(self.reader))
+        frame = self.relay.read(self.reader, announce=True, audio_receiver=True)
+        self.assertIs(frame["cover_available"], True)
+        advertised = frame["audio"]
         self.assertEqual(advertised, {"session": self.session, **command, "duration_ms": 1000})
         self.assertNotIn("source-secret", str(advertised))
         report = dict(generation=0, track=0, position_ms=600, state="playing")
