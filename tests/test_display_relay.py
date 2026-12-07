@@ -86,6 +86,54 @@ class DisplayRelayTests(unittest.TestCase):
         self.assertEqual(self.relay.available("owner-b")["displays"], [])
         self.assert_status(404, self.relay.start_discovered, "owner-b", display_id)
 
+    def test_control_is_opt_in_scoped_and_consumed_once(self):
+        self.relay.publish("owner-a", self.session, 0, self.frame)
+        self.assertNotIn("control", self.relay.read(self.reader))
+        self.assert_status(409, self.relay.command, self.reader, self.session, 0, False)
+        self.relay.publish("owner-a", self.session, 1, self.frame, control=True)
+        epoch = self.relay.read(self.reader)["control"]["epoch"]
+        self.assert_status(404, self.relay.command, "tv_" + "b" * 32, self.session, epoch, False)
+        self.assert_status(401, self.relay.command, "owner-a", self.session, epoch, False)
+        self.assert_status(400, self.relay.command, self.reader, self.session, True, False)
+        self.assert_status(409, self.relay.command, self.reader, self.session, epoch, True)
+        self.relay.command(self.reader, self.session, epoch, False)
+        self.assert_status(409, self.relay.command, self.reader, self.session, epoch, False)
+        response = self.relay.publish("owner-a", self.session, 2, self.frame, control=True)
+        self.assertEqual(response["playback_control"], {"playing": False})
+        self.assertNotIn("playback_control", self.relay.publish("owner-a", self.session, 3, self.frame, control=True))
+        paused = {**self.frame, "status": "PAUSED"}
+        self.relay.publish("owner-a", self.session, 4, paused, control=True)
+        self.assert_status(409, self.relay.command, self.reader, self.session, epoch, False)
+        epoch = self.relay.read(self.reader)["control"]["epoch"]
+        self.relay.command(self.reader, self.session, epoch, True)
+        self.assertEqual(self.relay.publish("owner-a", self.session, 5, paused, control=True)["playback_control"],
+                         {"playing": True})
+
+    def test_control_expires_and_local_intent_changes_discard_pending(self):
+        self.relay.publish("owner-a", self.session, 0, self.frame, control=True)
+        epoch = self.relay.read(self.reader)["control"]["epoch"]
+        self.relay.command(self.reader, self.session, epoch, False)
+        self.now += 3
+        self.assertNotIn("playback_control", self.relay.publish("owner-a", self.session, 1, self.frame, control=True))
+        self.relay.command(self.reader, self.session, epoch, False)
+        self.assertNotIn("playback_control", self.relay.publish(
+            "owner-a", self.session, 2, {**self.frame, "status": "PAUSED"}, control=True))
+        epoch = self.relay.read(self.reader)["control"]["epoch"]
+        self.relay.command(self.reader, self.session, epoch, True)
+        self.relay.stop("owner-a", self.session)
+        self.assert_status(404, self.relay.command, self.reader, self.session, epoch, True)
+
+    def test_control_revocation_and_frame_expiry(self):
+        self.relay.publish("owner-a", self.session, 0, self.frame, control=True)
+        epoch = self.relay.read(self.reader)["control"]["epoch"]
+        self.relay.command(self.reader, self.session, epoch, False)
+        self.now += FRAME_TTL
+        self.assert_status(409, self.relay.command, self.reader, self.session, epoch, False)
+        self.assertNotIn("playback_control", self.relay.publish("owner-a", self.session, 1, self.frame, control=True))
+        epoch = self.relay.read(self.reader)["control"]["epoch"]
+        self.owners.remove("owner-a")
+        self.assert_status(404, self.relay.command, self.reader, self.session, epoch, False)
+
     def test_bounded_capacity(self):
         for i in range(MAX_SESSIONS - 1):
             owner = "other-" + str(i)
