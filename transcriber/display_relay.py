@@ -160,6 +160,8 @@ class DisplayRelay:
                 session.control_epoch += 1
                 session.pending = None
                 session.control_after = 0
+            if not control or intent is None:
+                session.audio = None
             session.control = control
             session.intent = intent
             session.sequence = sequence
