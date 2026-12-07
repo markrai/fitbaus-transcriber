@@ -11,6 +11,7 @@ SCHEMA = "fitbaus.display/v1"
 MAX_SESSIONS = 16
 SESSION_TTL = 12 * 3600
 FRAME_TTL = 8
+CONTROL_TTL = 3
 PRESENCE_TTL = 12
 MAX_RECEIVERS = 32
 TEXT_LIMITS = {"title": 200, "author": 160, "clock": 64,
@@ -45,6 +46,14 @@ def validate_frame(frame):
     return dict(frame)
 
 
+def playback_intent(status):
+    if status in ("PLAYING", "BUFFERING"):
+        return True
+    if status == "PAUSED":
+        return False
+    return None
+
+
 @dataclass
 class Session:
     owner: str
@@ -54,6 +63,11 @@ class Session:
     sequence: int = -1
     frame: dict | None = None
     frame_expires: float = 0
+    control: bool = False
+    control_epoch: int = 0
+    intent: bool | None = None
+    pending: tuple[bool, float] | None = None
+    control_after: float = 0
 
 
 class DisplayRelay:
@@ -73,6 +87,9 @@ class DisplayRelay:
                 del self.sessions[key]
             elif now >= session.frame_expires:
                 session.frame = None
+                session.pending = None
+                session.intent = None
+                session.control = False
 
     def _owner(self, owner):
         if not self.authorized(owner):
@@ -124,7 +141,7 @@ class DisplayRelay:
                 return session
         raise DisplayError(404, "display_not_found")
 
-    def publish(self, owner, identifier, sequence, frame):
+    def publish(self, owner, identifier, sequence, frame, *, control=False):
         if type(sequence) is not int or not 0 <= sequence <= 2**53 - 1:
             raise DisplayError(400, "invalid_display_sequence")
         frame = validate_frame(frame)
@@ -134,10 +151,23 @@ class DisplayRelay:
             session = self._session(owner, identifier)
             if sequence <= session.sequence:
                 raise DisplayError(409, "display_stale_sequence")
+            intent = playback_intent(frame["status"]) if control else None
+            if intent != session.intent or control != session.control:
+                session.control_epoch += 1
+                session.pending = None
+                session.control_after = 0
+            session.control = control
+            session.intent = intent
             session.sequence = sequence
             session.frame = frame
             session.frame_expires = now + FRAME_TTL
-            return {"accepted": True}
+            result = {"accepted": True}
+            if control and session.pending is not None:
+                desired, deadline = session.pending
+                session.pending = None
+                if now < deadline and intent is not None and desired != intent:
+                    result["playback_control"] = {"playing": desired}
+            return result
 
     def stop(self, owner, identifier):
         with self.lock:
@@ -163,7 +193,30 @@ class DisplayRelay:
                 raise DisplayError(404, "display_not_found")
             if session.frame is None:
                 raise DisplayError(404, "display_not_found")
-            return {"schema": SCHEMA, **session.frame}
+            result = {"schema": SCHEMA, **session.frame}
+            if session.control and session.intent is not None:
+                result["control"] = {"session": session.identifier, "epoch": session.control_epoch}
+            return result
+
+    def command(self, reader, identifier, epoch, playing):
+        digest = reader_digest(reader)
+        if (not isinstance(identifier, str) or SESSION_PATTERN.fullmatch(identifier) is None or
+                type(epoch) is not int or epoch < 0 or type(playing) is not bool):
+            raise DisplayError(400, "invalid_display_control")
+        with self.lock:
+            now = self.clock()
+            self._prune(now)
+            session = self.sessions.get(digest)
+            if session is None or not self.authorized(session.owner) or session.identifier != identifier:
+                raise DisplayError(404, "display_not_found")
+            if (not session.control or session.frame is None or session.intent is None or
+                    session.control_epoch != epoch):
+                raise DisplayError(409, "display_control_unavailable")
+            if playing == session.intent or now < session.control_after:
+                raise DisplayError(409, "display_control_stale")
+            session.pending = (playing, now + CONTROL_TTL)
+            session.control_after = now + CONTROL_TTL
+            return {"accepted": True}
 
     def clear(self):
         with self.lock:
