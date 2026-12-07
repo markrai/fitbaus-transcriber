@@ -12,7 +12,7 @@ SPEC.loader.exec_module(launcher)
 class HeavyLauncherTests(unittest.TestCase):
     def test_existing_checkpoints_take_precedence(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "fitbaus-transcriber"
+            root = Path(directory).resolve() / "fitbaus-transcriber"
             root.mkdir()
             self.assertEqual(launcher.default_work_dir(root, {}), root / "work")
             local = root / "legacy-heavy" / "work"
@@ -26,7 +26,7 @@ class HeavyLauncherTests(unittest.TestCase):
 
     def test_forwards_arguments_and_exit_status(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             calls = []
 
             def entrypoint(argv, *, default_work_dir):
@@ -41,7 +41,7 @@ class HeavyLauncherTests(unittest.TestCase):
 
     def test_help_does_not_create_directories(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             calls = []
             launcher.launch(["--help"], root=root, env={},
                             entrypoint=lambda args, **kwargs: calls.append(args))
