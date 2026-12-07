@@ -261,6 +261,11 @@ class Handler(BaseHTTPRequestHandler):
                 if announce and announce != ["roku-v1"]:
                     return self._json(400, {"error": "invalid_request"})
                 return self._json(200, relay.read(token, announce=bool(announce)))
+            if action == "control":
+                body = self._body()
+                if not isinstance(body, dict) or set(body) != {"session", "epoch", "playing"}:
+                    return self._json(400, {"error": "invalid_request"})
+                return self._json(200, relay.command(token, body["session"], body["epoch"], body["playing"]))
             if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token) or self._operator_authorized():
                 return self._json(401, {"error": "display_unauthorized"})
             owner = self.server.pairing.digest(token)
@@ -275,8 +280,11 @@ class Handler(BaseHTTPRequestHandler):
                         "stop": {"session"}}[action]
             if not isinstance(body, dict) or set(body) != expected:
                 return self._json(400, {"error": "invalid_request"})
+            control = self.headers.get_all("X-Fitbaus-Playback-Control") or []
+            if control and control != ["v1"]:
+                return self._json(400, {"error": "invalid_request"})
             result = getattr(relay, action)(owner, **body) if action == "start" else (
-                relay.publish(owner, body["session"], body["sequence"], body["frame"]) if action == "publish"
+                relay.publish(owner, body["session"], body["sequence"], body["frame"], control=bool(control)) if action == "publish"
                 else relay.stop(owner, body["session"]))
             return self._json(200, result)
         except DisplayError as error:
@@ -337,6 +345,7 @@ class Handler(BaseHTTPRequestHandler):
                 "pairing_api": True,
                 "display_relay_api": True,
                 "display_discovery_api": True,
+                "display_playback_control_api": True,
                 "summary_provider": summary_capability(self.server.config.summary_provider),
                 "summary_api": True,
                 "summary_diagram_api": True,
@@ -511,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(503, {"error": "download_unavailable"})
 
     def do_POST(self):
-        if self.path in (DISPLAY_ROOT + "/start", DISPLAY_ROOT + "/publish", DISPLAY_ROOT + "/stop"):
+        if self.path in (DISPLAY_ROOT + "/start", DISPLAY_ROOT + "/publish", DISPLAY_ROOT + "/stop", DISPLAY_ROOT + "/control"):
             return self._display_request(self.path.rsplit("/", 1)[1])
         if self.path == "/workbench" or self.path.startswith("/workbench/"):
             if self.server.workbench is None:
