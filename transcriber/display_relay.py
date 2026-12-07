@@ -3,7 +3,7 @@ import re
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 ROOT = "/v1/display"
@@ -68,6 +68,7 @@ class Session:
     intent: bool | None = None
     pending: tuple[bool, float] | None = None
     control_after: float = 0
+    audio: object | None = field(default=None, repr=False)
 
 
 class DisplayRelay:
@@ -90,6 +91,9 @@ class DisplayRelay:
                 session.pending = None
                 session.intent = None
                 session.control = False
+                session.audio = None
+            elif session.audio is not None and now >= session.audio.expires:
+                session.audio = None
 
     def _owner(self, owner):
         if not self.authorized(owner):
@@ -156,6 +160,8 @@ class DisplayRelay:
                 session.control_epoch += 1
                 session.pending = None
                 session.control_after = 0
+            if not control or intent is None:
+                session.audio = None
             session.control = control
             session.intent = intent
             session.sequence = sequence
@@ -217,6 +223,45 @@ class DisplayRelay:
             session.pending = (playing, now + CONTROL_TTL)
             session.control_after = now + CONTROL_TTL
             return {"accepted": True}
+
+    def attach_audio(self, owner, identifier, manifest, token):
+        from .display_audio import AudioGrant, AUDIO_GRANT_TTL, MAX_AUDIO_BYTES
+        from .audiobookshelf import valid_bearer
+        if not valid_bearer(token) or any(track.size > MAX_AUDIO_BYTES for track in manifest.tracks):
+            raise DisplayError(409, "display_audio_unavailable")
+        with self.lock:
+            now = self.clock()
+            self._prune(now)
+            session = self._session(owner, identifier)
+            if session.frame is None or not session.control or session.intent is None:
+                raise DisplayError(409, "display_audio_inactive")
+            if session.audio is None:
+                session.audio = AudioGrant(manifest, token, now + AUDIO_GRANT_TTL)
+            elif session.audio.manifest.identity != manifest.identity:
+                raise DisplayError(409, "display_audio_revision")
+            else:
+                session.audio.token = token
+                session.audio.expires = now + AUDIO_GRANT_TTL
+            return {"session": identifier, "expires_in": AUDIO_GRANT_TTL,
+                    "manifest": manifest.to_json()}
+
+    def audio_snapshot(self, reader, identifier):
+        digest = reader_digest(reader)
+        with self.lock:
+            self._prune(self.clock())
+            session = self.sessions.get(digest)
+            if (session is None or session.identifier != identifier or not self.authorized(session.owner)
+                    or session.frame is None or not session.control or session.intent is None or session.audio is None):
+                raise DisplayError(404, "display_audio_not_found")
+            grant = session.audio
+            return grant, grant.manifest, grant.token
+
+    def audio_active(self, reader, identifier, grant):
+        try:
+            current, _, _ = self.audio_snapshot(reader, identifier)
+            return current is grant
+        except DisplayError:
+            return False
 
     def clear(self):
         with self.lock:
