@@ -11,7 +11,8 @@ from dataclasses import replace
 from .pairing import Pairing, TTL_SECONDS
 from .display_relay import DisplayRelay, DisplayError, ROOT as DISPLAY_ROOT
 
-from .audiobookshelf import Audiobookshelf, SourceError, valid_bearer
+from .audiobookshelf import Audiobookshelf, SourceError, valid_bearer, identifier
+from .display_audio import open_audio, copy_audio
 
 from .contract import AudioIdentity, SCHEMA, MAX_WINDOW_MS
 from .dispatcher import Dispatcher
@@ -56,6 +57,7 @@ class Service(ThreadingHTTPServer):
         self.display_relay = DisplayRelay(self.pairing.authorized_digest)
         self.source = Audiobookshelf(config.source) if config.source else None
         self.slots = threading.BoundedSemaphore(8)
+        self.display_audio_slots = threading.BoundedSemaphore(2)
         self.summary_slot = ProviderAdmission()
         self.section_plan_slot = threading.BoundedSemaphore(1)
         self.visual_slot = threading.BoundedSemaphore(1)
@@ -274,6 +276,19 @@ class Handler(BaseHTTPRequestHandler):
             if action == "available":
                 return self._json(200, relay.available(owner))
             body = self._body()
+            if action == "audio":
+                if not isinstance(body, dict) or set(body) != {"session", "item_id", "audio_revision"}:
+                    return self._json(400, {"error": "invalid_request"})
+                source_token = self._source_token()
+                if source_token is None:
+                    return
+                item = identifier(body["item_id"])
+                if not isinstance(body["audio_revision"], str) or not re.fullmatch(r"[0-9a-f]{64}", body["audio_revision"]):
+                    return self._json(400, {"error": "invalid_request"})
+                manifest = self.server.source.manifest(item, source_token)
+                if manifest.identity.audio_revision != body["audio_revision"]:
+                    return self._json(409, {"error": "display_audio_revision"})
+                return self._json(200, relay.attach_audio(owner, body["session"], manifest, source_token))
             if action == "start" and isinstance(body, dict) and set(body) == {"display_id"}:
                 return self._json(200, relay.start_discovered(owner, body["display_id"]))
             expected = {"start": {"reader"}, "publish": {"session", "sequence", "frame"},
@@ -289,6 +304,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, result)
         except DisplayError as error:
             return self._json(error.status, {"error": str(error)})
+        except SourceError as error:
+            return self._job_error(error)
         except TimeoutError:
             return self._json(408, {"error": "request_timeout"})
         except (ValueError, TypeError, UnicodeError, RecursionError):
@@ -296,7 +313,60 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, sqlite3.Error):
             return self._json(503, {"error": "display_unavailable"})
 
+    def _display_audio(self, session, index, *, head=False):
+        values = self.headers.get_all("Authorization") or []
+        if len(values) != 1 or not values[0].startswith("Bearer "):
+            return self._json(401, {"error": "display_unauthorized"})
+        reader = values[0][7:]
+        ranges = self.headers.get_all("Range") or []
+        if len(ranges) > 1:
+            return self._json(416, {"error": "display_audio_range"})
+        relay = self.server.display_relay
+        if not self.server.display_audio_slots.acquire(blocking=False):
+            return self._json(503, {"error": "display_audio_busy"})
+        sent = False
+        try:
+            grant, manifest, token = relay.audio_snapshot(reader, session)
+            if self.server.source is None:
+                raise DisplayError(503, "source_not_configured")
+            with open_audio(self.server.source, manifest, token, index, ranges[0] if ranges else None) as audio:
+                response, kind, start, end, size, partial = audio
+                active = lambda: relay.audio_active(reader, session, grant)
+                if not active():
+                    raise DisplayError(404, "display_audio_not_found")
+                sent = True
+                self.send_response(206 if partial else 200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(end - start + 1))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "no-store")
+                if partial:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                self.end_headers()
+                if not head:
+                    copy_audio(response, self.wfile, end - start + 1, active)
+        except (DisplayError, SourceError, OSError, sqlite3.Error) as error:
+            if sent:
+                self.close_connection = True
+            elif isinstance(error, DisplayError):
+                self._json(error.status, {"error": str(error)})
+            elif isinstance(error, SourceError):
+                self._job_error(error)
+            else:
+                self._json(503, {"error": "display_audio_unavailable"})
+        finally:
+            self.server.display_audio_slots.release()
+
+    def do_HEAD(self):
+        match = re.fullmatch(DISPLAY_ROOT + r"/audio/([0-9a-f]{32})/([0-9]{1,4})", self.path)
+        if match:
+            return self._display_audio(match.group(1), int(match.group(2)), head=True)
+        self.send_error(404)
+
     def do_GET(self):
+        match = re.fullmatch(DISPLAY_ROOT + r"/audio/([0-9a-f]{32})/([0-9]{1,4})", self.path)
+        if match:
+            return self._display_audio(match.group(1), int(match.group(2)))
         if self.path == DISPLAY_ROOT + "/frame":
             return self._display_request("read")
         if self.path == DISPLAY_ROOT + "/available":
@@ -346,6 +416,7 @@ class Handler(BaseHTTPRequestHandler):
                 "display_relay_api": True,
                 "display_discovery_api": True,
                 "display_playback_control_api": True,
+                "display_audio_transport_api": True,
                 "summary_provider": summary_capability(self.server.config.summary_provider),
                 "summary_api": True,
                 "summary_diagram_api": True,
@@ -520,7 +591,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(503, {"error": "download_unavailable"})
 
     def do_POST(self):
-        if self.path in (DISPLAY_ROOT + "/start", DISPLAY_ROOT + "/publish", DISPLAY_ROOT + "/stop", DISPLAY_ROOT + "/control"):
+        if self.path in (DISPLAY_ROOT + "/start", DISPLAY_ROOT + "/publish", DISPLAY_ROOT + "/stop", DISPLAY_ROOT + "/control", DISPLAY_ROOT + "/audio"):
             return self._display_request(self.path.rsplit("/", 1)[1])
         if self.path == "/workbench" or self.path.startswith("/workbench/"):
             if self.server.workbench is None:
