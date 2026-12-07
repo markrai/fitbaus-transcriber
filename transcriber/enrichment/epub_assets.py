@@ -192,7 +192,7 @@ def extract_assets(stream):
                     asset_id = catalogue.referenced(path)
                     catalogue.occurrence(asset_id, index, path, (), None, path)
                 else:
-                    catalogue.xhtml(read_xml(archive, members, path), index, path)
+                    catalogue.xhtml(read_xml(archive, members, path, allow_html_doctype=True), index, path)
             return catalogue.result(inventory, section_count)
     except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, NotImplementedError):
         raise AssetError("Invalid or unsupported visual archive") from None

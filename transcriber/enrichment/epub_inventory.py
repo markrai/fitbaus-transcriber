@@ -5,6 +5,7 @@ import re
 import stat
 from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 import zipfile
 import zlib
 
@@ -85,20 +86,48 @@ def archive_members(archive):
     return members
 
 
-def read_xml(archive, members, name):
+def validate_xml_declarations(text, *, allow_html_doctype):
+    parser = expat.ParserCreate()
+    has_html_doctype = False
+
+    def reject(*args):
+        raise EpubError("DTD and entities are unsupported")
+
+    def doctype(name, system_id, public_id, has_internal_subset):
+        nonlocal has_html_doctype
+        if (not allow_html_doctype or name != "html" or system_id is not None
+                or public_id is not None or has_internal_subset):
+            reject()
+        has_html_doctype = True
+
+    parser.StartDoctypeDeclHandler = doctype
+    parser.EntityDeclHandler = reject
+    parser.ExternalEntityRefHandler = reject
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    parser.Parse(text, True)
+    return has_html_doctype
+
+
+def read_xml(archive, members, name, *, allow_html_doctype=False):
+    member = ascii(name)
     info = members.get(name)
     if info is None or info.file_size > MAX_XML_BYTES:
-        raise EpubError("Missing or oversized EPUB metadata")
+        raise EpubError(f"Missing or oversized EPUB metadata: {member}")
     raw = archive.read(info)
     try:
         text = raw.decode("utf-8-sig")
-        if "\x00" in text or re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
+        if "\x00" in text:
             raise EpubError("DTD and entities are unsupported")
+        has_html_doctype = validate_xml_declarations(text, allow_html_doctype=allow_html_doctype)
         root = ET.fromstring(text)
-    except (UnicodeError, ET.ParseError, LookupError):
-        raise EpubError("Unsupported or invalid EPUB XML") from None
+        if has_html_doctype and root.tag != "{http://www.w3.org/1999/xhtml}html":
+            raise EpubError("HTML DOCTYPE requires an XHTML document")
+    except EpubError as error:
+        raise EpubError(f"{error}: {member}") from None
+    except (UnicodeError, ET.ParseError, expat.ExpatError, LookupError):
+        raise EpubError(f"Unsupported or invalid EPUB XML: {member}") from None
     if sum(1 for _ in root.iter()) > 50000:
-        raise EpubError("EPUB metadata node count exceeds limit")
+        raise EpubError(f"EPUB metadata node count exceeds limit: {member}")
     return root
 
 

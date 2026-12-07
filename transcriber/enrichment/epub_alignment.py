@@ -124,7 +124,7 @@ def read_sections(stream, *, locations=None):
                 total_bytes += members[path].file_size
                 if total_bytes > MAX_TEXT_BYTES:
                     raise AlignmentError("EPUB reading-order text exceeds preview limit")
-                root = read_xml(archive, members, path)
+                root = read_xml(archive, members, path, allow_html_doctype=True)
                 body = root.find(XHTML + "body")
                 if root.tag != XHTML + "html" or body is None:
                     raise AlignmentError("Unsupported XHTML reading-order document")
