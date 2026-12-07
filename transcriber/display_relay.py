@@ -229,7 +229,9 @@ class DisplayRelay:
             if session.control and session.intent is not None:
                 result["control"] = {"session": session.identifier, "epoch": session.control_epoch}
             if audio_receiver and session.audio is not None and session.audio_command is not None:
-                result["audio"] = {"session": session.identifier, **session.audio_command}
+                track = session.audio.manifest.tracks[session.audio_command["track"]]
+                result["audio"] = {"session": session.identifier, **session.audio_command,
+                                   "duration_ms": min(track.duration_ms, MAX_AUDIO_GENERATION)}
             return result
 
     def command(self, reader, identifier, epoch, playing):
