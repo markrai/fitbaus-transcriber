@@ -430,6 +430,7 @@ class Handler(BaseHTTPRequestHandler):
                 "display_playback_control_api": True,
                 "display_audio_transport_api": True,
                 "display_audio_clock_api": True,
+                "display_timed_cues_api": True,
                 "summary_provider": summary_capability(self.server.config.summary_provider),
                 "summary_api": True,
                 "summary_diagram_api": True,
