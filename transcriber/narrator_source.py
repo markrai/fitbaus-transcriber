@@ -3,13 +3,17 @@ from collections import Counter
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import selectors
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 
 from .enrichment.epub_inventory import EpubError, archive_members, inspect_epub, read_xml
@@ -23,6 +27,10 @@ MAX_TEXT_BYTES = 32 * 1024 * 1024
 MAX_DOCUMENT_BYTES = 32 * 1024 * 1024
 MAX_SECTIONS = 4096
 PDF_TIMEOUT = 120
+OCR_TIMEOUT = 3600
+MAX_OCR_BYTES = 256 * 1024 * 1024
+MAX_OCR_LOG_BYTES = 1024 * 1024
+OCR_JOBS = 2
 BLOCK_TAGS = BLOCKS | frozenset("h2 h3 h4 h5 h6 header footer main figure figcaption aside pre caption th".split())
 EXCLUDED = frozenset("script style nav noscript audio video canvas iframe object embed template".split())
 VISUAL = frozenset(("img", "picture", "svg", "math"))
@@ -227,7 +235,7 @@ def pdf_field(info, field):
     return matches[0].strip()
 
 
-def prepare_pdf(raw):
+def pdf_sections(raw):
     if not raw.startswith(b"%PDF-"):
         raise SourcePreparationError("Invalid PDF signature")
     with tempfile.TemporaryDirectory(prefix="fitbaus-narrator-") as directory:
@@ -264,27 +272,156 @@ def prepare_pdf(raw):
         if not page:
             findings["no_extractable_text"] = 1
         sections.append(section(index, {"page": index + 1}, page, findings))
+    return sections, first[0]
+
+
+def prepare_pdf(raw):
+    sections, engine = pdf_sections(raw)
     return manifest(raw, "pdf", None, None, sections,
-                    extraction={"engine": first[0], "reading_order": "page",
+                    extraction={"engine": engine, "reading_order": "page",
                                 "limitations": ["Selectable text only; OCR not performed",
                                                 "Reading order, page headers, equations and figures require review"]})
 
 
-def prepare_source(path):
+def run_ocr_tool(executable, arguments, directory, *, timeout=OCR_TIMEOUT, output=None):
+    if sys.platform != "linux":
+        raise SourcePreparationError("OCR preparation requires Linux or WSL2")
+    command = shutil.which(executable)
+    if command is None:
+        raise SourcePreparationError("OCR preparation requires OCRmyPDF 17.x and Tesseract on PATH")
+    deadline = time.monotonic() + timeout
+    log = bytearray()
+    try:
+        process = subprocess.Popen([command, *arguments], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   cwd=directory, start_new_session=True,
+                                   env={**os.environ, "LC_ALL": "C", "LANG": "C",
+                                        "TMPDIR": str(directory), "OMP_THREAD_LIMIT": "1"})
+    except OSError:
+        raise SourcePreparationError("Cannot start OCR tool") from None
+    success = False
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise SourcePreparationError("OCR preparation timed out")
+                if output is not None and output.exists() and output.stat().st_size > MAX_OCR_BYTES:
+                    raise SourcePreparationError("OCR derivative exceeds size limit")
+                if not selector.select(min(remaining, 0.5)):
+                    continue
+                chunk = os.read(process.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                if len(log) + len(chunk) > MAX_OCR_LOG_BYTES:
+                    raise SourcePreparationError("OCR diagnostics exceed size limit")
+                log.extend(chunk)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SourcePreparationError("OCR preparation timed out")
+        try:
+            status = process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            raise SourcePreparationError("OCR preparation timed out") from None
+        if status:
+            raise SourcePreparationError(f"OCR tool failed (exit {status})")
+        success = True
+        return bytes(log)
+    finally:
+        if not success:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.stdout.close()
+        process.wait()
+
+
+def prepare_pdf_ocr(raw, language="eng"):
+    if (not isinstance(language, str) or len(language) > 63
+            or not re.fullmatch(r"[a-zA-Z0-9_]+(?:\+[a-zA-Z0-9_]+)*", language)):
+        raise SourcePreparationError("Invalid OCR language selection")
+    original, engine = pdf_sections(raw)
+    with tempfile.TemporaryDirectory(prefix="fitbaus-narrator-ocr-") as temporary:
+        directory = Path(temporary).resolve()
+        source = directory / "source.pdf"
+        output = directory / "searchable.pdf"
+        source.write_bytes(raw)
+        version = run_ocr_tool("ocrmypdf", ["--version"], directory, timeout=30).decode("ascii", errors="replace").strip()
+        if not re.fullmatch(r"17\.\d+\.\d+", version):
+            raise SourcePreparationError("OCR preparation requires OCRmyPDF 17.x")
+        tesseract = run_ocr_tool("tesseract", ["--version"], directory, timeout=30).decode("ascii", errors="replace").splitlines()
+        if not tesseract or not re.fullmatch(r"tesseract [0-9][0-9A-Za-z.+~\-]*", tesseract[0]):
+            raise SourcePreparationError("Unrecognized Tesseract version")
+        run_ocr_tool("ocrmypdf", ["--mode", "skip", "--ocr-engine", "tesseract",
+                     "--output-type", "pdf", "--optimize", "0", "--rotate-pages", "--deskew",
+                     "--jobs", str(OCR_JOBS), "--language", language,
+                     str(source), str(output)], directory, output=output)
+        try:
+            with output.open("rb") as stream:
+                derivative = stream.read(MAX_OCR_BYTES + 1)
+        except OSError:
+            raise SourcePreparationError("OCR derivative is unavailable") from None
+        if not derivative or len(derivative) > MAX_OCR_BYTES:
+            raise SourcePreparationError("OCR derivative is empty or exceeds size limit")
+        recovered, derivative_engine = pdf_sections(derivative)
+    if len(recovered) != len(original) or engine != derivative_engine:
+        raise SourcePreparationError("OCR derivative page count or extraction engine changed")
+    sections = []
+    native_pages = recovered_pages = unresolved_pages = 0
+    for before, after in zip(original, recovered):
+        findings = dict(after["findings"])
+        if before["text"]:
+            if before["text"] != after["text"]:
+                raise SourcePreparationError("OCR derivative changed existing native page text")
+            findings["native_text_preserved"] = 1
+            native_pages += 1
+        elif after["text"]:
+            findings["ocr_text_review"] = 1
+            recovered_pages += 1
+        else:
+            findings["ocr_no_extractable_text"] = 1
+            unresolved_pages += 1
+        sections.append(section(after["index"], after["locator"], after["text"], findings))
+    return manifest(raw, "pdf", None, None, sections,
+                    extraction={"engine": engine, "reading_order": "page",
+                                "ocr": {"engine": "ocrmypdf", "version": version,
+                                        "recognizer": tesseract[0], "language": language,
+                                        "mode": "skip", "rotate_pages": True, "deskew": True,
+                                        "optimize": 0, "jobs": OCR_JOBS,
+                                        "derivative_sha256": sha(derivative),
+                                        "derivative_bytes": len(derivative),
+                                        "native_pages": native_pages, "recovered_pages": recovered_pages,
+                                        "unresolved_pages": unresolved_pages},
+                                "limitations": ["OCR accuracy and reading order require human review",
+                                                "Pages containing existing text may still contain unrecognized images",
+                                                "Reading order, page headers, equations and figures require review"]})
+
+
+def prepare_source(path, *, ocr=False, ocr_language="eng"):
     path = Path(path)
     kind = path.suffix.lower()
     if kind not in (".epub", ".pdf"):
         raise SourcePreparationError("Only EPUB and PDF inputs are supported")
+    if ocr and kind != ".pdf":
+        raise SourcePreparationError("OCR is supported only for PDF inputs")
+    if not ocr and ocr_language != "eng":
+        raise SourcePreparationError("OCR language requires --ocr")
     raw = source_bytes(path)
-    return prepare_epub(raw) if kind == ".epub" else prepare_pdf(raw)
+    if kind == ".epub":
+        return prepare_epub(raw)
+    return prepare_pdf_ocr(raw, ocr_language) if ocr else prepare_pdf(raw)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Prepare a local ebook reading-order manifest; no synthesis")
     parser.add_argument("source", type=Path)
+    parser.add_argument("--ocr", action="store_true", help="Use local OCRmyPDF for PDF pages without text (Linux/WSL2)")
+    parser.add_argument("--ocr-language", default="eng", help="Installed Tesseract language pack(s), e.g. eng+ara")
     args = parser.parse_args(argv)
     try:
-        result = prepare_source(args.source)
+        result = prepare_source(args.source, ocr=args.ocr, ocr_language=args.ocr_language)
     except (SourcePreparationError, OSError) as error:
         print(str(error) if isinstance(error, SourcePreparationError) else "Local source preparation failed",
               file=sys.stderr)

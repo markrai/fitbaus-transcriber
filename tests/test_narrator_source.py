@@ -9,7 +9,7 @@ from unittest.mock import patch
 import zipfile
 
 from transcriber.narrator_source import (
-    SourcePreparationError, prepare_epub, prepare_pdf, prepare_source, sha,
+    SourcePreparationError, prepare_epub, prepare_pdf, prepare_pdf_ocr, prepare_source, section, sha,
 )
 
 
@@ -138,6 +138,84 @@ class NarratorSourceTests(unittest.TestCase):
         with patch("transcriber.narrator_source.shutil.which", return_value=None):
             with self.assertRaisesRegex(SourcePreparationError, "Poppler"):
                 prepare_pdf(b"%PDF-1.4\nsynthetic input")
+
+
+class NarratorOcrTests(unittest.TestCase):
+    def prepare(self, before, after, *, version=b"17.15.1", language="eng", derivative=b"%PDF-1.4\nOCR derivative"):
+        raw = b"%PDF-1.4\noriginal"
+        def rows(texts):
+            return [section(i, {"page": i + 1}, text, {"reading_order_review": 1, **({"no_extractable_text": 1} if not text else {})})
+                    for i, text in enumerate(texts)]
+        calls = []
+
+        def tool(executable, arguments, directory, **kwargs):
+            calls.append((executable, arguments))
+            if arguments == ["--version"]:
+                return version if executable == "ocrmypdf" else b"tesseract 5.5.0\n"
+            self.assertEqual(Path(arguments[-2]).read_bytes(), raw)
+            self.assertNotEqual(arguments[-2], arguments[-1])
+            Path(arguments[-1]).write_bytes(derivative)
+            return b"ordinary OCR diagnostics"
+
+        with patch("transcriber.narrator_source.pdf_sections", side_effect=[
+            (rows(before), "pdftotext version 25.01.0"),
+            (rows(after), "pdftotext version 25.01.0"),
+        ]), patch("transcriber.narrator_source.run_ocr_tool", side_effect=tool):
+            result = prepare_pdf_ocr(raw, language)
+        self.assertFalse(Path(calls[-1][1][-1]).exists())
+        self.assertEqual(result["source_sha256"], sha(raw))
+        self.assertEqual(result["extraction"]["ocr"]["derivative_sha256"], sha(derivative))
+        self.assertIn("--mode", calls[-1][1])
+        self.assertIn("skip", calls[-1][1])
+        self.assertIn(language, calls[-1][1])
+        self.assertNotIn("force", calls[-1][1])
+        return result
+
+    def test_mixed_pdf_preserves_native_text_and_marks_ocr_recovery(self):
+        result = self.prepare(["Native text.", "", ""], ["Native text.", "Recovered words.", ""])
+        self.assertEqual(result["extraction"]["ocr"]["native_pages"], 1)
+        self.assertEqual(result["extraction"]["ocr"]["recovered_pages"], 1)
+        self.assertEqual(result["extraction"]["ocr"]["unresolved_pages"], 1)
+        self.assertEqual(result["sections"][0]["findings"]["native_text_preserved"], 1)
+        self.assertEqual(result["sections"][1]["findings"]["ocr_text_review"], 1)
+        self.assertEqual(result["sections"][2]["findings"]["ocr_no_extractable_text"], 1)
+        self.assertTrue(result["review_required"])
+        self.assertFalse(result["synthesis_qualified"])
+
+    def test_scanned_only_pdf_is_admitted_after_recognition(self):
+        result = self.prepare(["", ""], ["First page.", "Second page."], language="eng+ara")
+        self.assertEqual(result["word_count"], 4)
+        self.assertEqual(result["extraction"]["ocr"]["recovered_pages"], 2)
+        self.assertEqual(result["extraction"]["ocr"]["language"], "eng+ara")
+
+    def test_changed_native_text_and_page_count_fail_closed(self):
+        for before, after in ((["Native."], ["Changed."]), (["", ""], ["Recovered."]),
+                              ([""], [""])):
+            with self.subTest(before=before, after=after), self.assertRaises(SourcePreparationError):
+                self.prepare(before, after)
+
+    def test_version_and_language_are_admitted_explicitly(self):
+        with self.assertRaisesRegex(SourcePreparationError, "17.x"):
+            self.prepare([""], ["Text."], version=b"16.0.0")
+        for language in ("", "--force-ocr", "eng;command", "eng++ara"):
+            with self.subTest(language=language), self.assertRaisesRegex(SourcePreparationError, "language"):
+                prepare_pdf_ocr(b"%PDF-1.4", language)
+
+    def test_ocr_is_opt_in_and_pdf_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pdf = Path(directory) / "book.pdf"
+            pdf.write_bytes(b"%PDF-1.4")
+            with patch("transcriber.narrator_source.prepare_pdf", return_value={"native": True}) as native, \
+                 patch("transcriber.narrator_source.prepare_pdf_ocr", return_value={"ocr": True}) as ocr:
+                self.assertEqual(prepare_source(pdf), {"native": True})
+                self.assertEqual(prepare_source(pdf, ocr=True, ocr_language="eng+ara"), {"ocr": True})
+                native.assert_called_once_with(b"%PDF-1.4")
+                ocr.assert_called_once_with(b"%PDF-1.4", "eng+ara")
+            with self.assertRaises(SourcePreparationError):
+                prepare_source(pdf.with_suffix(".epub"), ocr=True)
+            with self.assertRaises(SourcePreparationError):
+                prepare_source(pdf, ocr_language="ara")
+            self.assertEqual(pdf.read_bytes(), b"%PDF-1.4")
 
 
 if __name__ == "__main__":
