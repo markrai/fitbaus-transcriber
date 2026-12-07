@@ -262,7 +262,15 @@ class Handler(BaseHTTPRequestHandler):
                 announce = self.headers.get_all("X-Fitbaus-Receiver") or []
                 if announce and announce != ["roku-v1"]:
                     return self._json(400, {"error": "invalid_request"})
-                return self._json(200, relay.read(token, announce=bool(announce)))
+                audio = self.headers.get_all("X-Fitbaus-Audio-Receiver") or []
+                if audio and (audio != ["v1"] or not announce):
+                    return self._json(400, {"error": "invalid_request"})
+                return self._json(200, relay.read(token, announce=bool(announce), audio_receiver=bool(audio)))
+            if action == "audio-report":
+                body = self._body()
+                if not isinstance(body, dict) or set(body) != {"session", "report"}:
+                    return self._json(400, {"error": "invalid_request"})
+                return self._json(200, relay.report_audio(token, body["session"], body["report"]))
             if action == "control":
                 body = self._body()
                 if not isinstance(body, dict) or set(body) != {"session", "epoch", "playing"}:
@@ -276,6 +284,10 @@ class Handler(BaseHTTPRequestHandler):
             if action == "available":
                 return self._json(200, relay.available(owner))
             body = self._body()
+            if action == "audio-command":
+                if not isinstance(body, dict) or set(body) != {"session", "command"}:
+                    return self._json(400, {"error": "invalid_request"})
+                return self._json(200, relay.set_audio_command(owner, body["session"], body["command"]))
             if action == "audio":
                 if not isinstance(body, dict) or set(body) != {"session", "item_id", "audio_revision"}:
                     return self._json(400, {"error": "invalid_request"})
@@ -417,6 +429,7 @@ class Handler(BaseHTTPRequestHandler):
                 "display_discovery_api": True,
                 "display_playback_control_api": True,
                 "display_audio_transport_api": True,
+                "display_audio_clock_api": True,
                 "summary_provider": summary_capability(self.server.config.summary_provider),
                 "summary_api": True,
                 "summary_diagram_api": True,
@@ -591,7 +604,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(503, {"error": "download_unavailable"})
 
     def do_POST(self):
-        if self.path in (DISPLAY_ROOT + "/start", DISPLAY_ROOT + "/publish", DISPLAY_ROOT + "/stop", DISPLAY_ROOT + "/control", DISPLAY_ROOT + "/audio"):
+        if self.path in (DISPLAY_ROOT + "/start", DISPLAY_ROOT + "/publish", DISPLAY_ROOT + "/stop", DISPLAY_ROOT + "/control", DISPLAY_ROOT + "/audio", DISPLAY_ROOT + "/audio-command", DISPLAY_ROOT + "/audio-report"):
             return self._display_request(self.path.rsplit("/", 1)[1])
         if self.path == "/workbench" or self.path.startswith("/workbench/"):
             if self.server.workbench is None:
