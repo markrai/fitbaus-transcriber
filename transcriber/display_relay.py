@@ -265,6 +265,7 @@ class DisplayRelay:
                 track = session.audio.manifest.tracks[session.audio_command["track"]]
                 result["audio"] = {"session": session.identifier, **session.audio_command,
                                    "duration_ms": min(track.duration_ms, MAX_AUDIO_GENERATION)}
+                result["cover_available"] = True
             return result
 
     def command(self, reader, identifier, epoch, playing):
