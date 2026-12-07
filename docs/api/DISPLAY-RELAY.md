@@ -1,6 +1,6 @@
 # Read Along display relay (R.2A)
 
-An in-memory, bounded transport for a paired Trainer publisher and a read-only TV receiver. The server does not fetch audiobook material, start jobs, or store display history. It receives only the current presentation from a device that has explicitly enabled display sharing. Trainer and Roku integration are subsequent changes.
+An in-memory, bounded transport for a paired Trainer publisher and a TV receiver (read-only by default). The server does not fetch audiobook material, start jobs, or store display history. It receives only the current presentation from a device that has explicitly enabled display sharing. Trainer and Roku integration are subsequent changes.
 
 A developer receiver package generates a random 128-bit lowercase hex secret locally, prefixed with `tv_`. Supply this same reader credential to the paired Trainer when starting the display. The receiver must never receive the ordinary Trainer or operator credential. Treat the package and reader credential as private. A reader credential is a bearer capability, not a device identity.
 
@@ -10,7 +10,7 @@ All requests use Authorization: Bearer TOKEN; publisher requests use the existin
 
 - POST /v1/display/start: {"reader":"tv_<32 lowercase hex>"}; response {"session":"<32 hex>","expires_in":43200,"frame_ttl":8}. Replaces only the caller's previous display; a reader already claimed by another owner returns 409.
 - POST /v1/display/publish: {"session":"...","sequence":0,"frame":{"title":"...","author":"...","clock":"...","narration":"...","summary":"...","status":"...","progress":0}}. Strictly increasing integer sequence; progress 0–1000. Text limits 200/160/64/480/240/64 characters respectively, control characters excluded except newline. Publisher must bound the serialized UTF-8 request to 4096 bytes. 
-- GET /v1/display/frame: returns the latest frame with schema "fitbaus.display/v1"; returns 404 if absent, expired, stopped or revoked. No source credentials, session identifier, or library access.
+- GET /v1/display/frame: returns the latest frame with schema "fitbaus.display/v1"; returns 404 if absent, expired, stopped or revoked. No source credentials or library access; session identifiers are withheld unless the publisher opts into playback control below.
 - POST /v1/display/stop: {"session":"..."}; stops that owner's exact session.
 - GET /v1/capabilities: display_relay_api true for ordinary authorized clients.
 
@@ -27,3 +27,9 @@ Unit tests exercise bounds, ownership, read-only scope, sequence ordering, expir
 ## R.2B discovery
 
 An open Roku receiver polls GET /v1/display/frame with its private reader bearer and X-Fitbaus-Receiver: roku-v1. This registers only a 12-second in-memory presence lease keyed by the credential digest, even when no session exists (404). At most 32 presence records. GET /v1/display/available requires the existing paired publisher token and returns only opaque digest IDs and a short disambiguating label. POST /v1/display/start also accepts {"display_id":"<64 hex>"} for an available receiver. No reader bearer is disclosed. Discovery is not authentication of a physical TV: on a trusted LAN, a local process can advertise a receiver or exhaust the presence slots. The publisher must explicitly select a display, never silently send narration to a newly discovered receiver. Do not expose the discovery service on a public/untrusted network. HTTP is not confidential. The existing secret-based start remains compatible.
+
+## R.2C playback control
+
+An updated publisher opts in on each publish request with X-Fitbaus-Playback-Control: v1. When its current fresh frame has PLAYING, BUFFERING or PAUSED status, the selected TV's frame includes control: {"session":"<32 hex>","epoch":1}. Epoch changes on playback intent changes, control enablement changes and recovery after expiration. The TV credential remains scoped to the chosen display; it cannot publish, stop, select books or seek.
+
+POST /v1/display/control uses the TV bearer and exact JSON {"session":"...","epoch":1,"playing":false}. A fresh matching session and epoch are required. A requested state equal to current intent, duplicate/pending requests within three seconds, stale epochs and non-opted-in publishers are rejected. One pending command maximum per session, three-second lifetime, at-most-once consumption on the next authorized publish (response adds {"playback_control":{"playing":false}}). No retries after ambiguous delivery; a fresh user press can retry. Intent changes or expired frames discard pending commands; replacement, stop, revocation and restart invalidate them. Publisher rechecks local playback identity, connection, current intent and request age before applying; no toggle on the server or playback engine based on a stale frame. Existing clients remain compatible, and no control is available with old publishers. Control is limited to the explicitly shared book; the bearer is private and trusted-LAN HTTP remains unauthenticated at the transport layer.
