@@ -8,6 +8,32 @@ FitBaus audiobook playback does not require this service. Transcription is an op
 
 The service implements authorized Audiobookshelf ingestion, bounded CPU transcription, durable live and background jobs, persistent transcript caching and asynchronous HTTP delivery. Imported Large-v3 windows take precedence over matching lower-model windows. Summary, recap, diagram, concept and STEM annotation APIs are available. Versioned Linux AMD64 container publishing is configured for GitHub releases. The first public image requires a published release and successful publishing workflow.
 
+## Launch the Heavy Transcriber (GPU Workbench)
+
+On the GPU workstation, from this repository's root:
+
+```powershell
+.\heavy.bat
+```
+
+On Linux with a supported NVIDIA CUDA environment:
+
+```sh
+bash heavy.sh
+```
+
+The launchers use the canonical local Workbench and open the browser at http://127.0.0.1:8780 after the existing server and Audiobookshelf authentication prompts. No new service is installed. Set up Python 3.12, FFmpeg, CUDA and SSH as described in [GPU workstation setup](legacy-heavy/README.md#setup). For a new Windows GPU environment, run `powershell -File legacy-heavy/setup.ps1` once.
+
+The launcher selects an existing GPU Python executable in this order: `FITBAUS_HEAVY_PYTHON` (explicit executable path), the sibling `fitbaus-heavy-transcriber/.venv`, `legacy-heavy/.venv`, then the root `.venv`. It does not install dependencies or silently fall back to system Python. The existing sibling work directory is preferred, then `legacy-heavy/work`, then root `work`; a fresh setup defaults to root `work`. The selected default is printed at startup. Nothing is moved or deleted. Use `FITBAUS_HEAVY_WORK_DIR` or `--work-dir` to select a different directory; the explicit argument takes precedence.
+
+The existing `FITBAUS_ABS_URL`, `FITBAUS_SSH_HOST` and `FITBAUS_REMOTE_DIR` settings are reused, or supply their equivalent options directly. For example:
+
+```powershell
+.\heavy.bat --port 8781 --work-dir "D:\Private work"
+```
+
+Run `heavy.bat --help` (Windows) or `bash heavy.sh --help` (Linux) for the Workbench options. Direct HTTPS publication remains available via `--server-url`. Avoid running multiple workbenches against the same work directory.
+
 ## NAS and Portainer deployment
 
 For a GUI-based installation, use [Portainer, Synology and UGREEN instructions](docs/deployment/NAS-DEPLOYMENT.md). Portainer Docker Standalone uses [compose.release.yaml](compose.release.yaml) and its environment-variable editor. Synology Container Manager and UGREEN Docker projects can use the self-contained [compose.nas.yaml](compose.nas.yaml) template after replacing its placeholders. Pair from the container's GUI terminal without host SSH. Linux AMD64 only; physical NAS and first public image qualification remain pending.

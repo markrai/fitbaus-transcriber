@@ -11,6 +11,7 @@
 <main>
 <header><div class="brand" id="brand">FITBAUS / GPU WORKBENCH</div><div class="section-header"><h1 id="title">Heavy Transcriber</h1><a id="review-link" class="review-link" href="/review">Visual review</a><button id="logout" class="secondary" hidden>Sign out</button></div><p id="description">Prepare selected audiobooks on your GPU and publish their transcripts to your transcriber server.</p></header>
 <div class="details" id="execution-details"><div><small>MODEL</small><strong>Whisper Large-v3</strong></div><div><small>COMPUTE</small><strong>CUDA · FP16 · Beam 5</strong></div><div><small>TRANSFER</small><strong>SSH · Remote server</strong></div></div>
+<section id="batch-section"><div class="section-header"><h2>Current batch</h2><span id="batch-state">Idle</span></div><div id="jobs"><p class="muted">Select books to get started.</p></div></section>
 <section>
 <div class="section-header"><h2>Audiobook library</h2><button id="refresh" class="secondary">Refresh</button></div>
 <label class="search"><span>Find a book</span><input id="search" type="search" placeholder="Search title or author"></label>
@@ -28,7 +29,6 @@
 <details id="companion-diagnostics" hidden><summary>Advanced ebook diagnostics</summary><div id="companion-result"></div></details>
 <p id="error" role="alert"></p>
 </section>
-<section id="batch-section"><div class="section-header"><h2>Current batch</h2><span id="batch-state">Idle</span></div><div id="jobs"><p class="muted">Select books to get started.</p></div></section>
 <footer id="footer">Audio stays on your local network. Completed transcripts are imported; ebook visuals are staged on the server, not available for playback yet.</footer>
 </main>
 </body>
