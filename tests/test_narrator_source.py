@@ -24,11 +24,11 @@ def epub(documents):
            '<dc:title>Test Book</dc:title><dc:creator>Test Author</dc:creator></metadata><manifest>' + entries +
            '</manifest><spine>' + spine + '</spine></package>')
     with zipfile.ZipFile(stream, "w") as archive:
-        archive.writestr("mimetype", "application/epub+zip")
-        archive.writestr("META-INF/container.xml", CONTAINER)
-        archive.writestr("OEBPS/book.opf", opf)
+        archive.writestr(zipfile.ZipInfo("mimetype", date_time=(2000, 1, 1, 0, 0, 0)), "application/epub+zip")
+        archive.writestr(zipfile.ZipInfo("META-INF/container.xml", date_time=(2000, 1, 1, 0, 0, 0)), CONTAINER)
+        archive.writestr(zipfile.ZipInfo("OEBPS/book.opf", date_time=(2000, 1, 1, 0, 0, 0)), opf)
         for index, (body, _) in enumerate(documents):
-            archive.writestr(f"OEBPS/s{index}.xhtml", '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body>' + body + '</body></html>')
+            archive.writestr(zipfile.ZipInfo(f"OEBPS/s{index}.xhtml", date_time=(2000, 1, 1, 0, 0, 0)), '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body>' + body + '</body></html>')
     return stream.getvalue()
 
 

@@ -27,11 +27,19 @@ def book(body, image=PNG, package=PACKAGE, extra=()):
                             ("META-INF/container.xml", CONTAINER), ("OPS/book.opf", package),
                             ("OPS/chapter.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body>' + body + '</body></html>'),
                             ("OPS/figure.png", image), *extra):
-            archive.writestr(name, value)
+            archive.writestr(zipfile.ZipInfo(name, date_time=(2000, 1, 1, 0, 0, 0)), value)
     return stream
 
 
 class VisualTests(unittest.TestCase):
+    def test_book_fixture_bytes_do_not_depend_on_wall_clock(self):
+        with patch("zipfile.time.localtime", return_value=(2026, 12, 7, 12, 0, 0, 0, 341, 0)):
+            first = book("<p>Same text.</p>").getvalue()
+        with patch("zipfile.time.localtime", return_value=(2026, 12, 7, 12, 0, 4, 0, 341, 0)):
+            second = book("<p>Same text.</p>").getvalue()
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, book("<p>Different text.</p>").getvalue())
+
     def test_font_obfuscation_does_not_block_text_or_original_images(self):
         extra = (("OPS/fonts/Text.otf", b"opaque font"),
                  ("META-INF/encryption.xml", encryption()))
