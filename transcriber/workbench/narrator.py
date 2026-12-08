@@ -21,6 +21,7 @@ from .audiobook_library import list_books, open_verified
 from .audiobook_delivery import (delivery_root, publish_file, destination_identity, delivery_receipt,
                                  delivery_summary, deliver_project)
 from .audiobook_projects import list_projects, read_project, save_project
+from .audiobook_index import check_delivery_index
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_UPLOAD_BYTES = MAX_SOURCE_BYTES
@@ -774,6 +775,24 @@ class NarratorWorkbench:
             return result
         except (OSError, ValueError, TypeError):
             raise NarratorUIError("Private audiobook library unavailable.", 422) from None
+
+    def check_index(self, library, request):
+        if (not isinstance(request, dict) or set(request) != {"job_id", "book_id"}
+                or not is_digest(request["job_id"]) or not is_digest(request["book_id"])):
+            raise NarratorUIError("Invalid audiobook identity.", 400)
+        if not self.delivery_lock.acquire(blocking=False):
+            raise NarratorUIError("Wait for audiobook delivery to finish.", 409)
+        try:
+            with self.lock:
+                if self.running:
+                    raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
+                config = read_config()
+            try:
+                return check_delivery_index(config, library, request["job_id"], request["book_id"])
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                raise NarratorUIError("Cannot verify the delivery record or index configuration.") from None
+        finally:
+            self.delivery_lock.release()
 
     def deliver(self, request):
         if (not isinstance(request, dict) or set(request) != {"job_id", "book_id", "private_research"}
