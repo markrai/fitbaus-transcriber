@@ -125,7 +125,7 @@ class AssemblyTests(unittest.TestCase):
         self.assertIn("START=2500", meta)
 
     def test_sanitize_ascii(self):
-        self.assertEqual(sanitize_ascii("  Héllo—world  ", 8), "H?llo?w")
+        self.assertEqual(sanitize_ascii("  Héllo—world  ", 8), "H?llo?wo")
         self.assertEqual(sanitize_ascii("", 8), "Untitled")
 
     def test_cover_from_epub(self):
@@ -200,16 +200,20 @@ class AudiobookWorkerTests(unittest.TestCase):
         def fake_render(config, src, review, plan, budget):
             self.assertEqual(budget, AUDIOBOOK_BUDGET)
             calls.append(1)
-            app.book["cancelled"] = True
+            app.cancel()
+            self.assertEqual(app.book["state"], "cancelling")
             return None, {"job_id": "a" * 64, "completed_segments": 1,
                           "segment_count": plan["segment_count"]}
 
         with patch("transcriber.workbench.narrator.render_preview", side_effect=fake_render), \
              patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
-             patch("transcriber.workbench.narrator.threading.Thread"):
+             patch("transcriber.workbench.narrator.threading.Thread"), \
+             patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
             app.create(request(source, [0, 1]))
-        app.run_book()
+            app.run_book()
+            assemble.assert_not_called()
         self.assertEqual(app.book["state"], "cancelled")
+        self.assertEqual(app.book["completed"], 1)
         self.assertEqual(len(calls), 1)
         self.assertFalse(app.running)
 
