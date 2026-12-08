@@ -32,7 +32,8 @@ class RelocatedPackageTests(unittest.TestCase):
         assets = app.load_static_assets()
         for route, name in (("/app.js", "app.js"), ("/style.css", "style.css"),
                             ("/review", "review.html"), ("/review.js", "review.js"),
-                            ("/narrator.js", "narrator.js"), ("/workbench.js", "workbench.js")):
+                            ("/narrator.js", "narrator.js"), ("/workbench.js", "workbench.js"),
+                            ("/narrator-index.mjs", "narrator-index.mjs")):
             with self.subTest(route=route):
                 self.assertEqual(assets[route][1], (root / name).read_bytes())
 

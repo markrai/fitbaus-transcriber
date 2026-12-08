@@ -39,7 +39,8 @@ function controls() {
     const busy = working || uploading || delivering;
     $("delivery-confirm").disabled = busy || !deliveryAvailable || !deliveryBook || !$("delivery-approval").checked;
     $("delivery-cancel").disabled = delivering;
-    for (const button of $("library-books").querySelectorAll(".deliver-book")) button.disabled = busy;
+    for (const button of $("library-books").querySelectorAll(".deliver-book")) button.disabled = busy || indexChecking;
+    for (const button of $("library-books").querySelectorAll(".check-index")) button.disabled = busy || indexChecking;
     $("ebook").disabled = busy;
     $("prepare").disabled = busy || !$("ebook").files.length;
     $("sections").disabled = busy;
@@ -346,6 +347,81 @@ $("delivery-confirm").addEventListener("click", async () => {
     }
 });
 
+const indexLabels = {
+    indexed: "Audiobook and EPUB indexed in one item",
+    indexed_audio_only: "Audiobook indexed (no EPUB delivered)",
+    not_indexed: "Not found yet · wait for Audiobookshelf to scan",
+    incomplete: "Item found · expected files not fully indexed",
+    conflict: "Index identity conflict · inspect Audiobookshelf",
+    configuration_mismatch: "Configured library folder does not match",
+    not_configured: "Configure the Audiobookshelf library ID and container path",
+    sign_in: "Sign in to Audiobookshelf in Transcriber first",
+    unavailable: "Audiobookshelf unavailable or library access denied",
+    inconclusive: "Index check inconclusive · retry",
+    busy: "Workbench busy · retry"
+};
+
+async function checkBookIndex(entry) {
+    if (indexChecking || working || uploading || delivering) return "busy";
+    if (indexAuthState !== "connected") {
+        entry.note.textContent = indexLabels.sign_in;
+        return "sign_in";
+    }
+    indexChecking = true;
+    const epoch = indexAuthEpoch;
+    const {book, note, link} = entry;
+    const stillCurrent = () => epoch === indexAuthEpoch && indexRows.get(book.book_id) === entry;
+    link.hidden = true;
+    link.removeAttribute("href");
+    note.textContent = "Checking library index…";
+    controls();
+    try {
+        const result = await api("check-index", {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({job_id: book.job_id, book_id: book.book_id})});
+        if (!stillCurrent()) return "inconclusive";
+        note.textContent = indexLabels[result.state] || "Index check unavailable";
+        if (["indexed", "indexed_audio_only"].includes(result.state) && result.url) {
+            link.href = result.url;
+            link.hidden = false;
+        }
+        return result.state;
+    } catch (failure) {
+        if (!stillCurrent()) return "inconclusive";
+        note.textContent = failure.message;
+        return failure.status === 401 ? "sign_in" : failure.status === 409 ? "busy" :
+            failure.status === 400 || failure.status === 422 ? "invalid" : "unavailable";
+    } finally {
+        indexChecking = false;
+        controls();
+    }
+}
+
+async function maybeCheckRecentDelivery() {
+    const entry = indexRows.get(recentDelivery);
+    indexWatch.select(recentDelivery);
+    const ready = Boolean(entry && indexAuthState === "connected" &&
+        !indexChecking && !working && !uploading && !delivering && !document.hidden);
+    const ticket = indexWatch.take(performance.now(), ready);
+    if (!ticket) return;
+    const state = await checkBookIndex(entry);
+    indexWatch.settle(ticket, state, performance.now());
+}
+
+document.addEventListener("workbench:abs-auth", () => {
+    const state = document.documentElement.dataset.absAuth || "";
+    if (state === indexAuthState) return;
+    indexAuthState = state;
+    indexAuthEpoch++;
+    indexWatch.restart();
+    for (const entry of indexRows.values()) {
+        entry.link.hidden = true;
+        entry.link.removeAttribute("href");
+        entry.note.textContent = state === "connected" ? "" : indexLabels.sign_in;
+    }
+    maybeCheckRecentDelivery();
+});
+
 async function refreshLibrary() {
     if (libraryLoading) return;
     libraryLoading = true;
@@ -359,6 +435,7 @@ async function refreshLibrary() {
         const key = JSON.stringify([result.books, deliveryAvailable]);
         if (key !== libraryKey) {
             libraryKey = key;
+            indexRows = new Map();
             $("library-books").replaceChildren(...result.books.map(book => {
                 const row = document.createElement("div");
                 row.className = "narrator-library-row";
@@ -417,40 +494,15 @@ async function refreshLibrary() {
                     link.target = "_blank";
                     link.rel = "noopener noreferrer";
                     link.hidden = true;
+                    const entry = {book, note, link};
+                    indexRows.set(book.book_id, entry);
                     check.addEventListener("click", async () => {
-                        if (check.dataset.checking === "true") return;
-                        check.dataset.checking = "true";
-                        check.disabled = true;
-                        link.hidden = true;
-                        link.removeAttribute("href");
-                        note.textContent = "Checking library index…";
-                        try {
-                            const result = await api("check-index", {method: "POST",
-                                headers: {"Content-Type": "application/json"},
-                                body: JSON.stringify({job_id: book.job_id, book_id: book.book_id})});
-                            note.textContent = ({
-                                indexed: "Audiobook and EPUB indexed in one item",
-                                indexed_audio_only: "Audiobook indexed (no EPUB delivered)",
-                                not_indexed: "Not found yet · wait for Audiobookshelf to scan",
-                                incomplete: "Item found · expected files not fully indexed",
-                                conflict: "Index identity conflict · inspect Audiobookshelf",
-                                configuration_mismatch: "Configured library folder does not match",
-                                not_configured: "Configure the Audiobookshelf library ID and container path",
-                                sign_in: "Sign in to Audiobookshelf in Transcriber first",
-                                unavailable: "Audiobookshelf unavailable or library access denied",
-                                inconclusive: "Index check inconclusive · retry"
-                            })[result.state] || "Index check unavailable";
-                            if (["indexed", "indexed_audio_only"].includes(result.state) && result.url) {
-                                link.href = result.url;
-                                link.hidden = false;
-                            }
-                        } catch (failure) {
-                            note.textContent = failure.message;
-                        } finally {
-                            delete check.dataset.checking;
-                            controls();
+                        const state = await checkBookIndex(entry);
+                        if (book.book_id === recentDelivery && ["indexed", "indexed_audio_only"].includes(state)) {
+                            indexWatch.finished = true;
                         }
                     });
+                    if (indexAuthState !== "connected") note.textContent = indexLabels.sign_in;
                     row.append(check, link);
                 }
                 return row;
@@ -465,6 +517,7 @@ async function refreshLibrary() {
         libraryLoading = false;
         $("library-refresh").disabled = false;
         controls();
+        maybeCheckRecentDelivery();
     }
 }
 
@@ -569,6 +622,9 @@ async function refresh() {
         if (preview || activePreview) showPreview(preview);
         if (status.audiobook || activeBook) showBook(status.audiobook);
         const ready = !status.running && status.audiobook?.book?.book_id || "";
+        if (ready && ["transferred", "audio_only"].includes(status.audiobook.delivery)) {
+            recentDelivery = ready;
+        }
         if (ready && ready !== lastBookReady) refreshLibrary();
         lastBookReady = ready;
         renderBookSections();
@@ -582,6 +638,7 @@ async function refresh() {
     } finally {
         refreshing = false;
         controls();
+        maybeCheckRecentDelivery();
     }
 }
 
