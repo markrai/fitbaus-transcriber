@@ -84,3 +84,18 @@ Use only candidates successfully generated from the same original source. A scan
 The scorer runs offline with the standard library, without OCR, GPU or server access. Limits: 128 labeled sections per reference, 16,000 characters per selected section, 500,000 characters per sampled text set, up to eight candidates. Use multiple independently frozen reference sets for larger corpora. Review source images alongside labels; score critical numbers, names, formulas and semantic order manually because edit rates alone do not guarantee narration quality.
 
 N.1C physical qualification remains pending: obtain real native and Tesseract candidates on Titan/WSL2, evaluate the same labeled corpus with optional RapidOCR in a separately qualified adapter, record dependency and language-pack revisions, runtime and failure cases. The current production OCR path remains Tesseract only.
+
+## N.2A reviewed plan and resumable research runner
+
+Generate a review template, then inspect the actual book and every section/finding. Change each pending decision to include or omit and provide a reason. Blank/unextractable sections cannot be included. The operator must resolve skipped visual content, mathematical notation, OCR mistakes and layout questions before a real render; this initial plan supports exact extracted text only, not edits or pronunciation rewrites.
+
+```sh
+python -m transcriber.narrator_synthesis /private/book.source.json > /private/new-review.json
+python -m transcriber.narrator_synthesis /private/book.source.json --review /private/reviewed.json > /private/new-plan.json
+```
+
+Use new filenames and keep private text outside the checkout. Plans bind source and review identities, record every omitted section, and partition included text into ordered exact spans of at most 800 Unicode characters, preferring sentence/paragraph boundaries where possible. This is a provisional research segmentation limit, not an established Breeze context or prosody limit. The renderer receives each span with outer whitespace stripped only. No automatic rewriting, hyphen repair, language selection or chapter inference is performed. Oversized unbreakable tokens or whitespace-only chunks fail closed.
+
+The internal research runner accepts a verified private B1 profile and an explicitly identified injected rendering adapter. It rederives the plan before execution, creates a content-addressed private job directory, obtains a per-job OS file lock and validates every existing committed checkpoint before generating anything. Each 24 kHz mono PCM16 WAV is bounded, nonempty and non-silent; it is written atomically before its separate hash-bound completion record. An interrupted segment without a completion record is regenerated; a corrupt completed segment fails closed and is never silently replaced. Completed segments remain reusable across restart. A segment budget permits bounded research runs. Adapter identity is supplied by the trusted caller and must bind the implementation, runtime and synthesis settings; it is not independently attested in this phase. Per-job locking is not global GPU admission, and the 64 GiB committed-audio limit is not a whole-disk quota. Private working directories must be controlled by the operator.
+
+The runner is deliberately not exposed as a production synthesis CLI/API. CI uses an injected deterministic fake renderer; no Breeze weights or physical reference are needed. Actual reference conditioning, GPU worker lifecycle and shared GPU scheduling, voice continuity acceptance, speech fidelity and pronunciation QA, master audio and M4B assembly are subsequent gates. A completed research job is not a listening-qualified audiobook, and no publication path is introduced.
