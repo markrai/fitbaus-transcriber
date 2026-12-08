@@ -1,0 +1,100 @@
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import wave
+
+from transcriber.narrator_source import manifest, section
+from transcriber.narrator_synthesis import canonical, checkpoint, seal
+from transcriber.workbench.narrator import (
+    NarratorUIError, NarratorWorkbench, preview_plan, verified_audio,
+)
+from transcriber.workbench.server import load_static_assets
+
+
+def fixture():
+    return manifest(b"private source", "epub", "Fixture", "Author", [
+        section(0, {"spine_index": 0, "member": "one.xhtml", "linear": True},
+                "A complete sentence. " * 100, {}),
+        section(1, {"spine_index": 1, "member": "two.xhtml", "linear": True},
+                "Omitted section.", {}),
+    ], extraction={"engine": "fixture"})
+
+
+def request(source):
+    return {"manifest_sha256": source["manifest_sha256"], "section": 0,
+            "reviewed": True, "license": True}
+
+
+class NarratorWorkbenchTests(unittest.TestCase):
+    def test_preview_requires_both_acknowledgements_and_exact_source(self):
+        source = fixture()
+        for changes in ({"reviewed": False}, {"license": False}, {"section": True},
+                        {"section": 999}, {"manifest_sha256": "a" * 64}, {"path": "/private"}):
+            with self.subTest(changes=changes), self.assertRaises(NarratorUIError):
+                preview_plan(source, {**request(source), **changes})
+        review, plan = preview_plan(source, request(source))
+        self.assertEqual(plan["omitted_sections"], [1])
+        self.assertEqual("".join(s["text"] for s in plan["segments"]), source["sections"][0]["text"])
+        self.assertFalse(plan["synthesis_qualified"])
+        self.assertEqual(review["sections"][0]["decision"], "include")
+
+    def test_upload_reuses_preparation_and_rejects_replacement_while_running(self):
+        app = NarratorWorkbench()
+        with patch("transcriber.workbench.narrator.prepare_epub", return_value=fixture()) as prepare:
+            source = app.prepare(b"epub")
+            prepare.assert_called_once_with(b"epub")
+        self.assertNotIn("text", source["sections"][0])
+        row = app.section(source["manifest_sha256"], 0)
+        self.assertIn("A complete sentence.", row["text"])
+        app.running = True
+        with self.assertRaises(NarratorUIError) as failure:
+            app.prepare(b"other")
+        self.assertEqual(failure.exception.status, 409)
+        with self.assertRaises(NarratorUIError):
+            app.start(request(fixture()))
+
+    def test_audio_is_bound_to_plan_and_completion_marker(self):
+        source = fixture()
+        _, plan = preview_plan(source, request(source))
+        job = seal({"plan_sha256": plan["plan_sha256"], "segment_count": plan["segment_count"],
+                    "adapter_sha256": "b" * 64, "research_only": True}, "job_id")
+        result = {"job_id": job["job_id"], "adapter_sha256": "b" * 64, "completed_segments": 1}
+        stream = io.BytesIO()
+        with wave.open(stream, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(24000)
+            audio.writeframes(b"\x01\x00" * 24)
+        raw = stream.getvalue()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directory = root / "narrator-research" / job["job_id"]
+            directory.mkdir(parents=True)
+            (directory / "job.json").write_bytes(canonical(job))
+            (directory / "000000.wav").write_bytes(raw)
+            marker = directory / "000000.json"
+            marker.write_bytes(canonical(checkpoint(job["job_id"], plan["segments"][0], raw)))
+            self.assertEqual(verified_audio(root, plan, result, 0), raw)
+            app = NarratorWorkbench()
+            app.result = (root, plan, result)
+            self.assertEqual(app.audio(job["job_id"], 0), raw)
+            with self.assertRaises(NarratorUIError):
+                app.audio("../private", 0)
+            with self.assertRaises(NarratorUIError):
+                app.audio(job["job_id"], 1)
+            marker.write_text(json.dumps({"bad": True}), encoding="utf-8")
+            with self.assertRaises(NarratorUIError):
+                app.audio(job["job_id"], 0)
+
+    def test_native_assets_include_narrator(self):
+        assets = load_static_assets()
+        self.assertIn("/narrator", assets)
+        self.assertIn("/narrator.js", assets)
+        self.assertIn(b'href="/narrator"', assets["/"][1])
+
+
+if __name__ == "__main__":
+    unittest.main()

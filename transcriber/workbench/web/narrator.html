@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FitBaus Narrator</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/narrator.js"></script>
+</head>
+<body>
+<main class="narrator-main">
+<header>
+<div class="brand">FITBAUS / GPU WORKBENCH</div>
+<div class="section-header"><h1>Narrator</h1><nav class="workbench-nav" aria-label="Workbench"><a class="review-link" href="/">Transcriber</a><span aria-current="page">Narrator</span></nav></div>
+<p>Create a playable narration preview from an EPUB using your private B1 reference.</p>
+</header>
+<div class="details"><div><small>VOICE</small><strong>Breeze B1</strong><p>Mature British male</p></div><div><small>COMPUTE</small><strong>CUDA · WSL2</strong></div><div><small>MODE</small><strong>Private research preview</strong></div></div>
+<section><div class="section-header"><h2>Current preview</h2><span id="state" role="status">Idle</span></div>
+<p id="configuration" role="status" hidden></p><p id="error" role="alert" hidden></p>
+<div id="output" hidden><p id="progress"></p><audio id="audio" controls preload="none"></audio><details><summary>Spoken text</summary><p id="spoken" class="narrator-text"></p></details></div></section>
+<section><h2>1. Choose an ebook</h2><p>EPUB · up to 64 MiB. The original file is not changed.</p><div class="narrator-upload"><label for="ebook">Select EPUB</label><input id="ebook" type="file" accept=".epub,application/epub+zip"><button id="prepare" disabled>Extract text</button></div><p id="book" aria-live="polite"></p></section>
+<section id="review" hidden><h2>2. Review a section</h2><p>Choose one source section. Review its complete extracted text and findings against the ebook. All other sections are omitted from this research preview.</p>
+<label for="sections">Source section</label><select id="sections"></select>
+<p id="findings"></p><div id="text" class="narrator-text narrator-source" tabindex="0"></div>
+<label class="enrichment-option"><input type="checkbox" id="reviewed"> I reviewed this section and its findings and approve omitting all other sections for this preview.</label>
+<label class="enrichment-option"><input type="checkbox" id="license"> I have reviewed and accept the <a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noopener noreferrer">Breeze research/non-commercial terms</a> for this run.</label>
+<div class="actions"><span>One new segment per run. Verified checkpoints are reused.</span><button id="generate" disabled>Generate preview</button></div>
+</section>
+<footer>Local research only. No publication, chapter mastering, PDF uploads or alternate voices in this preview. A running GPU job is allowed to finish even if the browser is closed.</footer>
+</main>
+</body>
+</html>

@@ -144,3 +144,32 @@ python -m transcriber.gpu_ownership status
 A killed parent/supervisor or ambiguous reservation remains locked. Never infer staleness from a PID alone (Windows and WSL PID spaces differ). Inspect both environments and GPU activity, ensure the old supervisor and all inference processes have exited, then manually remove only the reported gpu-reservation directory after verifying its contents. No automatic stale-lock stealing.
 
 The repository tests exercise spawned fake-worker reuse, contention, normal exit, failure and a blocked-request timeout. Actual Windows/WSL atomicity, real Whisper exit and VRAM reclamation, B1 CUDA execution and voice continuity still need physical qualification on Titan. A completed fake-worker test is not physical GPU evidence.
+
+
+## N.2E.1 local Narrator preview interface
+
+The native Windows Heavy Workbench now links to a separate Narrator page at /narrator. It is a local research preview, not a hosted service or a completed audiobook generator. The hosted Workbench does not expose these routes. No new Python dependencies are installed. Existing ABS login and Heavy startup are unchanged.
+
+Before launching heavy.bat, configure the actual isolated WSL2 Breeze environment and private B1 binding already used for N.2B. Create a private JSON file outside the repository at %LOCALAPPDATA%\FitBaus\narrator.json, or set FITBAUS_NARRATOR_CONFIG to its absolute Windows path. Example (replace every illustrative path, distro and model hash with the verified local values):
+
+```json
+{
+  "distribution": "Ubuntu",
+  "python": "/home/operator/breeze-env/bin/python",
+  "breeze_checkout": "/home/operator/breeze-tts",
+  "model": "/home/operator/breeze-model",
+  "model_sha256": "REPLACE_WITH_VERIFIED_MODEL_SHA256",
+  "profile": "/mnt/c/private/B1-profile.json",
+  "reference_audio": "/mnt/c/private/B1_mature_british_male.wav",
+  "reference_text": "/mnt/c/private/B1-reference.txt",
+  "work_dir": "C:\\Private\\FitBaus"
+}
+```
+
+All Linux paths refer to the same WSL2 distribution. The work_dir is an absolute private Windows directory accessible through WSL; the app creates a dedicated fitbaus-narrator-preview child. Do not point it at a checkout or an existing production checkpoint store. Protect it because it contains private ebook text, reviews and audio. The config is operator-controlled, never supplied by HTTP. The UI checks the config shape only; actual checkout, model, reference and CUDA verification are performed by the existing Breeze research CLI. No license acknowledgement is inferred by setup.
+
+Launch heavy.bat, log in as usual, open Narrator, choose a trusted EPUB, extract, select one section and review the complete displayed text and findings. The preview plan explicitly omits every other section. Select both acknowledgements and generate one new exact-span segment. Listen to the WAV and compare the displayed spoken text. The same section can be reviewed again to generate its next segment. If the process exits without success, it does not expose unverified audio; rerun after checking the runtime and GPU ownership. Reselecting the same ebook and section after a Workbench restart reuses verified durable checkpoints when the exact plan and adapter identity match. Browser state itself is not durable.
+
+The Windows bridge invokes the existing Linux research CLI with an argument vector, not a shell command. It never acquires a second reservation: the CLI supervisor owns the existing shared Windows/WSL GPU reservation. The UI does not terminate the WSL client or release locks. Normal Workbench shutdown waits for the non-daemon preview worker. Browser cancellation, forced termination, wall-clock timeout, PDF uploads/OCR controls, full-book mastering and publication are deliberately excluded. A failed or stuck GPU process requires the existing conservative inspection procedure. Only the current verified WAV is served; the browser cannot request filesystem paths.
+
+Physical Windows/WSL execution, GPU contention and B1 continuity remain unqualified until tested on Titan. CI fixtures exercise source review, input identity and checkpoint admission without requiring private model files. The model terms remain research/non-commercial; this does not enable public synthesis or distribute assets.

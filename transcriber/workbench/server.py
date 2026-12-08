@@ -20,6 +20,7 @@ from transcriber.enrichment.epub_enrichment import EnrichmentError
 from transcriber.enrichment.epub_delivery import DeliveryError, prepare_delivery
 from transcriber.enrichment.companions import CompanionError, choose_epub
 from .visual_review import VisualReview, ReviewError, stage_retained_delivery
+from .narrator import NarratorWorkbench, NarratorUIError, MAX_UPLOAD_BYTES
 
 
 class WorkbenchSelectionError(ValueError):
@@ -38,6 +39,7 @@ class Workbench:
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self.review = VisualReview(root)
+        self.narrator = NarratorWorkbench()
         self.engine = GpuEngine(profile.rsplit(":", 1)[1])
         self.lock = threading.Lock()
         self.catalog = {}
@@ -240,7 +242,9 @@ def load_static_assets():
                                         "/app.js": ("app.js", "text/javascript"),
                                         "/style.css": ("style.css", "text/css"),
                                         "/review": ("review.html", "text/html"),
-                                        "/review.js": ("review.js", "text/javascript")}.items()}
+                                        "/review.js": ("review.js", "text/javascript"),
+                                        "/narrator": ("narrator.html", "text/html"),
+                                        "/narrator.js": ("narrator.js", "text/javascript")}.items()}
 
 
 class WorkbenchHTTPServer(ThreadingHTTPServer):
@@ -283,9 +287,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host():
             return self.json({"error": "Invalid host"}, 403)
         try:
-            if self.path in ("/", "/app.js", "/style.css", "/review", "/review.js"):
+            if self.path in ("/", "/app.js", "/style.css", "/review", "/review.js", "/narrator", "/narrator.js"):
                 kind, raw = self.server.static_assets[self.path]
                 self.send(200, kind, raw)
+            elif self.path.startswith("/api/narrator/"):
+                self.narrator_get()
             elif self.path.startswith("/api/review/image/"):
                 try:
                     artifact, digest = self.path.removeprefix("/api/review/image/").split("/")
@@ -316,7 +322,60 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self.json({"error": "Request failed; check Audiobookshelf access"}, 502)
 
+    def narrator_get(self):
+        narrator = self.server.workbench.narrator
+        try:
+            if self.path == "/api/narrator/status":
+                self.json(narrator.status())
+            elif self.path.startswith("/api/narrator/section/"):
+                digest, index = self.path.removeprefix("/api/narrator/section/").split("/")
+                self.json(narrator.section(digest, int(index)))
+            elif self.path.startswith("/api/narrator/audio/"):
+                job, index = self.path.removeprefix("/api/narrator/audio/").split("/")
+                self.send(200, "audio/wav", narrator.audio(job, int(index)))
+            else:
+                self.json({"error": "Unknown Narrator route"}, 404)
+        except NarratorUIError as error:
+            self.json({"error": str(error)}, error.status)
+        except (ValueError, TypeError, OSError):
+            self.json({"error": "Invalid or unavailable Narrator resource"}, 404)
+
+    def narrator_post(self):
+        if (not self.valid_host() or self.headers.get_all("Origin") != ["http://" + self.server.host]
+                or self.headers.get("Transfer-Encoding") is not None):
+            return self.json({"error": "Request rejected"}, 403)
+        upload = self.path == "/api/narrator/upload"
+        if not upload and self.path != "/api/narrator/start":
+            return self.json({"error": "Unknown Narrator route"}, 404)
+        kind = "application/octet-stream" if upload else "application/json"
+        if self.headers.get_content_type() != kind:
+            return self.json({"error": "Invalid request content type"}, 415)
+        try:
+            lengths = self.headers.get_all("Content-Length")
+            if not lengths or len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+                raise ValueError()
+            size = int(lengths[0])
+            if not 0 < size <= (MAX_UPLOAD_BYTES if upload else 4096):
+                return self.json({"error": "Narrator request exceeds size limit"}, 413)
+            raw = self.rfile.read(size)
+            if len(raw) != size:
+                raise ValueError()
+            narrator = self.server.workbench.narrator
+            if upload:
+                self.json(narrator.prepare(raw))
+            else:
+                narrator.start(json.loads(raw))
+                self.json({"accepted": True}, 202)
+        except NarratorUIError as error:
+            self.json({"error": str(error)}, error.status)
+        except (ValueError, TypeError, RecursionError):
+            self.json({"error": "Invalid Narrator request"}, 400)
+        except OSError:
+            self.json({"error": "Narrator local operation failed"}, 500)
+
     def do_POST(self):
+        if self.path.startswith("/api/narrator/"):
+            return self.narrator_post()
         if (not self.valid_host() or self.headers.get_all("Origin") != ["http://" + self.server.host]
                 or self.headers.get_content_type() != "application/json"):
             return self.json({"error": "Request rejected"}, 403)
