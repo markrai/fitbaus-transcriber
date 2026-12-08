@@ -12,7 +12,7 @@ from unittest.mock import patch
 from transcriber.narrator_source import manifest, section
 from transcriber.narrator_synthesis import canonical, seal, sha
 from transcriber.workbench.audiobook import (
-    assemble_program, cover_from_epub, ffmetadata, mux_m4b, read_wav, sanitize_ascii,
+    assemble_checkpoint_program, assemble_program, cover_from_epub, ffmetadata, mux_m4b, read_wav, sanitize_ascii,
 )
 from transcriber.workbench.narrator import (
     AUDIOBOOK_BUDGET, NarratorUIError, NarratorWorkbench, audiobook_plan,
@@ -89,6 +89,22 @@ class AssemblyTests(unittest.TestCase):
         self.assertGreaterEqual(peak, 0.70)
         self.assertTrue(all(sample == 0 for sample in program[24000:48000]))
 
+    def test_streaming_program_groups_multiple_segments(self):
+        segments = [{"index": 0, "section_index": 1}, {"index": 1, "section_index": 1},
+                    {"index": 2, "section_index": 3}]
+        inputs = [wav_bytes(tone(24000, 2000)), wav_bytes(tone(24000, 3000)),
+                  wav_bytes(tone(24000, 32767))]
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "program.wav"
+            chapters, duration = assemble_checkpoint_program(segments, inputs.__getitem__, path,
+                                                            {1: "First", 3: "Later"})
+            self.assertEqual([row["title"] for row in chapters], ["First", "Later"])
+            self.assertEqual(duration, 4.0)
+            self.assertEqual(chapters[1]["start_s"], 3.0)
+            samples = read_wav(path.read_bytes())
+            self.assertEqual(len(samples), 96000)
+            self.assertEqual(samples[48000:72000], [0] * 24000)
+
     def test_quiet_audio_passes_through_unchanged(self):
         frames = tone(24000, 1000)
         raw, _, _ = assemble_program([frames])
@@ -109,7 +125,7 @@ class AssemblyTests(unittest.TestCase):
         self.assertIn("START=2500", meta)
 
     def test_sanitize_ascii(self):
-        self.assertEqual(sanitize_ascii("  Héllo—world  ", 8), "H?llo?w")
+        self.assertEqual(sanitize_ascii("  Héllo—world  ", 8), "H?llo?wo")
         self.assertEqual(sanitize_ascii("", 8), "Untitled")
 
     def test_cover_from_epub(self):
@@ -157,12 +173,14 @@ class AudiobookWorkerTests(unittest.TestCase):
         app.epub_raw = b"epub"
         with patch("transcriber.workbench.narrator.render_preview") as render, \
              patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
-            render.return_value = (None, {"job_id": "a" * 64, "completed_segments": 2,
-                                          "segment_count": 2})
+            total = audiobook_plan(app.source, request(app.source, [0, 1]))[1]["segment_count"]
+            render.return_value = (None, {"job_id": "a" * 64, "completed_segments": total,
+                                          "segment_count": total})
             assemble.return_value = (None, {"book_id": "b" * 64, "title": "T",
                                             "seconds": 1.0, "chapters": [{"t": 1}],
                                             "m4b_bytes": 10, "job_id": "a" * 64})
-            with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}):
+            with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
+                 patch("transcriber.workbench.narrator.threading.Thread"):
                 app.create(request(app.source, [0, 1]))
             app.run_book()
             self.assertEqual(app.book["state"], "ready")
@@ -182,16 +200,41 @@ class AudiobookWorkerTests(unittest.TestCase):
         def fake_render(config, src, review, plan, budget):
             self.assertEqual(budget, AUDIOBOOK_BUDGET)
             calls.append(1)
-            app.book["cancelled"] = True
+            app.cancel()
+            self.assertEqual(app.book["state"], "cancelling")
             return None, {"job_id": "a" * 64, "completed_segments": 1,
-                          "segment_count": 3}
+                          "segment_count": plan["segment_count"]}
 
         with patch("transcriber.workbench.narrator.render_preview", side_effect=fake_render), \
-             patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}):
+             patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
+             patch("transcriber.workbench.narrator.threading.Thread"), \
+             patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
             app.create(request(source, [0, 1]))
-        app.run_book()
+            app.run_book()
+            assemble.assert_not_called()
         self.assertEqual(app.book["state"], "cancelled")
+        self.assertEqual(app.book["completed"], 1)
         self.assertEqual(len(calls), 1)
+        self.assertFalse(app.running)
+
+    def test_cancel_during_final_invocation_prevents_assembly(self):
+        app = NarratorWorkbench()
+        app.source = fixture()
+        app.epub_raw = b"epub"
+
+        def render(config, source, review, plan, budget):
+            app.cancel()
+            self.assertEqual(app.book["state"], "cancelling")
+            return None, {"job_id": "a" * 64, "completed_segments": plan["segment_count"],
+                          "segment_count": plan["segment_count"]}
+        with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
+             patch("transcriber.workbench.narrator.threading.Thread"), \
+             patch("transcriber.workbench.narrator.render_preview", side_effect=render), \
+             patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
+            app.create(request(app.source, [0, 1]))
+            app.run_book()
+            assemble.assert_not_called()
+        self.assertEqual(app.book["state"], "cancelled")
         self.assertFalse(app.running)
 
     def test_book_status_reports_per_section_progress(self):

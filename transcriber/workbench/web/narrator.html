@@ -8,46 +8,50 @@
 <script defer src="/narrator.js"></script>
 </head>
 <body>
-<main class="narrator-main">
+<main class="narrator-main narrator-workspace">
 <header>
 <div class="brand">FITBAUS / GPU WORKBENCH</div>
 <div class="section-header"><h1>Narrator</h1><nav class="workbench-nav" aria-label="Workbench"><a class="review-link" href="/">Transcriber</a><span aria-current="page">Narrator</span></nav></div>
-<p>Create a playable narration preview from an EPUB using your private B1 reference.</p>
+<p>Turn an ebook into an audiobook, privately on this computer.</p>
 </header>
-<div class="details"><div><small>VOICE</small><strong>Breeze B1</strong><p>Mature British male</p></div><div><small>COMPUTE</small><strong>CUDA · WSL2</strong></div><div><small>MODE</small><strong>Private research preview</strong></div></div>
-<section><div class="section-header"><h2>Current preview</h2><span id="state" role="status">Idle</span></div>
 <p id="configuration" role="status" hidden></p><p id="error" role="alert" hidden></p>
-<div id="output" hidden>
-<p id="progress"></p><progress id="preview-progress" aria-label="Generated segments"></progress>
-<div class="narrator-playback"><button id="previous" class="secondary" disabled>Previous</button><label for="play-segment">Listen to segment</label><select id="play-segment"></select><button id="next" class="secondary" disabled>Next</button></div>
-<audio id="audio" controls preload="none"></audio>
-<label class="enrichment-option"><input type="checkbox" id="continuous"> Play consecutive segments automatically</label>
-<details><summary>Spoken text</summary><p id="spoken" class="narrator-text"></p></details>
-</div></section>
-<section><h2>1. Choose an ebook</h2><p>EPUB · up to 64 MiB. The original file is not changed.</p><div class="narrator-upload"><label for="ebook">Select EPUB</label><input id="ebook" type="file" accept=".epub,application/epub+zip"><button id="prepare" disabled>Extract text</button></div><p id="book" aria-live="polite"></p></section>
-<section id="review" hidden><h2>2. Review a section</h2><p>Choose one source section. Review its complete extracted text and findings against the ebook. All other sections are omitted from this research preview.</p>
-<label for="sections">Source section</label><select id="sections"></select>
-<p id="findings"></p><div id="text" class="narrator-text narrator-source" tabindex="0"></div>
-<label class="enrichment-option"><input type="checkbox" id="reviewed"> I reviewed this section and its findings and approve omitting all other sections for this preview.</label>
-<label class="enrichment-option"><input type="checkbox" id="license"> I have reviewed and accept the <a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noopener noreferrer">Breeze research/non-commercial terms</a> for this run.</label>
-<label for="budget">New segments per run</label><select id="budget"><option value="1">1 segment</option><option value="2">Up to 2 segments</option><option value="4" selected>Up to 4 segments</option></select>
-<div class="actions"><span>Existing verified checkpoints are reused. Audio is available after the run ends.</span><button id="generate" disabled>Generate preview</button></div>
+<section id="book-output" hidden class="narrator-job">
+<div class="section-header"><h2 id="book-job-title">Creating audiobook</h2><span id="state" role="status">Idle</span></div>
+<div class="narrator-job-heading"><strong id="book-percent">0%</strong><span id="book-status" role="status"></span></div>
+<progress id="book-progress" aria-label="Audiobook progress"></progress>
+<div class="narrator-metrics"><div><small>Elapsed</small><strong id="elapsed">—</strong></div><div><small>Remaining</small><strong id="remaining">—</strong></div><div><small>Chapters complete</small><strong id="completed">—</strong></div></div>
+<div id="book-chapters" class="narrator-chapter-progress"></div>
+<div class="actions"><div class="narrator-playback"><button id="book-pause" class="secondary">Pause</button><button id="book-resume" class="secondary">Resume</button><button id="book-cancel" class="secondary">Cancel</button></div><span class="muted">Completed checkpoints are retained.</span></div>
+<div id="book-finished" hidden><audio id="book-audio" controls preload="none"></audio><p><a class="review-link" id="book-download" href="">Download M4B</a></p></div>
 </section>
-<section id="audiobook" hidden><h2>3. Create audiobook</h2><p>Select any eligible sections. Each selected section becomes a chapter in reading order. One press narrates every segment, then assembles a chaptered M4B.</p>
-<div id="book-sections"></div>
-<div class="actions"><span>Choose chapters</span><span><button id="book-all" class="secondary">Select all</button> <button id="book-none" class="secondary">Select none</button></span></div>
-<label class="enrichment-option"><input type="checkbox" id="book-reviewed"> I reviewed the selected sections and approve omitting all other sections for this audiobook.</label>
-<label class="enrichment-option"><input type="checkbox" id="book-license"> I have reviewed and accept the <a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noopener noreferrer">Breeze research/non-commercial terms</a> for this run.</label>
-<div class="actions"><span>Pause and cancel keep completed checkpoints. A finished book can be resumed by creating it again.</span><button id="book-create" disabled>Create audiobook</button></div>
-<div id="book-output" hidden>
-<p id="book-status" role="status"></p><progress id="book-progress" aria-label="Audiobook segments"></progress>
-<div id="book-chapters" class="narrator-text"></div>
-<div class="narrator-playback"><button id="book-pause" class="secondary">Pause</button><button id="book-resume" class="secondary">Resume</button><button id="book-cancel" class="secondary">Cancel</button></div>
-<audio id="book-audio" controls preload="none"></audio>
-<p><a id="book-download" href="">Download finished M4B</a></p>
+<section class="narrator-book-card">
+<div id="book-art" class="narrator-art" hidden><img id="cover" alt="" hidden><span id="cover-fallback">EPUB</span></div>
+<div class="narrator-book-info"><h2 id="book-title">Choose an ebook</h2><p id="book-author"></p><p id="book" aria-live="polite">Select an EPUB to begin.</p><div class="narrator-upload"><label for="ebook">EPUB file</label><input id="ebook" type="file" accept=".epub,application/epub+zip"><button id="prepare" class="secondary" hidden disabled>Retry extraction</button></div></div>
+</section>
+<div id="audiobook" class="narrator-grid" hidden>
+<section>
+<div class="section-header"><h2>Chapters</h2><div class="narrator-selection"><button id="book-all" class="secondary">All</button><button id="book-none" class="secondary">None</button></div></div>
+<p id="selection-count"></p><div id="book-sections"></div>
+<details id="review" hidden><summary>Chapter text and preview</summary>
+<label for="sections">Chapter</label><select id="sections"></select><p id="findings"></p><div id="text" class="narrator-text narrator-source" tabindex="0"></div>
+<label class="enrichment-option"><input type="checkbox" id="reviewed"> I reviewed this chapter and its findings for this preview.</label>
+<label class="enrichment-option"><input type="checkbox" id="license"> I accept the <a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noopener noreferrer">research/non-commercial terms</a> for this preview.</label>
+<select id="budget" hidden><option value="4" selected>Four clips</option></select>
+<button id="generate" class="secondary" disabled>Generate preview</button>
+<div id="output" hidden><p id="progress"></p><progress id="preview-progress" aria-label="Preview progress"></progress><div class="narrator-playback"><button id="previous" class="secondary" disabled>Previous</button><label for="play-segment">Clip</label><select id="play-segment"></select><button id="next" class="secondary" disabled>Next</button></div><audio id="audio" controls preload="none"></audio><label class="enrichment-option"><input type="checkbox" id="continuous"> Play consecutive clips</label><details><summary>Spoken text</summary><p id="spoken" class="narrator-text"></p></details></div>
+</details>
+</section>
+<section class="narrator-settings">
+<h2>Narration</h2>
+<div class="narrator-voice"><strong>B1</strong><p>Mature British male</p></div>
+<dl><div><dt>Format</dt><dd>M4B · chaptered</dd></div><div><dt>Compute</dt><dd>Local GPU · WSL2</dd></div></dl>
+<label class="enrichment-option"><input type="checkbox" id="book-reviewed"> I reviewed the selected chapters and approve omitting all others.</label>
+<label class="enrichment-option"><input type="checkbox" id="book-license"> I accept the <a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noopener noreferrer">research/non-commercial terms</a>.</label>
+<button id="book-create" disabled>Create audiobook</button>
+<p class="muted">One click narrates the selected chapters in reading order. Existing matching checkpoints are reused.</p>
+</section>
 </div>
-</section>
-<footer>Local research only. No publication, PDF uploads or alternate voices in this preview. A running GPU job is allowed to finish even if the browser is closed.</footer>
+<footer>Private local research · No publication or cloud upload</footer>
 </main>
 </body>
 </html>

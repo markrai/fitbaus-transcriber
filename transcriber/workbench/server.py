@@ -333,15 +333,62 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path.startswith("/api/narrator/audio/"):
                 job, index = self.path.removeprefix("/api/narrator/audio/").split("/")
                 self.send(200, "audio/wav", narrator.audio(job, int(index)))
+            elif self.path.startswith("/api/narrator/cover/"):
+                raw, media = narrator.cover_image(self.path.removeprefix("/api/narrator/cover/"))
+                self.send(200, media, raw)
             elif self.path.startswith("/api/narrator/audiobook/"):
                 job = self.path.removeprefix("/api/narrator/audiobook/")
-                self.send(200, "audio/mp4", narrator.audiobook(job))
+                stream, size = narrator.open_audiobook(job)
+                with stream:
+                    self.send_audiobook_stream(stream, size)
             else:
                 self.json({"error": "Unknown Narrator route"}, 404)
         except NarratorUIError as error:
             self.json({"error": str(error)}, error.status)
         except (ValueError, TypeError, OSError):
             self.json({"error": "Invalid or unavailable Narrator resource"}, 404)
+
+    def send_audiobook_stream(self, stream, size):
+        start, end = 0, size - 1
+        status = 200
+        requested = self.headers.get("Range")
+        if requested:
+            import re
+            match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", requested)
+            if match and (match[1] or match[2]):
+                if match[1]:
+                    start = int(match[1])
+                    end = min(end, int(match[2])) if match[2] else end
+                else:
+                    start = max(0, size - int(match[2]))
+                status = 206
+            if status != 206 or not 0 <= start <= end < size:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % size)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        self.send_response(status)
+        self.send_header("Content-Type", "audio/mp4")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+        stream.seek(start)
+        remaining = end - start + 1
+        try:
+            while remaining:
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def narrator_post(self):
         if (not self.valid_host() or self.headers.get_all("Origin") != ["http://" + self.server.host]
@@ -360,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
             if not lengths or len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
                 raise ValueError()
             size = int(lengths[0])
-            if not 0 < size <= (MAX_UPLOAD_BYTES if upload else 4096):
+            if not 0 < size <= (MAX_UPLOAD_BYTES if upload else 32768 if self.path == "/api/narrator/create" else 4096):
                 return self.json({"error": "Narrator request exceeds size limit"}, 413)
             raw = self.rfile.read(size)
             if len(raw) != size:
