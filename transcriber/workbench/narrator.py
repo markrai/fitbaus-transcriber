@@ -4,6 +4,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import threading
+import tempfile
 import time
 
 from transcriber.narrator_source import MAX_SOURCE_BYTES, SourcePreparationError, prepare_epub
@@ -16,6 +17,7 @@ from .audiobook import (
     epub_presentation, ffmetadata, file_digest, mux_m4b,
 )
 from .coordinator import require_ffmpeg
+from .audiobook_library import list_books, open_verified
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_UPLOAD_BYTES = MAX_SOURCE_BYTES
@@ -163,10 +165,19 @@ def assemble_audiobook(config, source, plan, result, epub_raw):
         cover_path = directory / ("cover.jpg" if media == "image/jpeg" else "cover.png")
         atomic_bytes(cover_path, data)
     m4b_path = directory / "book.m4b"
-    mux_m4b(require_ffmpeg(), directory / "program.wav", directory / "chapters.ffmeta",
-            cover_path, title, author, m4b_path)
-    with m4b_path.open("rb") as stream:
-        digest, size = file_digest(stream)
+    if m4b_path.is_symlink():
+        raise SynthesisError("Invalid audiobook output")
+    fd, temporary = tempfile.mkstemp(dir=directory, suffix=".m4b")
+    os.close(fd)
+    try:
+        candidate = Path(temporary)
+        mux_m4b(require_ffmpeg(), directory / "program.wav", directory / "chapters.ffmeta",
+                cover_path, title, author, candidate)
+        with candidate.open("rb") as stream:
+            digest, size = file_digest(stream)
+        os.replace(candidate, m4b_path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
     book = seal({"schema": BOOK_SCHEMA, "job_id": result["job_id"],
                  "plan_sha256": plan["plan_sha256"], "title": title, "author": author,
                  "chapters": chapters, "seconds": seconds, "m4b_sha256": digest,
@@ -547,37 +558,28 @@ class NarratorWorkbench:
                     book["ended"] = time.monotonic()
                     self.running = False
 
+    def library(self):
+        with self.lock:
+            config = read_config()
+            exclude = self.book.get("job_id") if self.running and self.book else None
+        try:
+            return list_books(config, exclude)
+        except (OSError, ValueError, TypeError):
+            raise NarratorUIError("Private audiobook library unavailable.", 422) from None
+
     def open_audiobook(self, job):
         with self.lock:
             book = self.book
-            if (book is None or book["assembled"] is None
-                    or book["record"]["job_id"] != job):
-                raise NarratorUIError("Audiobook audio unavailable.", 404)
-            record = book["record"]
-            directory = Path(book["config"]["work_dir"]) / "audiobooks" / job
+            if self.running and book and book.get("job_id") == job:
+                raise NarratorUIError("Audiobook is being created.", 409)
+            if book and book.get("assembled") and book["record"]["job_id"] == job:
+                config, expected = book["config"], book["record"]
+            else:
+                config, expected = read_config(), None
             try:
-                if directory.is_symlink():
-                    raise SynthesisError("Invalid audiobook directory")
-                stored = read_object(directory / "book.json", MAX_JSON_BYTES)
-                if (canonical(stored) != canonical(record)
-                        or seal({k: v for k, v in stored.items() if k != "book_id"},
-                                "book_id") != stored):
-                    raise SynthesisError("Audiobook metadata changed")
-                path = directory / "book.m4b"
-                if directory.parent.is_symlink() or path.is_symlink():
-                    raise SynthesisError("Invalid audiobook file")
-                stream = path.open("rb")
-                try:
-                    digest, size = file_digest(stream)
-                    if digest != stored["m4b_sha256"] or size != stored["m4b_bytes"]:
-                        raise SynthesisError("Audiobook audio changed")
-                    stream.seek(0)
-                except BaseException:
-                    stream.close()
-                    raise
-            except (OSError, SynthesisError, ValueError):
-                raise NarratorUIError("Audiobook failed integrity verification.", 404) from None
-            return stream, size
+                return open_verified(config, job, expected)
+            except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+                raise NarratorUIError("Audiobook unavailable or failed integrity verification.", 404) from None
 
     def audiobook(self, job):
         stream, _ = self.open_audiobook(job)

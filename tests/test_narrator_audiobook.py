@@ -269,8 +269,21 @@ class AudiobookWorkerTests(unittest.TestCase):
             app.book = {"config": config, "assembled": {"book_id": record["book_id"]},
                         "record": record}
             self.assertEqual(app.audiobook(job), b"audio")
-            with self.assertRaises(NarratorUIError):
-                app.audiobook("e" * 64)
+            with patch("transcriber.workbench.narrator.read_config", return_value=config):
+                with self.assertRaises(NarratorUIError):
+                    app.audiobook("e" * 64)
+                reopened = NarratorWorkbench()
+                self.assertEqual(reopened.library()["books"][0]["job_id"], job)
+                self.assertEqual(reopened.audiobook(job), b"audio")
+                self.assertEqual(reopened.library()["skipped"], 0)
+                (directory / "book.m4b").write_bytes(b"other")
+                with self.assertRaises(NarratorUIError):
+                    reopened.audiobook(job)
+                (directory / "book.m4b").write_bytes(b"audio")
+                (directory / "book.json").write_bytes(b"{}")
+                self.assertEqual(reopened.library()["skipped"], 1)
+                self.assertEqual(reopened.library()["books"], [])
+                (directory / "book.json").write_bytes(canonical(record))
             (directory / "book.m4b").write_bytes(b"tampered!")
             with self.assertRaises(NarratorUIError):
                 app.audiobook(job)

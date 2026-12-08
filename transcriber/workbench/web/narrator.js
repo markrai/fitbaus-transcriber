@@ -12,6 +12,10 @@ let refreshing = false;
 let bookSelection = [];
 let activeBook = null;
 let bookAudioKey = "";
+let libraryKey = "";
+let libraryLoading = false;
+let libraryPlaying = "";
+let lastBookReady = "";
 
 async function api(path, options) {
     const response = await fetch("/api/narrator/" + path, {cache: "no-store", ...options});
@@ -266,6 +270,69 @@ $("audio").addEventListener("error", () => {
     if (audioKey) error("Audio could not be loaded or failed checkpoint verification.");
 });
 
+function libraryFilename(book) {
+    return ([book.title || "Audiobook", book.author].filter(Boolean).join(" - ")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120) + ".m4b";
+}
+
+async function refreshLibrary() {
+    if (libraryLoading) return;
+    libraryLoading = true;
+    $("library-refresh").disabled = true;
+    try {
+        const result = await api("library");
+        const key = JSON.stringify(result.books);
+        if (key !== libraryKey) {
+            libraryKey = key;
+            $("library-books").replaceChildren(...result.books.map(book => {
+                const row = document.createElement("div");
+                row.className = "narrator-library-row";
+                const info = document.createElement("div");
+                const title = document.createElement("strong");
+                title.textContent = book.title || "Untitled";
+                const author = document.createElement("small");
+                author.textContent = book.author || "";
+                const details = document.createElement("small");
+                details.textContent = formatTime(book.seconds) + " · " + book.chapters + " chapters · M4B";
+                info.append(title, author, details);
+                const play = document.createElement("button");
+                play.className = "secondary";
+                play.textContent = "Listen";
+                play.addEventListener("click", () => {
+                    $("library-player").hidden = false;
+                    $("library-playing").textContent = book.title;
+                    if (libraryPlaying !== book.book_id) {
+                        libraryPlaying = book.book_id;
+                        $("library-audio").src = "/api/narrator/audiobook/" + book.job_id;
+                    }
+                    $("library-download").href = "/api/narrator/audiobook/" + book.job_id;
+                    $("library-download").download = libraryFilename(book);
+                    $("library-audio").play().catch(() => error("Saved audiobook could not be played."));
+                });
+                const download = document.createElement("a");
+                download.className = "review-link";
+                download.textContent = "Download";
+                download.href = "/api/narrator/audiobook/" + book.job_id;
+                download.download = libraryFilename(book);
+                row.append(info, play, download);
+                return row;
+            }));
+        }
+        $("library-status").textContent = (result.books.length ? result.books.length + " saved audiobooks" : "No completed audiobooks yet.") +
+            (result.skipped ? " · " + result.skipped + " unavailable records" : "") +
+            (result.truncated ? " · Library scan limit reached" : "");
+    } catch (failure) {
+        $("library-status").textContent = failure.message;
+    } finally {
+        libraryLoading = false;
+        $("library-refresh").disabled = false;
+    }
+}
+
+$("library-refresh").addEventListener("click", refreshLibrary);
+$("library-audio").addEventListener("error", () => {
+    if (libraryPlaying) error("Saved audiobook is unavailable or failed verification.");
+});
+
 async function refresh() {
     if (refreshing || uploading) return;
     refreshing = true;
@@ -283,6 +350,9 @@ async function refresh() {
         const preview = status.preview;
         if (preview || activePreview) showPreview(preview);
         if (status.audiobook || activeBook) showBook(status.audiobook);
+        const ready = status.audiobook?.book?.book_id || "";
+        if (ready && ready !== lastBookReady) refreshLibrary();
+        lastBookReady = ready;
         renderBookSections();
         $("generate").textContent = preview && $("sections").value === String(preview.section) && preview.completed_segments < preview.segment_count ? "Generate next segment" : "Generate preview";
     } catch (failure) {
@@ -413,4 +483,5 @@ $("generate").addEventListener("click", async () => {
     }
 });
 refresh();
+refreshLibrary();
 setInterval(refresh, 1500);
