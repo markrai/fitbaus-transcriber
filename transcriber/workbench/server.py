@@ -407,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
             if not lengths or len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
                 raise ValueError()
             size = int(lengths[0])
-            if not 0 < size <= (MAX_UPLOAD_BYTES if upload else 4096):
+            if not 0 < size <= (MAX_UPLOAD_BYTES if upload else 32768 if self.path == "/api/narrator/create" else 4096):
                 return self.json({"error": "Narrator request exceeds size limit"}, 413)
             raw = self.rfile.read(size)
             if len(raw) != size:

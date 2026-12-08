@@ -44,6 +44,10 @@ function controls() {
     const book = activeBook;
     $("selection-count").textContent = chosen.length + " of " + selectable.length + " eligible chapters selected";
     $("book-pause").disabled = !book || book.state !== "running";
+    for (const input of $("book-sections").querySelectorAll("input, button")) {
+        const row = current?.sections.find(s => s.index === Number(input.closest(".narrator-chapter-row").dataset.index));
+        input.disabled = busy || !row?.eligible;
+    }
     $("book-resume").disabled = !book || book.state !== "paused";
     $("book-cancel").disabled = !book || !["running", "paused", "pausing"].includes(book.state);
 }
@@ -121,6 +125,7 @@ function renderBookSections(force = false) {
         label.append(box, text);
         const line = document.createElement("div");
         line.className = "narrator-chapter-row";
+        line.dataset.index = String(row.index);
         line.append(label);
         const preview = document.createElement("button");
         preview.type = "button";
@@ -182,7 +187,7 @@ function showBook(book) {
             $("book-audio").src = "/api/narrator/audiobook/" + book.job_id;
         }
         $("book-download").href = "/api/narrator/audiobook/" + book.job_id;
-        $("book-download").download = (book.book.title || "Audiobook").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120) + ".m4b";
+        $("book-download").download = ([book.book.title || "Audiobook", current?.author].filter(Boolean).join(" - ")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120) + ".m4b";
     } else if (bookAudioKey) {
         bookAudioKey = "";
         $("book-audio").pause();
@@ -296,7 +301,7 @@ $("reviewed").addEventListener("change", controls);
 $("license").addEventListener("change", controls);
 async function uploadEbook() {
     const file = $("ebook").files[0];
-    if (!file) return;
+    if (!file || working || uploading) return;
     if (!file.name.toLowerCase().endsWith(".epub") || file.size > 64 * 1024 * 1024 || !file.size) {
         error("Select a nonempty EPUB no larger than 64 MiB.");
         return;
@@ -305,6 +310,7 @@ async function uploadEbook() {
     ++requestVersion;
     error("");
     controls();
+    $("book").textContent = "Extracting ebook…";
     $("state").textContent = "Extracting EPUB";
     try {
         showSource(await api("upload", {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file}));

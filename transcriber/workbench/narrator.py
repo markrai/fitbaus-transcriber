@@ -9,7 +9,7 @@ import time
 from transcriber.narrator_source import MAX_SOURCE_BYTES, SourcePreparationError, prepare_epub
 from transcriber.narrator_synthesis import (
     MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
-    checked_source, create_plan, is_digest, read_object, review_template, seal, sha,
+    checked_source, create_plan, is_digest, read_object, review_template, seal,
 )
 from .audiobook import (
     BITRATE, BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
@@ -281,7 +281,7 @@ def render_preview(config, source, review, plan, max_new=1):
     return root, result
 
 
-BOOK_STATES = ("running", "paused", "assembling", "ready", "failed", "cancelled")
+BOOK_STATES = ("running", "pausing", "paused", "cancelling", "assembling", "ready", "failed", "cancelled")
 
 
 class NarratorWorkbench:
@@ -523,8 +523,6 @@ class NarratorWorkbench:
                         raise SynthesisError("Audiobook checkpoint progress did not advance")
                     book["job_id"] = report["job_id"]
                     book["completed"] = report["completed_segments"]
-            if finished:
-                    book["state"] = "assembling"
             if finished:
                 _, assembled = assemble_audiobook(config, source, plan, report, book["epub_raw"])
                 with self.lock:

@@ -213,6 +213,26 @@ class AudiobookWorkerTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertFalse(app.running)
 
+    def test_cancel_during_final_invocation_prevents_assembly(self):
+        app = NarratorWorkbench()
+        app.source = fixture()
+        app.epub_raw = b"epub"
+
+        def render(config, source, review, plan, budget):
+            app.cancel()
+            self.assertEqual(app.book["state"], "cancelling")
+            return None, {"job_id": "a" * 64, "completed_segments": plan["segment_count"],
+                          "segment_count": plan["segment_count"]}
+        with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
+             patch("transcriber.workbench.narrator.threading.Thread"), \
+             patch("transcriber.workbench.narrator.render_preview", side_effect=render), \
+             patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
+            app.create(request(app.source, [0, 1]))
+            app.run_book()
+            assemble.assert_not_called()
+        self.assertEqual(app.book["state"], "cancelled")
+        self.assertFalse(app.running)
+
     def test_book_status_reports_per_section_progress(self):
         app = NarratorWorkbench()
         source = fixture()
