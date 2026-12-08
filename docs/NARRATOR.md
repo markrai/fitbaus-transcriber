@@ -99,3 +99,30 @@ Use new filenames and keep private text outside the checkout. Plans bind source 
 The internal research runner accepts a verified private B1 profile and an explicitly identified injected rendering adapter. It rederives the plan before execution, creates a content-addressed private job directory, obtains a per-job OS file lock and validates every existing committed checkpoint before generating anything. Each 24 kHz mono PCM16 WAV is bounded, nonempty and non-silent; it is written atomically before its separate hash-bound completion record. An interrupted segment without a completion record is regenerated; a corrupt completed segment fails closed and is never silently replaced. Completed segments remain reusable across restart. A segment budget permits bounded research runs. Adapter identity is supplied by the trusted caller and must bind the implementation, runtime and synthesis settings; it is not independently attested in this phase. Per-job locking is not global GPU admission, and the 64 GiB committed-audio limit is not a whole-disk quota. Private working directories must be controlled by the operator.
 
 The runner is deliberately not exposed as a production synthesis CLI/API. CI uses an injected deterministic fake renderer; no Breeze weights or physical reference are needed. Actual reference conditioning, GPU worker lifecycle and shared GPU scheduling, voice continuity acceptance, speech fidelity and pronunciation QA, master audio and M4B assembly are subsequent gates. A completed research job is not a listening-qualified audiobook, and no publication path is introduced.
+
+## N.2B actual Breeze research adapter
+
+Use the existing isolated Linux/WSL2 Breeze audition environment (not the Whisper environment). The adapter calls the pinned upstream runtime directly, using reference-conditioned Voice Clone, seed 7, CFG 1 (the upstream plain-clone default), native BF16, eager attention, all fast stages disabled and the upstream repetition penalty 1.1. These are provisional reference-conditioning settings, not the original voice-design CFG 4 settings. No alternative voice design, cloud request or automatic download is introduced. The runtime is lazy-loaded once per research invocation and reused across its new segments.
+
+Before use, verify the exact spoken B1 reference transcript by listening, bind the selected private audio/profile as documented above, and verify that the installed model is the audition snapshot at the pinned model revision. The local content inventory includes all checkpoint files including the audio tokenizer; its hash is an operator trust-on-first-use binding, not proof of upstream revision. Keep model assets immutable. The inference checkout must be at the exact audition Git commit with no tracked modifications or nonignored untracked files. The checkout, installed packages, model and private profile are trusted local operator inputs; this is not a sandbox or package attestation. The adapter identity includes its own source, model bytes, pinned revisions, fixed settings, installed distribution versions and GPU/runtime identity, not a guarantee of bitwise reproducibility across driver changes.
+
+```sh
+python -m transcriber.narrator_breeze model-identity /private/breeze-model
+```
+
+Save the resulting model_sha256 privately. Use the verified source, explicit section review and generated plan, the actual B1 private assets and the existing checkout:
+
+```sh
+python -m transcriber.narrator_breeze research-run \
+  --source /private/book.source.json --review /private/reviewed.json \
+  --plan /private/plan.json --profile /private/B1-profile.json \
+  --reference-audio /private/B1_mature_british_male.wav \
+  --reference-text /private/B1-reference.txt \
+  --breeze-checkout /private/breeze-tts --model /private/breeze-model \
+  --model-sha256 YOUR_VERIFIED_MODEL_SHA256 --work-dir /private/narrator-work \
+  --max-new 1 --accept-research-license
+```
+
+Explicitly acknowledge the research/non-commercial license only after reviewing the terms. Each invocation admits at most 16 new segments and returns a research-only checkpoint summary. Use one new segment for initial physical qualification; repeat the same command to resume. Reference assets are copied into a private temporary directory and reverified before use; the originals are not modified. Upstream offline flags are set before inference imports; no remote checkpoint identifier is accepted. The adapter checks prompt shape and observed codec-step budget against the pinned 2048 sequence and 1500 generation limits, and rejects limit-reaching or invalid audio instead of committing it. These checks are conservative, not proof of complete or correct speech. The full B1 audition reference may exhaust context for some passages: if so, stop and qualify a shorter excerpt with its exact transcript rather than silently changing the reference or splitting already-bound checkpoints.
+
+Physical CUDA execution, voice identity/continuity, output fidelity, long-form quality, global GPU coordination and worker termination remain pending. Do not run concurrently with Heavy Transcriber or other GPU-intensive jobs. Run only as a dedicated local research process; no production Workbench endpoint or publishing path is enabled.
