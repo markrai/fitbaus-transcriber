@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FitBaus Workbench</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+<script type="module" src="/narrator.js"></script>
+<script defer src="/workbench.js"></script>
+</head>
+<body>
+<main class="workbench-shell">
+<header class="workbench-header">
+<div class="brand">FITBAUS / GPU WORKBENCH</div>
+<h1>Workbench</h1>
+<p>Create audiobooks from ebooks or transcribe existing audiobooks on your local GPU.</p>
+<nav class="workbench-modes" aria-label="Workbench modes">
+<a id="transcriber-mode" class="workbench-mode" href="/" aria-controls="transcriber-panel"{{transcriber_current}}>Transcriber <span id="transcriber-activity" class="workbench-activity">Checking…</span></a>
+<a id="narrator-mode" class="workbench-mode" href="/narrator" aria-controls="narrator-panel"{{narrator_current}}>Narrator <span id="narrator-activity" class="workbench-activity">Checking…</span></a>
+</nav>
+</header>
+<div id="transcriber-panel" role="region" aria-labelledby="transcriber-mode"{{transcriber_hidden}}>
+<div class="section-header workbench-view-heading"><h2>Audio to text</h2><a id="review-link" class="review-link" href="/review">Visual review</a></div>
+<p class="workbench-view-description">Prepare selected audiobooks and publish their transcripts to your transcriber server.</p>
+{{transcriber_panel}}
+</div>
+<div id="narrator-panel" class="narrator-main narrator-workspace" role="region" aria-labelledby="narrator-mode"{{narrator_hidden}}>
+<div class="section-header workbench-view-heading"><h2>Text to audio</h2></div>
+<p class="workbench-view-description">Turn an EPUB into a chaptered audiobook, privately on this computer.</p>
+{{narrator_panel}}
+</div>
+</main>
+</body>
+</html>

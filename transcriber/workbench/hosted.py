@@ -15,6 +15,7 @@ from transcriber.jobs import QueueError
 from .execution import describe_book, change_book
 from .publication import Publication, ROOT as PUBLICATION_ROOT
 from .coordinator import Library
+from .web_assets import render_hosted_index
 
 
 ROOT = "/workbench"
@@ -53,7 +54,7 @@ class HostedWorkbench:
         self.session = None
         self.assets = {route: (kind, (WEB / name).read_bytes())
                        for route, (name, kind) in ASSETS.items()}
-        self.index = (WEB / "index.html").read_bytes().replace(b"<body>", b'<body class="hosted">', 1)
+        self.index = render_hosted_index()
 
     def _send(self, handler, status, body=b"", kind="application/json; charset=utf-8", headers=()):
         handler.send_response(status)

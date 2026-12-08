@@ -226,6 +226,8 @@ async function status() {
         const wasRunning = running;
         running = data.running;
         $("batch-state").textContent = running ? "Running" : "Idle";
+        const activity = $("transcriber-activity");
+        if (activity) activity.textContent = running ? "Running" : "Idle";
         const jobs = Object.entries(data.jobs);
         const fragment = document.createDocumentFragment();
         for (const [id, job] of jobs) {
@@ -273,6 +275,8 @@ async function status() {
         if (wasRunning && !running) await refresh();
     } catch (error) {
         $("error").textContent = error.message;
+        const activity = $("transcriber-activity");
+        if (activity) activity.textContent = "Unavailable";
     } finally {
         setTimeout(status, 1000);
     }
@@ -556,5 +560,7 @@ if (hosted) {
         }
     });
 }
-refresh();
+const transcriberPanel = $("transcriber-panel");
+if (transcriberPanel?.hidden) transcriberPanel.addEventListener("workbench:activate", refresh, {once: true});
+else refresh();
 if (!hosted) status();
