@@ -16,6 +16,8 @@ let libraryKey = "";
 let libraryLoading = false;
 let libraryPlaying = "";
 let lastBookReady = "";
+let projectsLoading = false;
+let projectsKey = "";
 
 async function api(path, options) {
     const response = await fetch("/api/narrator/" + path, {cache: "no-store", ...options});
@@ -41,6 +43,7 @@ function controls() {
     const selectable = current ? current.sections.filter(r => r.eligible) : [];
     const chosen = bookSelection.filter(i => selectable.some(r => r.index === i));
     $("book-all").disabled = busy || !selectable.length;
+    for (const button of $("projects-list").querySelectorAll("button")) button.disabled = busy;
     $("book-none").disabled = busy || !chosen.length;
     $("book-reviewed").disabled = busy || !chosen.length;
     $("book-license").disabled = busy || !chosen.length;
@@ -56,8 +59,8 @@ function controls() {
     $("book-cancel").disabled = !book || !["running", "paused", "pausing"].includes(book.state);
 }
 
-function showSource(source) {
-    if (source?.manifest_sha256 === current?.manifest_sha256) return;
+function showSource(source, force = false) {
+    if (!force && source?.manifest_sha256 === current?.manifest_sha256) return;
     current = source;
     ++sectionVersion;
     sectionReady = false;
@@ -333,6 +336,74 @@ $("library-audio").addEventListener("error", () => {
     if (libraryPlaying) error("Saved audiobook is unavailable or failed verification.");
 });
 
+async function restoreProject(project) {
+    if (working || uploading) return;
+    uploading = true;
+    ++requestVersion;
+    error("");
+    controls();
+    try {
+        const restored = await api("restore-project", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({project_id: project.project_id})});
+        showSource(restored.source, true);
+        bookSelection = restored.sections;
+        showPreview(null);
+        showBook(null);
+        $("book-reviewed").checked = false;
+        $("book-license").checked = false;
+        renderBookSections(true);
+        $("book").textContent += " · Saved project restored";
+        $("book-title").scrollIntoView({block: "start"});
+    } catch (failure) {
+        error(failure.message);
+    } finally {
+        uploading = false;
+        await refresh();
+        controls();
+    }
+}
+
+async function refreshProjects() {
+    if (projectsLoading) return;
+    projectsLoading = true;
+    $("projects-refresh").disabled = true;
+    try {
+        const result = await api("projects");
+        const key = JSON.stringify(result.projects);
+        if (key !== projectsKey) {
+            projectsKey = key;
+            $("projects-list").replaceChildren(...result.projects.map(project => {
+                const row = document.createElement("div");
+                row.className = "narrator-library-row";
+                const info = document.createElement("div");
+                const title = document.createElement("strong");
+                title.textContent = project.title;
+                const author = document.createElement("small");
+                author.textContent = project.author;
+                const detail = document.createElement("small");
+                detail.textContent = project.sections.length + " selected chapters · Restore to continue";
+                info.append(title, author, detail);
+                const open = document.createElement("button");
+                open.className = "secondary";
+                open.textContent = "Restore";
+                open.addEventListener("click", () => restoreProject(project));
+                row.append(info, open);
+                return row;
+            }));
+        }
+        $("projects-status").textContent = (result.projects.length ? result.projects.length + " saved projects" : "No saved projects yet.") +
+            (result.skipped ? " · " + result.skipped + " unavailable records" : "") +
+            (result.truncated ? " · Project scan limit reached" : "");
+    } catch (failure) {
+        $("projects-status").textContent = failure.message;
+    } finally {
+        projectsLoading = false;
+        $("projects-refresh").disabled = false;
+        controls();
+    }
+}
+
+$("projects-refresh").addEventListener("click", refreshProjects);
+
 async function refresh() {
     if (refreshing || uploading) return;
     refreshing = true;
@@ -424,6 +495,7 @@ $("book-create").addEventListener("click", async () => {
         })});
         $("book-reviewed").checked = false;
         $("book-license").checked = false;
+        refreshProjects();
     } catch (failure) {
         error(failure.message);
     } finally {
@@ -484,4 +556,5 @@ $("generate").addEventListener("click", async () => {
 });
 refresh();
 refreshLibrary();
+refreshProjects();
 setInterval(refresh, 1500);

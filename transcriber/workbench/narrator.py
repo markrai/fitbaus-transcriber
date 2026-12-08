@@ -18,6 +18,7 @@ from .audiobook import (
 )
 from .coordinator import require_ffmpeg
 from .audiobook_library import list_books, open_verified
+from .audiobook_projects import list_projects, read_project, save_project
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_UPLOAD_BYTES = MAX_SOURCE_BYTES
@@ -461,6 +462,10 @@ class NarratorWorkbench:
                 raise NarratorUIError("The selected sections could not form a valid audiobook plan.") from None
             config = read_config()
             source, epub_raw = self.source, self.epub_raw
+            try:
+                save_project(config, source, plan, epub_raw)
+            except (OSError, SynthesisError, ValueError):
+                raise NarratorUIError("Cannot save the private audiobook project.") from None
             self.running = True
             self.state = "running"
             self.error = None
@@ -557,6 +562,43 @@ class NarratorWorkbench:
                 if self.book is book:
                     book["ended"] = time.monotonic()
                     self.running = False
+
+    def projects(self):
+        config = read_config()
+        try:
+            return list_projects(config)
+        except (OSError, ValueError, TypeError):
+            raise NarratorUIError("Saved projects unavailable.", 422) from None
+
+    def restore_project(self, request):
+        if (not isinstance(request, dict) or set(request) != {"project_id"}
+                or not is_digest(request["project_id"])):
+            raise NarratorUIError("Invalid saved project identity.")
+        with self.lock:
+            if self.running:
+                raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
+            config = read_config()
+            try:
+                record, raw = read_project(config, request["project_id"])
+                source = prepare_epub(raw)
+                checked_source(source)
+                if (source["manifest_sha256"] != record["manifest_sha256"]
+                        or len(canonical(source)) > MAX_JSON_BYTES):
+                    raise SynthesisError("Saved extraction identity changed")
+                _, plan = audiobook_plan(source, {"manifest_sha256": source["manifest_sha256"],
+                                                   "sections": record["sections"],
+                                                   "reviewed": True, "license": True})
+                if plan["plan_sha256"] != record["plan_sha256"]:
+                    raise SynthesisError("Saved narration plan changed")
+                titles, cover = epub_presentation(raw, source)
+            except (OSError, ValueError, TypeError, RecursionError):
+                raise NarratorUIError("Saved project could not be restored or its identity changed.") from None
+            self.source, self.epub_raw = source, raw
+            self.titles, self.cover = titles, cover
+            self.result = self.book = self.error = None
+            self.state = "idle"
+            return {"source": source_summary(source, titles, cover is not None),
+                    "sections": record["sections"]}
 
     def library(self):
         with self.lock:

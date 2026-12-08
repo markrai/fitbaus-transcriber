@@ -180,7 +180,8 @@ class AudiobookWorkerTests(unittest.TestCase):
                                             "seconds": 1.0, "chapters": [{"t": 1}],
                                             "m4b_bytes": 10, "job_id": "a" * 64})
             with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
-                 patch("transcriber.workbench.narrator.threading.Thread"):
+                 patch("transcriber.workbench.narrator.save_project"), \
+             patch("transcriber.workbench.narrator.threading.Thread"):
                 app.create(request(app.source, [0, 1]))
             app.run_book()
             self.assertEqual(app.book["state"], "ready")
@@ -207,6 +208,7 @@ class AudiobookWorkerTests(unittest.TestCase):
 
         with patch("transcriber.workbench.narrator.render_preview", side_effect=fake_render), \
              patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
+             patch("transcriber.workbench.narrator.save_project"), \
              patch("transcriber.workbench.narrator.threading.Thread"), \
              patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
             app.create(request(source, [0, 1]))
@@ -228,6 +230,7 @@ class AudiobookWorkerTests(unittest.TestCase):
             return None, {"job_id": "a" * 64, "completed_segments": plan["segment_count"],
                           "segment_count": plan["segment_count"]}
         with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
+             patch("transcriber.workbench.narrator.save_project"), \
              patch("transcriber.workbench.narrator.threading.Thread"), \
              patch("transcriber.workbench.narrator.render_preview", side_effect=render), \
              patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:

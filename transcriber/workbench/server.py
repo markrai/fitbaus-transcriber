@@ -329,6 +329,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(narrator.status())
             elif self.path == "/api/narrator/library":
                 self.json(narrator.library())
+            elif self.path == "/api/narrator/projects":
+                self.json(narrator.projects())
             elif self.path.startswith("/api/narrator/section/"):
                 digest, index = self.path.removeprefix("/api/narrator/section/").split("/")
                 self.json(narrator.section(digest, int(index)))
@@ -399,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
         upload = self.path == "/api/narrator/upload"
         if not upload and self.path not in ("/api/narrator/start", "/api/narrator/create",
                                             "/api/narrator/pause", "/api/narrator/resume",
-                                            "/api/narrator/cancel"):
+                                            "/api/narrator/cancel", "/api/narrator/restore-project"):
             return self.json({"error": "Unknown Narrator route"}, 404)
         kind = "application/octet-stream" if upload else "application/json"
         if self.headers.get_content_type() != kind:
@@ -423,6 +425,8 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/narrator/create":
                 narrator.create(json.loads(raw))
                 self.json({"accepted": True}, 202)
+            elif self.path == "/api/narrator/restore-project":
+                self.json(narrator.restore_project(json.loads(raw)))
             elif self.path == "/api/narrator/pause":
                 narrator.pause()
                 self.json({"paused": True})
