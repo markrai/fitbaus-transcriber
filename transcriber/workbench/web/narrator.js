@@ -30,8 +30,8 @@ async function api(path, options) {
 }
 
 function error(message) {
-    $("error").textContent = message || "";
-    $("error").hidden = !message;
+    $("narrator-error").textContent = message || "";
+    $("narrator-error").hidden = !message;
 }
 
 function controls() {
@@ -478,6 +478,13 @@ async function refresh() {
         if (version !== requestVersion) return;
         working = status.running;
         configured = !status.configuration_error;
+        const activity = $("narrator-activity");
+        if (activity) {
+            const bookState = status.audiobook?.state;
+            activity.textContent = ({running: "Narrating", pausing: "Pausing", paused: "Paused",
+                cancelling: "Stopping", assembling: "Mastering", ready: "Ready", failed: "Failed",
+                cancelled: "Stopped"})[bookState] || (working ? "Working" : configured ? "Idle" : "Not configured");
+        }
         $("configuration").textContent = status.configuration_error || "";
         $("configuration").hidden = configured;
         showSource(status.source);
@@ -494,6 +501,8 @@ async function refresh() {
     } catch (failure) {
         if (version !== requestVersion) return;
         configured = false;
+        const activity = $("narrator-activity");
+        if (activity) activity.textContent = "Unavailable";
         error(failure.message);
     } finally {
         refreshing = false;
@@ -620,6 +629,11 @@ $("generate").addEventListener("click", async () => {
     }
 });
 refresh();
-refreshLibrary();
-refreshProjects();
+const narratorPanel = $("narrator-panel");
+function loadCollections() {
+    refreshLibrary();
+    refreshProjects();
+}
+if (narratorPanel?.hidden) narratorPanel.addEventListener("workbench:activate", loadCollections, {once: true});
+else loadCollections();
 setInterval(refresh, 1500);

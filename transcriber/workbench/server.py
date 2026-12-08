@@ -21,6 +21,7 @@ from transcriber.enrichment.epub_delivery import DeliveryError, prepare_delivery
 from transcriber.enrichment.companions import CompanionError, choose_epub
 from .visual_review import VisualReview, ReviewError, stage_retained_delivery
 from .narrator import NarratorWorkbench, NarratorUIError, MAX_UPLOAD_BYTES
+from .web_assets import render_local_workbench
 
 
 class WorkbenchSelectionError(ValueError):
@@ -237,14 +238,16 @@ class Workbench:
 
 
 def load_static_assets():
-    return {route: (kind + "; charset=utf-8", (Path(__file__).resolve().parent / "web" / path).read_bytes())
-            for route, (path, kind) in {"/": ("index.html", "text/html"),
-                                        "/app.js": ("app.js", "text/javascript"),
-                                        "/style.css": ("style.css", "text/css"),
-                                        "/review": ("review.html", "text/html"),
-                                        "/review.js": ("review.js", "text/javascript"),
-                                        "/narrator": ("narrator.html", "text/html"),
-                                        "/narrator.js": ("narrator.js", "text/javascript")}.items()}
+    assets = {route: (kind + "; charset=utf-8", (Path(__file__).resolve().parent / "web" / path).read_bytes())
+              for route, (path, kind) in {"/app.js": ("app.js", "text/javascript"),
+                                          "/style.css": ("style.css", "text/css"),
+                                          "/review": ("review.html", "text/html"),
+                                          "/review.js": ("review.js", "text/javascript"),
+                                          "/narrator.js": ("narrator.js", "text/javascript"),
+                                          "/workbench.js": ("workbench.js", "text/javascript")}.items()}
+    assets["/"] = ("text/html; charset=utf-8", render_local_workbench())
+    assets["/narrator"] = ("text/html; charset=utf-8", render_local_workbench(narrator=True))
+    return assets
 
 
 class WorkbenchHTTPServer(ThreadingHTTPServer):
@@ -287,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host():
             return self.json({"error": "Invalid host"}, 403)
         try:
-            if self.path in ("/", "/app.js", "/style.css", "/review", "/review.js", "/narrator", "/narrator.js"):
+            if self.path in ("/", "/app.js", "/style.css", "/review", "/review.js", "/narrator", "/narrator.js", "/workbench.js"):
                 kind, raw = self.server.static_assets[self.path]
                 self.send(200, kind, raw)
             elif self.path.startswith("/api/narrator/"):

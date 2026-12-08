@@ -169,7 +169,16 @@ class HostedHttpTests(unittest.TestCase):
         cookie = self.login()
         self.login_mock.assert_called_once_with(SOURCE, "fixture", "reader", "fixture-password")
         self.library.source.check_access.assert_called_once_with("source-token")
-        self.assertEqual(self.request("GET", "/workbench/", cookie=cookie)[0], 200)
+        status, _, page = self.request("GET", "/workbench/", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="books"', page)
+        self.assertNotIn(b'{{transcriber_panel}}', page)
+        self.assertNotIn(b'id="narrator-panel"', page)
+        self.assertNotIn(b'/narrator.js', page)
+        self.assertNotIn(b'/workbench.js', page)
+        for path in ("/workbench/narrator", "/workbench/narrator.js", "/workbench/workbench.js",
+                     "/workbench/api/narrator/status"):
+            self.assertEqual(self.request("GET", path, cookie=cookie)[0], 404)
         self.assertEqual(self.request("GET", "/v1/capabilities", cookie=cookie)[0], 401)
         self.assertEqual(self.request("GET", "/v1/capabilities",
                                       headers={"Authorization": "Bearer " + WORKBENCH_TOKEN})[0], 401)

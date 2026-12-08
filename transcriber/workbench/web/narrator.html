@@ -1,20 +1,4 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FitBaus Narrator</title>
-<link rel="stylesheet" href="/style.css">
-<script defer src="/narrator.js"></script>
-</head>
-<body>
-<main class="narrator-main narrator-workspace">
-<header>
-<div class="brand">FITBAUS / GPU WORKBENCH</div>
-<div class="section-header"><h1>Narrator</h1><nav class="workbench-nav" aria-label="Workbench"><a class="review-link" href="/">Transcriber</a><span aria-current="page">Narrator</span></nav></div>
-<p>Turn an ebook into an audiobook, privately on this computer.</p>
-</header>
-<p id="configuration" role="status" hidden></p><p id="error" role="alert" hidden></p>
+<p id="configuration" role="status" hidden></p><p id="narrator-error" role="alert" hidden></p>
 <section id="book-output" hidden class="narrator-job">
 <div class="section-header"><h2 id="book-job-title">Creating audiobook</h2><span id="state" role="status">Idle</span></div>
 <div class="narrator-job-heading"><strong id="book-percent">0%</strong><span id="book-status" role="status"></span></div>
@@ -71,6 +55,3 @@
 <div id="library-player" hidden><p id="library-playing"></p><audio id="library-audio" controls preload="none"></audio><p><a class="review-link" id="library-download" href="">Download M4B</a></p></div>
 </section>
 <footer>Private local research · No publication or cloud upload</footer>
-</main>
-</body>
-</html>

@@ -1,4 +1,5 @@
 import io
+from html.parser import HTMLParser
 import json
 import sys
 from pathlib import Path
@@ -121,11 +122,41 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 run_command([sys.executable, "-c", code], reject)
             self.assertEqual(path.read_text(), "finished")
 
-    def test_native_assets_include_narrator(self):
+    def test_native_assets_include_both_workspaces(self):
+        class Document(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.ids = {}
+                self.scripts = []
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if "id" in attrs:
+                    if attrs["id"] in self.ids:
+                        raise AssertionError("Duplicate DOM id: " + attrs["id"])
+                    self.ids[attrs["id"]] = attrs
+                if tag == "script":
+                    self.scripts.append(attrs)
+
         assets = load_static_assets()
-        self.assertIn("/narrator", assets)
-        self.assertIn("/narrator.js", assets)
-        self.assertIn(b'href="/narrator"', assets["/"][1])
+        self.assertIn("/workbench.js", assets)
+        for route, active, inactive in (("/", "transcriber", "narrator"),
+                                        ("/narrator", "narrator", "transcriber")):
+            with self.subTest(route=route):
+                parser = Document()
+                parser.feed(assets[route][1].decode("utf-8"))
+                for id_ in ("books", "start", "ebook", "book-create", "error", "narrator-error",
+                            "transcriber-panel", "narrator-panel"):
+                    self.assertIn(id_, parser.ids)
+                self.assertNotIn("hidden", parser.ids[active + "-panel"])
+                self.assertIn("hidden", parser.ids[inactive + "-panel"])
+                self.assertEqual(parser.ids[active + "-mode"]["aria-current"], "page")
+                self.assertNotIn("aria-current", parser.ids[inactive + "-mode"])
+                self.assertEqual(parser.ids["narrator-mode"]["href"], "/narrator")
+                for src in ("/app.js", "/narrator.js"):
+                    self.assertIn({"type": "module", "src": src}, parser.scripts)
+                self.assertIn({"defer": None, "src": "/workbench.js"}, parser.scripts)
+                self.assertNotIn(b"{{", assets[route][1])
 
 
 if __name__ == "__main__":
