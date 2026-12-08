@@ -274,5 +274,15 @@ def main(argv=None):
     return 0
 
 
+def launch_cli(argv=None):
+    from .gpu_ownership import launch
+
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] == "research-run" and not any(
+            arg in ("-h", "--help") for arg in arguments):
+        return launch("narrator", arguments)
+    return main(arguments)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(launch_cli())

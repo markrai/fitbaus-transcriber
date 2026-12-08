@@ -415,5 +415,17 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
             print("Closing UI; any running batch finishes before Python exits.")
 
 
+def launch_cli(argv=None, *, default_work_dir=None):
+    from transcriber.gpu_ownership import launch
+
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if any(arg in ("-h", "--help") for arg in arguments):
+        return main(arguments, default_work_dir=default_work_dir)
+    if default_work_dir is not None and not any(
+            arg == "--work-dir" or arg.startswith("--work-dir=") for arg in arguments):
+        arguments.extend(("--work-dir", str(default_work_dir)))
+    return launch("heavy", arguments)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main(default_work_dir=None))
+    raise SystemExit(launch_cli())
