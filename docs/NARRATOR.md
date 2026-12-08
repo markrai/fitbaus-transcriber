@@ -221,3 +221,7 @@ Assembly no longer retains the uncompressed program WAV (about 172 MB per hour o
 ### Unified local Workbench
 
 The native Workbench serves one document with Transcriber and Narrator modes. Open `/` for Transcriber or the existing `/narrator` URL for Narrator; switching modes changes the URL without replacing the document. Both workflows retain their form state and keep reporting server-side activity. Visual review remains a separate Transcriber tool. The hosted Workbench renders only its existing Transcriber interface. The local authentication, GPU reservation, checkpoint and output contracts are unchanged.
+
+### Independent local Workbench startup
+
+`heavy.bat` opens the loopback Workbench without Audiobookshelf authentication or a publication-server connection. Narrator can be used without either configured server. Transcriber connects on demand using the in-page authentication form, with the same configured source and destination as before. The HTTP trusted-LAN acknowledgement is still mandatory before credentials can be sent to an insecure source. Direct publication additionally requests the operator token. Credentials are submitted only by same-origin JSON POST to loopback, are not persisted by the application, and are cleared from form fields after submission. The local session belongs to the single Workbench process, not an individual browser tab. Sign-out and reconnection are refused while a Transcriber operation or batch is active. Terminal authentication remains available to legacy CLI workflows; hosted authentication is unchanged.

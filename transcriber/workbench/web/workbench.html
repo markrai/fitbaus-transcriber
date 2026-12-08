@@ -21,9 +21,28 @@
 </nav>
 </header>
 <div id="transcriber-panel" role="region" aria-labelledby="transcriber-mode"{{transcriber_hidden}}>
-<div class="section-header workbench-view-heading"><h2>Audio to text</h2><a id="review-link" class="review-link" href="/review">Visual review</a></div>
+<div class="section-header workbench-view-heading"><h2>Audio to text</h2><a id="review-link" class="review-link" href="/review" hidden>Visual review</a></div>
 <p class="workbench-view-description">Prepare selected audiobooks and publish their transcripts to your transcriber server.</p>
+<section id="local-auth" class="local-auth">
+<div class="section-header"><h2>Connect Audiobookshelf</h2><button id="local-signout" type="button" class="secondary" hidden disabled>Sign out</button></div>
+<p id="local-auth-status" role="status">Checking connection…</p>
+<form id="local-login" hidden autocomplete="off">
+<label class="search" for="local-method">Authentication method</label>
+<select id="local-method"><option value="password">Username and password</option><option value="token">API key or access token</option></select>
+<div id="local-password-fields">
+<label class="search" for="local-username">Username<input id="local-username" autocomplete="off" maxlength="256"></label>
+<label class="search" for="local-password">Password<input id="local-password" type="password" autocomplete="off" maxlength="4096"></label>
+</div>
+<label id="local-token-field" class="search" for="local-token" hidden>API key or access token<input id="local-token" type="password" autocomplete="off" maxlength="8192"></label>
+<label id="local-operator-field" class="search" for="local-operator" hidden>Transcriber operator token<input id="local-operator" type="password" autocomplete="off" maxlength="256"></label>
+<label id="local-http-warning" class="enrichment-option" hidden><input id="local-http-confirm" type="checkbox"> Audiobookshelf uses unencrypted HTTP. I trust this local network and agree to send my credentials.</label>
+<button id="local-connect" type="submit" disabled>Connect</button>
+</form>
+<p id="local-auth-error" role="alert"></p>
+</section>
+<div id="local-transcriber-content" hidden>
 {{transcriber_panel}}
+</div>
 </div>
 <div id="narrator-panel" class="narrator-main narrator-workspace" role="region" aria-labelledby="narrator-mode"{{narrator_hidden}}>
 <div class="section-header workbench-view-heading"><h2>Text to audio</h2></div>

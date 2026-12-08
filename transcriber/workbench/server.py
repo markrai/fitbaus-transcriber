@@ -1,6 +1,4 @@
-import warnings
 import argparse
-import getpass
 import json
 import os
 import socket
@@ -10,7 +8,10 @@ from pathlib import Path
 import threading
 import webbrowser
 
-from .abs_auth import authenticate
+from contextlib import contextmanager
+
+from .abs_auth import LocalLibrary, LocalAuthError, validated_credentials
+from transcriber.audiobookshelf import SourceConfig
 from .gpu_batch import BatchGpuEngine as GpuEngine, GpuBatchError
 from transcriber.gpu_ownership import GpuOwnershipError
 from .coordinator import TranscriberServer, process_book, ROOT, atomic_json, SourceError, WorkbenchError, require_ffmpeg, preview_alignment, preview_visual_timing, prepare_enrichment
@@ -33,14 +34,14 @@ class WorkbenchBusyError(ValueError):
 
 
 class Workbench:
-    def __init__(self, library, server, profile, root):
+    def __init__(self, library, server, profile, root, narrator=None):
         self.library = library
         self.server = server
         self.profile = profile
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self.review = VisualReview(root)
-        self.narrator = NarratorWorkbench()
+        self.narrator = narrator if narrator is not None else NarratorWorkbench()
         self.engine = GpuEngine(profile.rsplit(":", 1)[1])
         self.lock = threading.Lock()
         self.catalog = {}
@@ -237,6 +238,124 @@ class Workbench:
             return value
 
 
+class LocalWorkbench:
+    def __init__(self, args, root):
+        self.args = args
+        self.root = root
+        self.narrator = NarratorWorkbench()
+        self.lock = threading.Lock()
+        self.connected = None
+        self.connecting = False
+        self.requests = 0
+        self.configuration_error = None
+        if not args.abs_url:
+            self.configuration_error = "Configure --abs-url or FITBAUS_ABS_URL for Transcriber."
+        elif not args.server_url and (not args.ssh_host or not args.remote_dir):
+            self.configuration_error = "Configure --server-url or --ssh-host and --remote-dir for Transcriber."
+        else:
+            try:
+                SourceConfig("local", args.abs_url)
+            except ValueError:
+                self.configuration_error = "Invalid configured Audiobookshelf URL."
+
+    def _busy(self):
+        if self.connecting or self.requests:
+            return True
+        if self.connected is not None:
+            with self.connected.lock:
+                return self.connected.running or self.connected.inspecting_epub
+        return False
+
+    def _state(self):
+        if self.configuration_error:
+            return "unconfigured"
+        if self.connecting:
+            return "connecting"
+        if self.connected is None:
+            return "signed_out"
+        return "expired" if self.connected.library.expired.is_set() else "connected"
+
+    def status(self):
+        with self.lock:
+            state = self._state()
+            value = self.connected.status() if self.connected is not None else {"running": False, "jobs": {}}
+            if state != "connected" and not value["running"]:
+                value = {"running": False, "jobs": {}}
+            value["auth"] = {"state": state, "configuration_error": self.configuration_error,
+                             "insecure_http": bool(self.args.abs_url and self.args.abs_url.startswith("http://")),
+                             "operator_token": bool(self.args.server_url), "can_change": not self._busy()}
+            return value
+
+    @contextmanager
+    def transcriber(self):
+        with self.lock:
+            if self._state() != "connected":
+                raise LocalAuthError("Sign in to Audiobookshelf in Transcriber first.", 401)
+            instance = self.connected
+            self.requests += 1
+        try:
+            yield instance
+        finally:
+            with self.lock:
+                self.requests -= 1
+
+    def login(self, value):
+        if self.configuration_error:
+            raise LocalAuthError(self.configuration_error, 409)
+        credentials = validated_credentials(value, bool(self.args.server_url),
+                                            self.args.abs_url.startswith("http://"))
+        with self.lock:
+            if self._busy():
+                raise LocalAuthError("Wait for the current Transcriber operation to finish.", 409)
+            if self._state() == "connected":
+                raise LocalAuthError("Sign out before connecting another account.", 409)
+            self.connecting = True
+        try:
+            try:
+                require_ffmpeg()
+            except WorkbenchError:
+                raise LocalAuthError("FFmpeg is unavailable. Install it or restore PATH, then retry.", 503) from None
+            try:
+                if self.args.server_url:
+                    from .direct import DirectTranscriberServer
+                    destination = DirectTranscriberServer(self.args.server_url, credentials["operator_token"])
+                else:
+                    destination = TranscriberServer(self.args.ssh_host, self.args.remote_dir)
+                config = destination.configuration()
+                source_id, profile = config["source_id"], config["profile"]
+            except Exception:
+                raise LocalAuthError("Cannot connect to the configured Transcriber server. Check transport and operator access.", 502) from None
+            try:
+                if credentials["method"] == "password":
+                    library = LocalLibrary.login(self.args.abs_url, source_id,
+                                                 credentials["username"], credentials["password"])
+                else:
+                    library = LocalLibrary(self.args.abs_url, source_id, credentials["token"])
+                library.authorized(library.source.check_access)
+            except SourceError as error:
+                rejected = error.code in ("unauthorized", "forbidden", "login_rejected")
+                raise LocalAuthError("Audiobookshelf rejected the credentials or access." if rejected else
+                                     "Audiobookshelf is unavailable. Check its configured address and retry.",
+                                     401 if rejected else 502) from None
+            except ValueError:
+                raise LocalAuthError("Invalid Audiobookshelf credentials or configuration.", 400) from None
+            try:
+                instance = Workbench(library, destination, profile, self.root, narrator=self.narrator)
+            except Exception:
+                raise LocalAuthError("Cannot open Transcriber workspace. Check local storage and configuration.", 503) from None
+            with self.lock:
+                self.connected = instance
+        finally:
+            with self.lock:
+                self.connecting = False
+
+    def logout(self):
+        with self.lock:
+            if self._busy():
+                raise LocalAuthError("Wait for the current Transcriber operation to finish.", 409)
+            self.connected = None
+
+
 def load_static_assets():
     assets = {route: (kind + "; charset=utf-8", (Path(__file__).resolve().parent / "web" / path).read_bytes())
               for route, (path, kind) in {"/app.js": ("app.js", "text/javascript"),
@@ -295,35 +414,44 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, kind, raw)
             elif self.path.startswith("/api/narrator/"):
                 self.narrator_get()
-            elif self.path.startswith("/api/review/image/"):
-                try:
-                    artifact, digest = self.path.removeprefix("/api/review/image/").split("/")
-                    self.send(200, "image/png", self.server.workbench.review.image(artifact, digest))
-                except (ReviewError, ValueError):
-                    self.json({"error": "Review image unavailable"}, 404)
-            elif self.path == "/api/books":
-                self.json(self.server.workbench.books())
             elif self.path == "/api/status":
                 self.json(self.server.workbench.status())
-            elif self.path.startswith("/api/companions/"):
-                try:
-                    self.json(self.server.workbench.companions(self.path.removeprefix("/api/companions/")))
-                except SourceError as error:
-                    self.json({"error": "Audiobookshelf: " + error.code}, 502)
-                except CompanionError as error:
-                    self.json({"error": str(error)}, 422)
-                except ValueError:
-                    self.json({"error": "Invalid or unknown book selection or source response"}, 400)
-                except Exception as error:
-                    print("Companion discovery failed: " + type(error).__name__, flush=True)
-                    self.json({"error": "Unexpected companion discovery failure (" + type(error).__name__ + ")"}, 500)
-            elif self.path.startswith("/api/cover/"):
-                kind, cover = self.server.workbench.cover(self.path.removeprefix("/api/cover/"))
-                self.send(200, kind, cover)
+            elif (self.path == "/api/books" or self.path.startswith(("/api/review/image/", "/api/companions/", "/api/cover/"))):
+                with self.server.workbench.transcriber() as workbench:
+                    self.transcriber_get(workbench)
             else:
                 self.json({"error": "Unknown workbench route; restart the application after updating"}, 404)
+        except LocalAuthError as error:
+            self.json({"error": str(error)}, error.status)
         except Exception:
             self.json({"error": "Request failed; check Audiobookshelf access"}, 502)
+
+    def transcriber_get(self, workbench):
+        if self.path.startswith("/api/review/image/"):
+            try:
+                artifact, digest = self.path.removeprefix("/api/review/image/").split("/")
+                self.send(200, "image/png", workbench.review.image(artifact, digest))
+            except (ReviewError, ValueError):
+                self.json({"error": "Review image unavailable"}, 404)
+        elif self.path == "/api/books":
+            self.json(workbench.books())
+        elif self.path.startswith("/api/companions/"):
+            try:
+                self.json(workbench.companions(self.path.removeprefix("/api/companions/")))
+            except SourceError as error:
+                self.json({"error": "Audiobookshelf: " + error.code}, 502)
+            except CompanionError as error:
+                self.json({"error": str(error)}, 422)
+            except ValueError:
+                self.json({"error": "Invalid or unknown book selection or source response"}, 400)
+            except Exception as error:
+                print("Companion discovery failed: " + type(error).__name__, flush=True)
+                self.json({"error": "Unexpected companion discovery failure (" + type(error).__name__ + ")"}, 500)
+        elif self.path.startswith("/api/cover/"):
+            kind, cover = workbench.cover(self.path.removeprefix("/api/cover/"))
+            self.send(200, kind, cover)
+        else:
+            self.json({"error": "Unknown workbench route; restart the application after updating"}, 404)
 
     def narrator_get(self):
         narrator = self.server.workbench.narrator
@@ -448,12 +576,43 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self.json({"error": "Narrator local operation failed"}, 500)
 
+    def auth_post(self):
+        try:
+            lengths = self.headers.get_all("Content-Length")
+            if (not lengths or len(lengths) != 1 or not lengths[0].isascii()
+                    or not lengths[0].isdigit() or self.headers.get("Transfer-Encoding") is not None):
+                raise ValueError()
+            size = int(lengths[0])
+            if not 0 < size <= 65536:
+                return self.json({"error": "Authentication request exceeds size limit"}, 413)
+            raw = self.rfile.read(size)
+            if len(raw) != size:
+                raise ValueError()
+            value = json.loads(raw)
+            if not isinstance(value, dict):
+                raise ValueError()
+            if self.path == "/api/auth/login":
+                self.server.workbench.login(value)
+            else:
+                if value:
+                    raise ValueError()
+                self.server.workbench.logout()
+            self.json({"ok": True})
+        except LocalAuthError as error:
+            self.json({"error": str(error)}, error.status)
+        except (ValueError, TypeError, RecursionError):
+            self.json({"error": "Invalid authentication request"}, 400)
+        except OSError:
+            self.json({"error": "Authentication request failed"}, 500)
+
     def do_POST(self):
         if self.path.startswith("/api/narrator/"):
             return self.narrator_post()
         if (not self.valid_host() or self.headers.get_all("Origin") != ["http://" + self.server.host]
                 or self.headers.get_content_type() != "application/json"):
             return self.json({"error": "Request rejected"}, 403)
+        if self.path in ("/api/auth/login", "/api/auth/logout"):
+            return self.auth_post()
         review_routes = ("/api/review/list", "/api/review/open", "/api/review/detail", "/api/review/rate", "/api/review/stage")
         if self.path not in (*review_routes, "/api/start", "/api/epub-inventory", "/api/epub-alignment", "/api/epub-assets", "/api/epub-timing", "/api/epub-enrichment"):
             return self.json({"error": "Not found"}, 404)
@@ -464,31 +623,34 @@ class Handler(BaseHTTPRequestHandler):
             value = json.loads(self.rfile.read(size))
             if not isinstance(value, dict):
                 raise ValueError()
-            if self.path in review_routes:
-                review = self.server.workbench.review
-                actions = {"/api/review/list": (review.list, ()),
-                           "/api/review/open": (self.server.workbench.review_open, ("artifact_id",)),
-                           "/api/review/detail": (review.detail, ("artifact_id", "index")),
-                           "/api/review/rate": (review.rate, ("artifact_id", "index", "state")),
-                           "/api/review/stage": (self.server.workbench.stage_visuals, ("artifact_id",))}
-                action, keys = actions[self.path]
-                if set(value) != set(keys):
-                    raise ReviewError("Invalid review request")
-                self.json(action(*(value[key] for key in keys)))
-            elif self.path in ("/api/epub-inventory", "/api/epub-alignment", "/api/epub-assets", "/api/epub-timing", "/api/epub-enrichment"):
-                if set(value) != {"item_id", "file_id"}:
-                    raise ValueError()
-                action = {"/api/epub-inventory": self.server.workbench.epub_inventory,
-                          "/api/epub-alignment": self.server.workbench.epub_alignment,
-                          "/api/epub-assets": self.server.workbench.epub_assets,
-                          "/api/epub-timing": self.server.workbench.epub_timing,
-                          "/api/epub-enrichment": self.server.workbench.epub_enrichment}[self.path]
-                self.json(action(value["item_id"], value["file_id"]))
-            else:
-                if set(value) not in ({"ids"}, {"ids", "include_ebook"}):
-                    raise ValueError()
-                self.server.workbench.start(value["ids"], value.get("include_ebook", True))
-                self.json({"accepted": True}, 202)
+            with self.server.workbench.transcriber() as workbench:
+                if self.path in review_routes:
+                    review = workbench.review
+                    actions = {"/api/review/list": (review.list, ()),
+                               "/api/review/open": (workbench.review_open, ("artifact_id",)),
+                               "/api/review/detail": (review.detail, ("artifact_id", "index")),
+                               "/api/review/rate": (review.rate, ("artifact_id", "index", "state")),
+                               "/api/review/stage": (workbench.stage_visuals, ("artifact_id",))}
+                    action, keys = actions[self.path]
+                    if set(value) != set(keys):
+                        raise ReviewError("Invalid review request")
+                    self.json(action(*(value[key] for key in keys)))
+                elif self.path in ("/api/epub-inventory", "/api/epub-alignment", "/api/epub-assets", "/api/epub-timing", "/api/epub-enrichment"):
+                    if set(value) != {"item_id", "file_id"}:
+                        raise ValueError()
+                    action = {"/api/epub-inventory": workbench.epub_inventory,
+                              "/api/epub-alignment": workbench.epub_alignment,
+                              "/api/epub-assets": workbench.epub_assets,
+                              "/api/epub-timing": workbench.epub_timing,
+                              "/api/epub-enrichment": workbench.epub_enrichment}[self.path]
+                    self.json(action(value["item_id"], value["file_id"]))
+                else:
+                    if set(value) not in ({"ids"}, {"ids", "include_ebook"}):
+                        raise ValueError()
+                    workbench.start(value["ids"], value.get("include_ebook", True))
+                    self.json({"accepted": True}, 202)
+        except LocalAuthError as error:
+            self.json({"error": str(error)}, error.status)
         except (EpubError, CompanionError, AlignmentError, EnrichmentError, DeliveryError, ReviewError) as error:
             print("EPUB operation rejected: " + str(error), flush=True)
             self.json({"error": str(error)}, 422)
@@ -525,39 +687,8 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
     parser.add_argument("--work-dir", type=Path, default=default_work_dir,
                         required=default_work_dir is None)
     args = parser.parse_args(argv)
-    if not args.abs_url:
-        parser.error("Configure --abs-url or FITBAUS_ABS_URL")
-    if not args.server_url and (not args.ssh_host or not args.remote_dir):
-        parser.error("Configure --server-url or --ssh-host and --remote-dir")
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")
-    if args.abs_url.startswith("http://"):
-        print("Audiobookshelf credentials travel over unencrypted HTTP; use only a trusted LAN.")
-        if input("Continue? [y/N]: ").strip().lower() != "y":
-            return
-    try:
-        require_ffmpeg()
-    except WorkbenchError as error:
-        print(str(error))
-        return 1
-    try:
-        if args.server_url:
-            from .direct import DirectTranscriberServer
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", getpass.GetPassWarning)
-                destination = DirectTranscriberServer(args.server_url, getpass.getpass("Transcriber operator token: "))
-        else:
-            destination = TranscriberServer(args.ssh_host, args.remote_dir)
-        config = destination.configuration()
-    except (ValueError, OSError, RuntimeError, getpass.GetPassWarning, EOFError, KeyboardInterrupt):
-        print("Transcriber connection failed; check transport and operator access.")
-        return 1
-    try:
-        library = authenticate(args.abs_url, config["source_id"])
-        library.authorized(library.source.check_access)
-    except (ValueError, SourceError, getpass.GetPassWarning, EOFError, KeyboardInterrupt):
-        print("Audiobookshelf authentication failed or cancelled. Check your credentials and server access.")
-        return 1
     try:
         listener = WorkbenchHTTPServer(("127.0.0.1", args.port), Handler)
     except OSError:
@@ -565,7 +696,7 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
         return 1
     with listener as server:
         server.host = f"127.0.0.1:{args.port}"
-        server.workbench = Workbench(library, destination, config["profile"], args.work_dir.resolve())
+        server.workbench = LocalWorkbench(args, args.work_dir.resolve())
         server.static_assets = load_static_assets()
         address = "http://" + server.host
         print("Workbench: " + address)
