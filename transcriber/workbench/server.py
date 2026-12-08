@@ -11,7 +11,9 @@ import threading
 import webbrowser
 
 from .abs_auth import authenticate
-from .coordinator import TranscriberServer, GpuEngine, process_book, ROOT, atomic_json, SourceError, WorkbenchError, require_ffmpeg, preview_alignment, preview_visual_timing, prepare_enrichment
+from .gpu_batch import BatchGpuEngine as GpuEngine, GpuBatchError
+from transcriber.gpu_ownership import GpuOwnershipError
+from .coordinator import TranscriberServer, process_book, ROOT, atomic_json, SourceError, WorkbenchError, require_ffmpeg, preview_alignment, preview_visual_timing, prepare_enrichment
 from transcriber.enrichment.epub_alignment import AlignmentError
 from transcriber.enrichment.epub_inventory import EpubError
 from transcriber.enrichment.epub_enrichment import EnrichmentError
@@ -41,6 +43,7 @@ class Workbench:
         self.catalog = {}
         self.jobs = {}
         self.running = False
+        self.gpu_error = None
         self.inspecting_epub = False
         self.history_path = root / "history.json"
         self.history = json.loads(self.history_path.read_text("ascii")) if self.history_path.exists() else {}
@@ -124,11 +127,24 @@ class Workbench:
                     any(not isinstance(item, str) or item not in self.catalog for item in ids) or
                     len(set(ids)) != len(ids)):
                 raise ValueError("Select between 1 and 32 known books")
+            try:
+                self.engine.start()
+            except (GpuOwnershipError, GpuBatchError) as error:
+                raise WorkbenchBusyError(str(error)) from None
+            self.gpu_error = None
             self.jobs = {item: {"title": self.catalog[item]["title"], "state": "Queued", "done": 0, "total": 0,
                                 "enrichment_state": "Pending discovery" if include_ebook else "Disabled"}
                          for item in ids}
             self.running = True
-        threading.Thread(target=self.run, args=(ids, include_ebook), daemon=False).start()
+        try:
+            threading.Thread(target=self.run, args=(ids, include_ebook), daemon=False).start()
+        except BaseException:
+            try:
+                self.engine.close()
+            finally:
+                with self.lock:
+                    self.running = False
+            raise
 
     def enrichment_update(self, item, state, **fields):
         with self.lock:
@@ -164,7 +180,7 @@ class Workbench:
                 except Exception as error:
                     with self.lock:
                         stage = self.jobs[item]["state"]
-                        if isinstance(error, WorkbenchError):
+                        if isinstance(error, (WorkbenchError, GpuBatchError, GpuOwnershipError)):
                             detail = str(error)
                         elif isinstance(error, SourceError):
                             detail = "Audiobookshelf: " + error.code
@@ -199,12 +215,23 @@ class Workbench:
                         self.enrichment_update(item, "Failed", enrichment_error=message)
                         print("Enrichment failed: " + message, flush=True)
         finally:
-            with self.lock:
-                self.running = False
+            failure = None
+            try:
+                self.engine.close()
+            except (GpuOwnershipError, GpuBatchError) as error:
+                failure = str(error)
+                print("GPU worker cleanup failed: " + failure, flush=True)
+            finally:
+                with self.lock:
+                    self.gpu_error = failure
+                    self.running = False
 
     def status(self):
         with self.lock:
-            return {"running": self.running, "jobs": {k: dict(v) for k, v in self.jobs.items()}}
+            value = {"running": self.running, "jobs": {k: dict(v) for k, v in self.jobs.items()}}
+            if self.gpu_error:
+                value["gpu_error"] = self.gpu_error
+            return value
 
 
 def load_static_assets():
@@ -416,15 +443,7 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
 
 
 def launch_cli(argv=None, *, default_work_dir=None):
-    from transcriber.gpu_ownership import launch
-
-    arguments = list(sys.argv[1:] if argv is None else argv)
-    if any(arg in ("-h", "--help") for arg in arguments):
-        return main(arguments, default_work_dir=default_work_dir)
-    if default_work_dir is not None and not any(
-            arg == "--work-dir" or arg.startswith("--work-dir=") for arg in arguments):
-        arguments.extend(("--work-dir", str(default_work_dir)))
-    return launch("heavy", arguments)
+    return main(argv, default_work_dir=default_work_dir)
 
 
 if __name__ == "__main__":
