@@ -32,7 +32,8 @@ class NarratorWorkbenchTests(unittest.TestCase):
     def test_preview_requires_both_acknowledgements_and_exact_source(self):
         source = fixture()
         for changes in ({"reviewed": False}, {"license": False}, {"section": True},
-                        {"section": 999}, {"manifest_sha256": "a" * 64}, {"path": "/private"}):
+                        {"section": 999}, {"manifest_sha256": "a" * 64}, {"path": "/private"},
+                        {"max_new": True}, {"max_new": 0}, {"max_new": 5}, {"max_new": "4"}):
             with self.subTest(changes=changes), self.assertRaises(NarratorUIError):
                 preview_plan(source, {**request(source), **changes})
         review, plan = preview_plan(source, request(source))
@@ -40,6 +41,8 @@ class NarratorWorkbenchTests(unittest.TestCase):
         self.assertEqual("".join(s["text"] for s in plan["segments"]), source["sections"][0]["text"])
         self.assertFalse(plan["synthesis_qualified"])
         self.assertEqual(review["sections"][0]["decision"], "include")
+        for budget in (1, 2, 3, 4):
+            self.assertEqual(preview_plan(source, {**request(source), "max_new": budget}), (review, plan))
 
     def test_upload_reuses_preparation_and_rejects_replacement_while_running(self):
         app = NarratorWorkbench()
@@ -85,6 +88,12 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 app.audio("../private", 0)
             with self.assertRaises(NarratorUIError):
                 app.audio(job["job_id"], 1)
+            result["completed_segments"] = 2
+            (directory / "000001.wav").write_bytes(raw)
+            (directory / "000001.json").write_bytes(canonical(checkpoint(job["job_id"], plan["segments"][1], raw)))
+            self.assertEqual(app.audio(job["job_id"], 0), raw)
+            self.assertEqual(app.audio(job["job_id"], 1), raw)
+            self.assertEqual(len(app.status()["preview"]["segments"]), 2)
             marker.write_text(json.dumps({"bad": True}), encoding="utf-8")
             with self.assertRaises(NarratorUIError):
                 app.audio(job["job_id"], 0)
