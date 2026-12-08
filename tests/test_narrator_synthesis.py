@@ -145,6 +145,33 @@ class ResearchJobTests(unittest.TestCase):
         self.assertEqual(events[-1]["audio_frames"], final["audio_frames"])
         self.assertEqual(final["job_id"], first["job_id"])
 
+    def test_stop_request_ends_run_at_next_segment_boundary(self):
+        self.assertGreaterEqual(self.plan["segment_count"], 3)
+        stop = self.root / "stop-request"
+
+        def render_then_stop(text, index):
+            stop.touch()  # operator pauses while segment 0 is being synthesized
+            return self.render(text, index)
+
+        with patch.dict("os.environ", {"FITBAUS_NARRATOR_STOP_FILE": str(stop)}):
+            first = self.run_job(render=render_then_stop)
+            self.assertEqual((first["generated_segments"], first["completed_segments"]), (1, 1))
+            self.assertEqual(first["state"], "paused")
+            self.assertTrue((self.directory(first) / "000000.json").is_file())
+            self.calls.clear()
+            idle = self.run_job()  # request still present: nothing new is synthesized
+            self.assertEqual((idle["generated_segments"], idle["completed_segments"]), (0, 1))
+            self.assertEqual(self.calls, [])
+            stop.unlink()
+            final = self.run_job()
+        self.assertEqual(final["job_id"], first["job_id"])
+        self.assertEqual(final["reused_segments"], 1)
+        self.assertEqual(final["state"], "research_complete")
+        for invalid in ("relative/stop", ""):
+            with patch.dict("os.environ", {"FITBAUS_NARRATOR_STOP_FILE": invalid}):
+                with self.assertRaises(SynthesisError):
+                    self.run_job()
+
     def test_progress_does_not_report_failed_marker(self):
         from transcriber.narrator_synthesis import atomic_bytes
         events = []

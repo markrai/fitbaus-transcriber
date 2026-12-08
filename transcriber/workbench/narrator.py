@@ -155,31 +155,37 @@ def assemble_audiobook(config, source, plan, result, epub_raw):
         raise SynthesisError("Invalid private audiobook directory")
     directory.mkdir(parents=True, exist_ok=True)
     titles, cover = epub_presentation(epub_raw, source)
-    chapters, seconds = assemble_checkpoint_program(
-        plan["segments"], lambda index: verified_audio(root, plan, result, index),
-        directory / "program.wav", titles)
-    title = source.get("title") or "Untitled"
-    author = source.get("author") or ""
-    atomic_bytes(directory / "chapters.ffmeta", ffmetadata(title, author, chapters))
-    cover_path = None
-    if cover is not None:
-        data, media = cover
-        cover_path = directory / ("cover.jpg" if media == "image/jpeg" else "cover.png")
-        atomic_bytes(cover_path, data)
-    m4b_path = directory / "book.m4b"
-    if m4b_path.is_symlink():
-        raise SynthesisError("Invalid audiobook output")
-    fd, temporary = tempfile.mkstemp(dir=directory, suffix=".m4b")
-    os.close(fd)
+    # The uncompressed program (~172 MB per audio hour) is only mastering input;
+    # it is rebuilt from verified checkpoints on every assembly, so never retain it.
+    program = directory / "program.wav"
     try:
-        candidate = Path(temporary)
-        mastering = master_m4b(require_ffmpeg(), directory / "program.wav", directory / "chapters.ffmeta",
-                               cover_path, title, author, candidate)
-        with candidate.open("rb") as stream:
-            digest, size = file_digest(stream)
-        os.replace(candidate, m4b_path)
+        chapters, seconds = assemble_checkpoint_program(
+            plan["segments"], lambda index: verified_audio(root, plan, result, index),
+            program, titles)
+        title = source.get("title") or "Untitled"
+        author = source.get("author") or ""
+        atomic_bytes(directory / "chapters.ffmeta", ffmetadata(title, author, chapters))
+        cover_path = None
+        if cover is not None:
+            data, media = cover
+            cover_path = directory / ("cover.jpg" if media == "image/jpeg" else "cover.png")
+            atomic_bytes(cover_path, data)
+        m4b_path = directory / "book.m4b"
+        if m4b_path.is_symlink():
+            raise SynthesisError("Invalid audiobook output")
+        fd, temporary = tempfile.mkstemp(dir=directory, suffix=".m4b")
+        os.close(fd)
+        try:
+            candidate = Path(temporary)
+            mastering = master_m4b(require_ffmpeg(), program, directory / "chapters.ffmeta",
+                                   cover_path, title, author, candidate)
+            with candidate.open("rb") as stream:
+                digest, size = file_digest(stream)
+            os.replace(candidate, m4b_path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
     finally:
-        Path(temporary).unlink(missing_ok=True)
+        program.unlink(missing_ok=True)
     book = seal({"schema": MASTERED_BOOK_SCHEMA, "job_id": result["job_id"],
                  "plan_sha256": plan["plan_sha256"], "title": title, "author": author,
                  "chapters": chapters, "seconds": seconds, "m4b_sha256": digest,
@@ -211,11 +217,19 @@ def wsl_path(config, path):
     return value
 
 
+STOP_REQUEST = "stop-request"
+
+
+def stop_request_path(config, plan):
+    return Path(config["work_dir"]) / "inputs" / plan["plan_sha256"] / STOP_REQUEST
+
+
 def command_for(config, directory, max_new=1, progress=False):
     prefix = ["wsl.exe", "--distribution", config["distribution"],
               "--cd", wsl_path(config, ROOT), "--exec"]
     if progress:
-        prefix += ["/usr/bin/env", "FITBAUS_NARRATOR_PROGRESS_MODEL=" + config["model_sha256"]]
+        prefix += ["/usr/bin/env", "FITBAUS_NARRATOR_PROGRESS_MODEL=" + config["model_sha256"],
+                   "FITBAUS_NARRATOR_STOP_FILE=" + wsl_path(config, directory) + "/" + STOP_REQUEST]
     prefix += [config["python"], "-B", "-m", "transcriber.narrator_breeze", "research-run"]
     for name in ("source", "review", "plan"):
         prefix += ["--" + name, wsl_path(config, directory / (name + ".json"))]
@@ -392,7 +406,7 @@ class NarratorWorkbench:
             state, error = self.state, self.error
             if audiobook is not None:
                 state = {"running": "Creating audiobook · GPU", "paused": "Audiobook paused",
-                         "pausing": "Pausing after current batch", "cancelling": "Cancelling after current batch",
+                         "pausing": "Pausing after current segment", "cancelling": "Cancelling after current segment",
                          "assembling": "Mastering audiobook", "ready": "Audiobook ready",
                          "failed": "Audiobook failed",
                          "cancelled": "Audiobook cancelled"}[audiobook["state"]]
@@ -518,12 +532,24 @@ class NarratorWorkbench:
                 self.book = None
                 raise NarratorUIError("Cannot start the local audiobook worker.", 500) from None
 
+    @staticmethod
+    def request_stop(book):
+        # Ask the running worker to stop at its next segment boundary. Without the
+        # marker (e.g. unwritable workspace) the stop still happens at the batch end.
+        path = stop_request_path(book["config"], book["plan"])
+        try:
+            if path.parent.is_dir() and not path.parent.is_symlink():
+                path.touch()
+        except OSError:
+            pass
+
     def pause(self):
         with self.lock:
             if self.book is None or self.book["state"] != "running" or self.book["paused"]:
                 raise NarratorUIError("No running audiobook to pause.", 409)
             self.book["paused"] = True
             self.book["state"] = "pausing"
+            self.request_stop(self.book)
 
     def resume(self):
         with self.lock:
@@ -539,6 +565,7 @@ class NarratorWorkbench:
                 raise NarratorUIError("No active audiobook to cancel.", 409)
             self.book["cancelled"] = True
             self.book["state"] = "cancelling"
+            self.request_stop(self.book)
             self.book["wake"].set()
 
     def observe_progress(self, book, event, baseline, generated_before):
@@ -606,6 +633,7 @@ class NarratorWorkbench:
                     book["wake"].wait()
                     continue
                 with self.lock:
+                    stop_request_path(config, plan).unlink(missing_ok=True)
                     previous = book["completed"]
                     generated_before = book.get("generated", 0)
                     book["batch_started"] = time.monotonic()
@@ -621,8 +649,11 @@ class NarratorWorkbench:
                     with self.lock:
                         book["active_seconds"] = book.get("active_seconds", 0) + time.monotonic() - book.pop("batch_started")
                 with self.lock:
+                    # A pause/cancel requested before the worker's first new segment
+                    # legitimately ends the invocation without progress.
+                    floor = previous if book["paused"] or book["cancelled"] else previous + 1
                     if (book["job_id"] is not None and report["job_id"] != book["job_id"]
-                            or not previous < report["completed_segments"] <= plan["segment_count"]
+                            or not floor <= report["completed_segments"] <= plan["segment_count"]
                             or report["segment_count"] != plan["segment_count"]
                             or (baseline is not None and (
                                 report["completed_segments"] != book["completed"]

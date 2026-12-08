@@ -246,6 +246,11 @@ def run_research_job(root, source, review, plan, *, profile_path, audio_path, te
             }).decode("ascii"), flush=True)
     if progress is not None and not callable(progress):
         raise SynthesisError("Invalid research progress observer")
+    stop_request = os.environ.get("FITBAUS_NARRATOR_STOP_FILE")
+    if stop_request is not None:
+        if not stop_request or "\x00" in stop_request or not Path(stop_request).is_absolute():
+            raise SynthesisError("Invalid research stop-request path")
+        stop_request = Path(stop_request)
     if max_new is not None and (type(max_new) is not int or max_new < 0):
         raise SynthesisError("Invalid segment budget")
     try:
@@ -299,6 +304,10 @@ def run_research_job(root, source, review, plan, *, profile_path, audio_path, te
                       "audio_frames": total_frames})
         for segment, audio, marker in pending:
             if max_new is not None and generated >= max_new:
+                break
+            # Operator pause/cancel: stop cleanly at the next segment boundary;
+            # every segment already generated remains a verified checkpoint.
+            if stop_request is not None and stop_request.exists():
                 break
             if total_bytes + MAX_AUDIO_BYTES > MAX_JOB_AUDIO_BYTES:
                 raise SynthesisError("Job audio storage limit reached")

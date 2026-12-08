@@ -249,6 +249,79 @@ class AudiobookWorkerTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertFalse(app.running)
 
+    def test_pause_stops_worker_at_segment_boundary_then_resumes(self):
+        import threading
+        import time as time_module
+        from transcriber.workbench.narrator import command_for, stop_request_path
+        app = NarratorWorkbench()
+        source = fixture()
+        app.source = source
+        app.epub_raw = b"epub"
+        with tempfile.TemporaryDirectory() as temporary:
+            config = {"work_dir": temporary, "distribution": "Ubuntu", "python": "/p", "model_sha256": "c" * 64,
+                      **{key: "/x" for key in ("profile", "reference_audio", "reference_text",
+                                               "breeze_checkout", "model")}}
+            stops = []
+
+            def fake_render(config_, src, review, plan, budget, progress):
+                stop = stop_request_path(config_, plan)
+                stops.append(stop.exists())
+                if len(stops) == 1:
+                    stop.parent.mkdir(parents=True)  # render_preview persists inputs here
+                    app.pause()
+                    self.assertTrue(stop.exists())  # worker is asked to stop after its current segment
+                    # Pause landed before the first new segment: zero progress is a clean stop.
+                    return None, {"job_id": "a" * 64, "completed_segments": 0,
+                                  "segment_count": plan["segment_count"]}
+                return None, {"job_id": "a" * 64, "completed_segments": plan["segment_count"],
+                              "segment_count": plan["segment_count"]}
+
+            with patch("transcriber.workbench.narrator.render_preview", side_effect=fake_render), \
+                 patch("transcriber.workbench.narrator.read_config", return_value=config), \
+                 patch("transcriber.workbench.narrator.save_project"), \
+                 patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
+                assemble.return_value = (None, {"book_id": "b" * 64, "title": "T", "seconds": 1.0,
+                                                "chapters": [{}], "m4b_bytes": 10, "job_id": "a" * 64})
+                with patch("transcriber.workbench.narrator.threading.Thread"):
+                    app.create(request(source, [0, 1]))
+                worker = threading.Thread(target=app.run_book)
+                worker.start()
+                deadline = time_module.monotonic() + 5
+                while app.book["state"] != "paused" and time_module.monotonic() < deadline:
+                    time_module.sleep(0.01)
+                self.assertEqual(app.book["state"], "paused")
+                self.assertIsNone(app.book["error"])
+                app.resume()
+                worker.join(5)
+            self.assertEqual(app.book["state"], "ready")
+            self.assertEqual(stops, [False, False])  # each invocation starts without a stale request
+            with patch("transcriber.workbench.narrator.wsl_path", side_effect=lambda c, p: "/mnt/" + Path(p).name):
+                command = command_for(config, Path(temporary) / "inputs" / "plan", 8, True)
+            self.assertIn("FITBAUS_NARRATOR_STOP_FILE=/mnt/plan/stop-request", command)
+            with patch("transcriber.workbench.narrator.wsl_path", side_effect=lambda c, p: "/mnt/" + Path(p).name):
+                self.assertFalse(any(arg.startswith("FITBAUS_NARRATOR_STOP_FILE=")
+                                     for arg in command_for(config, Path(temporary) / "inputs" / "plan", 1, False)))
+
+    def test_invocation_without_progress_still_fails_unless_stop_requested(self):
+        app = NarratorWorkbench()
+        source = fixture()
+        app.source = source
+        app.epub_raw = b"epub"
+
+        def stalled(config, src, review, plan, budget, progress):
+            return None, {"job_id": "a" * 64, "completed_segments": 0,
+                          "segment_count": plan["segment_count"]}
+
+        with patch("transcriber.workbench.narrator.render_preview", side_effect=stalled), \
+             patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
+             patch("transcriber.workbench.narrator.save_project"), \
+             patch("transcriber.workbench.narrator.threading.Thread"), \
+             patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
+            app.create(request(source, [0, 1]))
+            app.run_book()
+            assemble.assert_not_called()
+        self.assertEqual(app.book["state"], "failed")
+
     def test_cancel_during_final_invocation_prevents_assembly(self):
         app = NarratorWorkbench()
         app.source = fixture()
@@ -339,6 +412,40 @@ class AudiobookWorkerTests(unittest.TestCase):
             mastering["output_true_peak_dbtp"] = -2.0
             (directory / "book.json").write_bytes(canonical(seal(fields, "book_id")))
             self.assertEqual(list_books(config)["skipped"], 1)
+
+    def test_assembly_never_retains_uncompressed_program(self):
+        from transcriber.workbench import narrator
+        source = fixture()
+        _, plan = audiobook_plan(source, request(source, [0, 1]))
+        result = {"job_id": "a" * 64, "completed_segments": plan["segment_count"]}
+        seen = []
+
+        def fake_master(ffmpeg, wav, meta, cover, title, author, out):
+            seen.append(wav.stat().st_size)
+            out.write_bytes(b"m4b")
+            return {"gain_db": 0.0}
+
+        def failing_master(ffmpeg, wav, meta, cover, title, author, out):
+            self.assertTrue(wav.is_file())
+            raise narrator.SynthesisError("Mastered audiobook exceeded the true-peak ceiling")
+
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(narrator, "verified_audio", return_value=wav_bytes(tone(2400))), \
+                patch.object(narrator, "require_ffmpeg", return_value="ffmpeg"):
+            config = {"work_dir": temporary}
+            with patch.object(narrator, "master_m4b", side_effect=fake_master):
+                directory, book = narrator.assemble_audiobook(config, source, plan, result, b"not an epub")
+            self.assertGreater(seen[0], 2400 * 2 * plan["segment_count"])
+            self.assertEqual((directory / "book.m4b").read_bytes(), b"m4b")
+            self.assertEqual(book["m4b_sha256"], sha(b"m4b"))
+            self.assertFalse((directory / "program.wav").exists())
+            with patch.object(narrator, "master_m4b", side_effect=failing_master):
+                with self.assertRaises(narrator.SynthesisError):
+                    narrator.assemble_audiobook(config, source, plan, result, b"not an epub")
+            self.assertFalse((directory / "program.wav").exists())
+            self.assertEqual((directory / "book.m4b").read_bytes(), b"m4b")
+            self.assertEqual(sorted(path.name for path in directory.iterdir()),
+                             ["book.json", "book.m4b", "chapters.ffmeta"])
 
     def test_audiobook_serves_only_verified_bytes(self):
         app = NarratorWorkbench()
