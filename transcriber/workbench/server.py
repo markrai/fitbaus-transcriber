@@ -327,6 +327,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/narrator/status":
                 self.json(narrator.status())
+            elif self.path == "/api/narrator/library":
+                self.json(narrator.library())
             elif self.path.startswith("/api/narrator/section/"):
                 digest, index = self.path.removeprefix("/api/narrator/section/").split("/")
                 self.json(narrator.section(digest, int(index)))
