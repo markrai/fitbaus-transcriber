@@ -404,6 +404,55 @@ async function refreshLibrary() {
                     send.addEventListener("click", () => chooseDelivery(book));
                     row.append(send);
                 }
+                if (["transferred", "audio_only"].includes(book.delivery)) {
+                    const check = document.createElement("button");
+                    check.className = "secondary check-index";
+                    check.textContent = "Check Audiobookshelf";
+                    const note = document.createElement("small");
+                    note.setAttribute("role", "status");
+                    info.append(note);
+                    const link = document.createElement("a");
+                    link.className = "review-link";
+                    link.textContent = "Open in Audiobookshelf";
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                    link.hidden = true;
+                    check.addEventListener("click", async () => {
+                        if (check.dataset.checking === "true") return;
+                        check.dataset.checking = "true";
+                        check.disabled = true;
+                        link.hidden = true;
+                        link.removeAttribute("href");
+                        note.textContent = "Checking library index…";
+                        try {
+                            const result = await api("check-index", {method: "POST",
+                                headers: {"Content-Type": "application/json"},
+                                body: JSON.stringify({job_id: book.job_id, book_id: book.book_id})});
+                            note.textContent = ({
+                                indexed: "Audiobook and EPUB indexed in one item",
+                                indexed_audio_only: "Audiobook indexed (no EPUB delivered)",
+                                not_indexed: "Not found yet · wait for Audiobookshelf to scan",
+                                incomplete: "Item found · expected files not fully indexed",
+                                conflict: "Index identity conflict · inspect Audiobookshelf",
+                                configuration_mismatch: "Configured library folder does not match",
+                                not_configured: "Configure the Audiobookshelf library ID and container path",
+                                sign_in: "Sign in to Audiobookshelf in Transcriber first",
+                                unavailable: "Audiobookshelf unavailable or library access denied",
+                                inconclusive: "Index check inconclusive · retry"
+                            })[result.state] || "Index check unavailable";
+                            if (["indexed", "indexed_audio_only"].includes(result.state) && result.url) {
+                                link.href = result.url;
+                                link.hidden = false;
+                            }
+                        } catch (failure) {
+                            note.textContent = failure.message;
+                        } finally {
+                            delete check.dataset.checking;
+                            controls();
+                        }
+                    });
+                    row.append(check, link);
+                }
                 return row;
             }));
         }

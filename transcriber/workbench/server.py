@@ -532,7 +532,8 @@ class Handler(BaseHTTPRequestHandler):
         upload = self.path == "/api/narrator/upload"
         if not upload and self.path not in ("/api/narrator/start", "/api/narrator/create",
                                             "/api/narrator/pause", "/api/narrator/resume",
-                                            "/api/narrator/cancel", "/api/narrator/restore-project", "/api/narrator/deliver"):
+                                            "/api/narrator/cancel", "/api/narrator/restore-project", "/api/narrator/deliver",
+                                            "/api/narrator/check-index"):
             return self.json({"error": "Unknown Narrator route"}, 404)
         kind = "application/octet-stream" if upload else "application/json"
         if self.headers.get_content_type() != kind:
@@ -558,6 +559,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"accepted": True}, 202)
             elif self.path == "/api/narrator/deliver":
                 self.json(narrator.deliver(json.loads(raw)))
+            elif self.path == "/api/narrator/check-index":
+                with self.server.workbench.transcriber() as instance:
+                    self.json(narrator.check_index(instance.library, json.loads(raw)))
             elif self.path == "/api/narrator/restore-project":
                 self.json(narrator.restore_project(json.loads(raw)))
             elif self.path == "/api/narrator/pause":
@@ -569,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 narrator.cancel()
                 self.json({"cancelled": True})
-        except NarratorUIError as error:
+        except (NarratorUIError, LocalAuthError) as error:
             self.json({"error": str(error)}, error.status)
         except (ValueError, TypeError, RecursionError):
             self.json({"error": "Invalid Narrator request"}, 400)
