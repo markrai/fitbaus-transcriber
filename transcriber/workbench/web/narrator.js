@@ -191,7 +191,7 @@ function showBook(book) {
     $("book-progress").max = book.segment_count;
     $("book-progress").value = book.completed_segments;
     const stateText = {running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
-    $("book-status").textContent = stateText + (book.error ? " · " + book.error : "");
+    $("book-status").textContent = (book.delivery === "transferring" ? "Delivering audiobook" : stateText) + (book.error ? " · " + book.error : "");
     $("book-job-title").textContent = current?.title || "Audiobook";
     $("book-percent").textContent = Math.floor(100 * book.completed_segments / book.segment_count) + "%";
     $("elapsed").textContent = formatTime(book.elapsed_s);
