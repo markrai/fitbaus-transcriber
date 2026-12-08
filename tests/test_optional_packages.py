@@ -95,7 +95,7 @@ import sys
 from transcriber.workbench.server import load_static_assets
 assets = load_static_assets()
 assert set(assets) == {'/', '/app.js', '/style.css', '/review', '/review.js',
-                       '/narrator', '/narrator.js'}
+                       '/narrator', '/narrator.js', '/workbench.js'}
 assert all(raw for _, raw in assets.values())
 assert not any(name in sys.modules for name in
                ('numpy', 'ctranslate2', 'faster_whisper', 'huggingface_hub',

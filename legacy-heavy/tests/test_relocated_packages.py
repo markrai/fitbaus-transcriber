@@ -29,7 +29,23 @@ class RelocatedPackageTests(unittest.TestCase):
         from pathlib import Path
         import app
         root = Path(__file__).resolve().parents[2] / "transcriber" / "workbench" / "web"
-        for route, name in (("/", "index.html"), ("/app.js", "app.js"),
-                            ("/style.css", "style.css"), ("/review", "review.html"),
-                            ("/review.js", "review.js")):
-            self.assertEqual(app.load_static_assets()[route][1], (root / name).read_bytes())
+        assets = app.load_static_assets()
+        for route, name in (("/app.js", "app.js"), ("/style.css", "style.css"),
+                            ("/review", "review.html"), ("/review.js", "review.js"),
+                            ("/narrator.js", "narrator.js"), ("/workbench.js", "workbench.js")):
+            with self.subTest(route=route):
+                self.assertEqual(assets[route][1], (root / name).read_bytes())
+
+        template = (root / "workbench.html").read_text(encoding="utf-8")
+        template = template.replace("{{transcriber_panel}}",
+                                    (root / "transcriber-panel.html").read_text(encoding="utf-8"))
+        template = template.replace("{{narrator_panel}}",
+                                    (root / "narrator.html").read_text(encoding="utf-8"))
+        for route, active, inactive in (("/", "transcriber", "narrator"),
+                                        ("/narrator", "narrator", "transcriber")):
+            with self.subTest(route=route):
+                expected = template.replace("{{" + active + '_current}}', ' aria-current="page"')
+                expected = expected.replace("{{" + inactive + "_current}}", "")
+                expected = expected.replace("{{" + active + "_hidden}}", "")
+                expected = expected.replace("{{" + inactive + "_hidden}}", " hidden")
+                self.assertEqual(assets[route][1], expected.encode("utf-8"))
