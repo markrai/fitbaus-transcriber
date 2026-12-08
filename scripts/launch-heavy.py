@@ -27,14 +27,7 @@ def launch(argv=None, *, root=ROOT, env=None, entrypoint=None):
             return 1
         sys.path.insert(0, str(root))
         from transcriber.workbench.server import main
-        from transcriber.gpu_ownership import launch as launch_gpu
-
-        def entrypoint(arguments, *, default_work_dir):
-            if any(arg in ("-h", "--help") for arg in arguments):
-                return main(arguments, default_work_dir=default_work_dir)
-            if not any(arg == "--work-dir" or arg.startswith("--work-dir=") for arg in arguments):
-                arguments = [*arguments, "--work-dir", str(default_work_dir)]
-            return launch_gpu("heavy", arguments)
+        entrypoint = main
     if not any(arg in ("-h", "--help") for arg in argv):
         if not any(arg == "--work-dir" or arg.startswith("--work-dir=") for arg in argv):
             print(f"Workbench data: {work}", flush=True)

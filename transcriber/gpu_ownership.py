@@ -156,11 +156,14 @@ def supervise(role, command, *, root=None):
             release(directory, owner)
 
 
-def verify_worker(role):
-    token = os.environ.pop("FITBAUS_GPU_OWNER_TOKEN", None)
+def verify_worker_token(role, token):
     owner = read_owner(reservation_root() / RESERVATION)
-    if not token or owner is None or owner["role"] != role or not secrets.compare_digest(owner["token"], token):
+    if not isinstance(token, str) or not token or owner is None or owner["role"] != role or not secrets.compare_digest(owner["token"], token):
         raise GpuOwnershipError("GPU worker must be started by the FitBaus supervisor")
+
+
+def verify_worker(role):
+    verify_worker_token(role, os.environ.pop("FITBAUS_GPU_OWNER_TOKEN", None))
 
 
 def launch(role, arguments):
