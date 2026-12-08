@@ -54,3 +54,33 @@ Use a new output filename. OCRmyPDF is invoked in skip mode with the Tesseract e
 Extract the original and derivative independently with Poppler. Page count and extractor version must match; all existing nonempty page text must match exactly or the operation fails. Newly recognized text and still-empty pages are explicitly flagged. A scanned-only PDF must yield some text. The manifest retains the original source hash and records the derivative hash, size, OCRmyPDF/Tesseract versions, language and settings. The derivative is discarded on completion; its hash identifies that particular run, not a promise of byte-identical OCR reruns. Every result requires human review. Mixed text/image content on a single page, language pack revisions, OCR accuracy and complex reading order need separate qualification. No OCR accuracy claims, GPU speech generation or deployment are made.
 
 OCRmyPDF is an optional externally installed MPL-2.0 tool; no source or binaries are vendored. RapidOCR and other engines remain research candidates for N.1C.
+
+## N.1C independent extraction qualification
+
+Freeze manually transcribed ground truth before inspecting candidate extraction output. Use a representative private corpus of prose, multi-column pages, footnotes, STEM notation, tables and genuinely blank pages. Select all pages or an explicitly recorded sample. Compare candidates generated from the exact same source PDF or EPUB bytes; do not compare different editions or different PDF derivatives as if they were the source. Keep reference labels and source manifests outside the checkout.
+
+Reference JSON example (replace the illustrative hash, page locators and text with independently verified values):
+
+```json
+{
+  "schema": "fitbaus.narrator-extraction-reference/v1",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "source_format": "pdf",
+  "sections": [
+    {"index": 0, "locator": {"page": 1}, "category": "prose", "text": "Exact visible text in intended reading order."},
+    {"index": 1, "locator": {"page": 2}, "category": "blank", "text": ""}
+  ]
+}
+```
+
+Indices are zero-based and increasing; PDF page numbers are one-based. EPUB locators must include the actual spine index, member and linear flag as in the source manifest. Categories are prose, columns, footnotes, stem, tables, blank and other. Blank labels explicitly assert no expected text; do not use them for unreadable or unreviewed pages. Include nonempty ground truth in every reference. Labels cover complete selected sections, not arbitrary excerpts.
+
+```sh
+python -m transcriber.narrator_qualification /private/reference.json /private/native.source.json /private/ocr.source.json > /private/new-qualification.json
+```
+
+Use only candidates successfully generated from the same original source. A scanned-only PDF may have no admitted native manifest; do not fabricate one. Compare one or more valid OCR candidates instead and record native extraction failure separately. The scorer verifies source, locator, manifest and section identities and reports case- and punctuation-sensitive character and word edit distances/rates after collapsing whitespace. Rates are fractions, may exceed 1, and are null where there are no reference units. It also reports missing/extra word occurrences as multiset differences (not edit-operation classifications), same-bag word reorder, completely missing text and unexpected text on blank pages. Per-category and aggregate rates are micro-averaged by reference units; blank-page insertions count in aggregate edits. It does not expose extracted text or local filenames in the report. The reference hash binds the exact label set; candidate manifest hashes identify the evaluated extraction runs. Reports are sampled evidence, not proof of entire-book fidelity or automatic approval. Even full exact matching remains REVIEW_REQUIRED and synthesis_qualified false. No model choice or thresholds are inferred from synthetic tests.
+
+The scorer runs offline with the standard library, without OCR, GPU or server access. Limits: 128 labeled sections per reference, 16,000 characters per selected section, 500,000 characters per sampled text set, up to eight candidates. Use multiple independently frozen reference sets for larger corpora. Review source images alongside labels; score critical numbers, names, formulas and semantic order manually because edit rates alone do not guarantee narration quality.
+
+N.1C physical qualification remains pending: obtain real native and Tesseract candidates on Titan/WSL2, evaluate the same labeled corpus with optional RapidOCR in a separately qualified adapter, record dependency and language-pack revisions, runtime and failure cases. The current production OCR path remains Tesseract only.
