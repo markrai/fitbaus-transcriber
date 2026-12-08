@@ -245,3 +245,7 @@ Physical deployment checklist: inspect the existing VEGA Audiobookshelf volume a
 ### Automatic index observation
 
 After a newly completed automatic delivery, the open native Workbench checks the Audiobookshelf index using the existing authenticated Transcriber session. It waits until narration and delivery have ended, the browser is visible, and an authenticated session is available. There is at most one index request in flight per page, with an initial check and at most three retries after 5, 15 and 30 seconds for retryable results. Signing out clears displayed index links and invalidates outstanding observations. A new session or newly completed delivery gets a fresh bounded retry budget. No background service, administrator scan, credential persistence or additional GPU work is introduced. Older completed books and exhausted checks retain manual Check Audiobookshelf. The current book is not a durable verification queue across Workbench restarts. Physical index and playback qualification on VEGA remains required.
+
+### Deployment preflight
+
+See [Deploy Narrator to a private Audiobookshelf library](deployment/NARRATOR-ABS.md) for the operator runbook. Run `heavy.bat --check-delivery` before the first actual delivery. The command tests a disposable staging/promotion cycle without launching the application, contacting the publication server, or loading the GPU model. `LOCAL_PREFLIGHT_PASS` is not a claim of remote indexing or physical playback qualification.

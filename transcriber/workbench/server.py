@@ -689,9 +689,14 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
                         help="Absolute remote Compose directory (or FITBAUS_REMOTE_DIR)")
     parser.add_argument("--server-url", help="Direct publication origin (HTTPS or loopback tunnel)")
     parser.add_argument("--port", type=int, default=8780)
+    parser.add_argument("--check-delivery", action="store_true",
+                        help="Check private Narrator delivery configuration and run a disposable filesystem probe; do not launch Workbench")
     parser.add_argument("--work-dir", type=Path, default=default_work_dir,
                         required=default_work_dir is None)
     args = parser.parse_args(argv)
+    if args.check_delivery:
+        from .narrator_deployment import check_delivery
+        return check_delivery(args.abs_url)
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")
     try:
