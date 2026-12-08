@@ -12,8 +12,8 @@ from transcriber.narrator_synthesis import (
     checked_source, create_plan, is_digest, read_object, review_template, seal, sha,
 )
 from .audiobook import (
-    BITRATE, BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_program, cover_from_epub,
-    ffmetadata, mux_m4b, read_wav, sanitize_ascii,
+    BITRATE, BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
+    epub_presentation, ffmetadata, file_digest, mux_m4b,
 )
 from .coordinator import require_ffmpeg
 
@@ -71,12 +71,13 @@ def read_config():
         raise NarratorUIError("Configure the private Narrator JSON as described in docs/NARRATOR.md.") from None
 
 
-def source_summary(source):
+def source_summary(source, titles=None, has_cover=False):
     if source is None:
         return None
     return {"manifest_sha256": source["manifest_sha256"], "title": source["title"],
-            "author": source["author"], "word_count": source["word_count"],
+            "author": source["author"], "word_count": source["word_count"], "has_cover": has_cover,
             "sections": [{"index": r["index"], "word_count": r["word_count"],
+                          "title": (titles or {}).get(r["index"], "Section %d" % (r["index"] + 1)),
                           "eligible": bool(r["text"].strip()) and len(r["text"]) <= MAX_SECTION_CHARS}
                          for r in source["sections"]]}
 
@@ -145,23 +146,17 @@ def assemble_audiobook(config, source, plan, result, epub_raw):
     if (not is_digest(result.get("job_id")) or type(completed) is not int
             or completed != plan["segment_count"]):
         raise SynthesisError("Audiobook needs every planned segment")
-    grouped = []
-    for segment in plan["segments"]:
-        raw = verified_audio(root, plan, result, segment["index"])
-        if not grouped or grouped[-1][0] != segment["section_index"]:
-            grouped.append((segment["section_index"], []))
-        grouped[-1][1].append(raw)
-    sections = [[read_wav(raw) for raw in raws] for _, raws in grouped]
-    wav_bytes, chapters, seconds = assemble_program(sections)
     directory = root / "audiobooks" / result["job_id"]
     if directory.is_symlink() or directory.parent.is_symlink():
         raise SynthesisError("Invalid private audiobook directory")
     directory.mkdir(parents=True, exist_ok=True)
-    atomic_bytes(directory / "program.wav", wav_bytes)
-    title = sanitize_ascii(source.get("title"), 128)
-    author = sanitize_ascii(source.get("author"), 128)
+    titles, cover = epub_presentation(epub_raw, source)
+    chapters, seconds = assemble_checkpoint_program(
+        plan["segments"], lambda index: verified_audio(root, plan, result, index),
+        directory / "program.wav", titles)
+    title = source.get("title") or "Untitled"
+    author = source.get("author") or ""
     atomic_bytes(directory / "chapters.ffmeta", ffmetadata(title, author, chapters))
-    cover = cover_from_epub(epub_raw)
     cover_path = None
     if cover is not None:
         data, media = cover
@@ -170,10 +165,12 @@ def assemble_audiobook(config, source, plan, result, epub_raw):
     m4b_path = directory / "book.m4b"
     mux_m4b(require_ffmpeg(), directory / "program.wav", directory / "chapters.ffmeta",
             cover_path, title, author, m4b_path)
+    with m4b_path.open("rb") as stream:
+        digest, size = file_digest(stream)
     book = seal({"schema": BOOK_SCHEMA, "job_id": result["job_id"],
                  "plan_sha256": plan["plan_sha256"], "title": title, "author": author,
-                 "chapters": chapters, "seconds": seconds, "m4b_sha256": sha(m4b_path.read_bytes()),
-                 "m4b_bytes": m4b_path.stat().st_size, "peak_dbfs": PEAK_DBFS,
+                 "chapters": chapters, "seconds": seconds, "m4b_sha256": digest,
+                 "m4b_bytes": size, "peak_dbfs": PEAK_DBFS,
                  "chapter_pause_s": CHAPTER_PAUSE_S, "bitrate": BITRATE,
                  "research_only": True, "synthesis_qualified": False}, "book_id")
     atomic_bytes(directory / "book.json", canonical(book))
@@ -292,6 +289,8 @@ class NarratorWorkbench:
         self.lock = threading.Lock()
         self.source = None
         self.epub_raw = None
+        self.titles = {}
+        self.cover = None
         self.running = False
         self.result = None
         self.state = "idle"
@@ -311,9 +310,10 @@ class NarratorWorkbench:
                 total + 1, done + (1 if segment["index"] < completed else 0))
         words = {row["index"]: row["word_count"] for row in book["source"]["sections"]}
         sections = [{"index": index, "word_count": words.get(index, 0),
+                     "title": self.titles.get(index, "Section %d" % (index + 1)),
                      "completed_segments": done, "segment_count": total}
                     for index, (total, done) in sorted(counts.items())]
-        elapsed = round(time.monotonic() - book["started"], 1)
+        elapsed = round(book.get("ended", time.monotonic()) - book["started"], 1)
         eta = None
         if book["state"] == "running" and completed > 0:
             eta = round(elapsed / completed * (plan["segment_count"] - completed), 1)
@@ -344,11 +344,12 @@ class NarratorWorkbench:
             state, error = self.state, self.error
             if audiobook is not None:
                 state = {"running": "Creating audiobook · GPU", "paused": "Audiobook paused",
+                         "pausing": "Pausing after current batch", "cancelling": "Cancelling after current batch",
                          "assembling": "Assembling audiobook", "ready": "Audiobook ready",
                          "failed": "Audiobook failed",
                          "cancelled": "Audiobook cancelled"}[audiobook["state"]]
                 error = audiobook["error"]
-            return {"source": source_summary(self.source), "running": self.running,
+            return {"source": source_summary(self.source, self.titles, self.cover is not None), "running": self.running,
                     "state": state, "error": error,
                     "configuration_error": configuration, "preview": output,
                     "audiobook": audiobook}
@@ -368,11 +369,18 @@ class NarratorWorkbench:
                 raise NarratorUIError("EPUB extraction failed or exceeded the preview limits.") from None
             self.source = source
             self.epub_raw = raw
+            self.titles, self.cover = epub_presentation(raw, source)
             self.result = None
             self.state = "idle"
             self.error = None
             self.book = None
-            return source_summary(source)
+            return source_summary(source, self.titles, self.cover is not None)
+
+    def cover_image(self, digest):
+        with self.lock:
+            if self.source is None or digest != self.source["manifest_sha256"] or self.cover is None:
+                raise NarratorUIError("Cover unavailable.", 404)
+            return self.cover
 
     def section(self, digest, index):
         with self.lock:
@@ -463,7 +471,7 @@ class NarratorWorkbench:
             if self.book is None or self.book["state"] != "running" or self.book["paused"]:
                 raise NarratorUIError("No running audiobook to pause.", 409)
             self.book["paused"] = True
-            self.book["state"] = "paused"
+            self.book["state"] = "pausing"
 
     def resume(self):
         with self.lock:
@@ -475,9 +483,10 @@ class NarratorWorkbench:
 
     def cancel(self):
         with self.lock:
-            if self.book is None or self.book["state"] not in ("running", "paused"):
+            if self.book is None or self.book["state"] not in ("running", "paused", "pausing"):
                 raise NarratorUIError("No active audiobook to cancel.", 409)
             self.book["cancelled"] = True
+            self.book["state"] = "cancelling"
             self.book["wake"].set()
 
     def run_book(self):
@@ -485,30 +494,36 @@ class NarratorWorkbench:
             book = self.book
         config, source, review, plan = book["config"], book["source"], book["review"], book["plan"]
         try:
+            report = None
             while True:
                 with self.lock:
                     if book["cancelled"]:
                         book["state"] = "cancelled"
+                        finished = False
                         break
                     if book["paused"]:
                         book["state"] = "paused"
+                        wait = True
+                        book["wake"].clear()
+                    elif book["completed"] == plan["segment_count"]:
+                        book["state"] = "assembling"
+                        finished = True
+                        break
                     else:
                         book["state"] = "running"
-                    wake = book["wake"]
-                    wake.clear()
-                if book["paused"]:
-                    wake.wait(timeout=3600)
+                        wait = False
+                if wait:
+                    book["wake"].wait()
                     continue
                 _, report = render_preview(config, source, review, plan, AUDIOBOOK_BUDGET)
                 with self.lock:
+                    if (book["job_id"] is not None and report["job_id"] != book["job_id"]
+                            or not book["completed"] < report["completed_segments"] <= plan["segment_count"]
+                            or report["segment_count"] != plan["segment_count"]):
+                        raise SynthesisError("Audiobook checkpoint progress did not advance")
                     book["job_id"] = report["job_id"]
                     book["completed"] = report["completed_segments"]
-                    completed = book["completed"]
-                if completed >= plan["segment_count"]:
-                    break
-            with self.lock:
-                finished = book["state"] != "cancelled"
-                if finished:
+            if finished:
                     book["state"] = "assembling"
             if finished:
                 _, assembled = assemble_audiobook(config, source, plan, report, book["epub_raw"])
@@ -531,9 +546,10 @@ class NarratorWorkbench:
         finally:
             with self.lock:
                 if self.book is book:
+                    book["ended"] = time.monotonic()
                     self.running = False
 
-    def audiobook(self, job):
+    def open_audiobook(self, job):
         with self.lock:
             book = self.book
             if (book is None or book["assembled"] is None
@@ -549,9 +565,23 @@ class NarratorWorkbench:
                         or seal({k: v for k, v in stored.items() if k != "book_id"},
                                 "book_id") != stored):
                     raise SynthesisError("Audiobook metadata changed")
-                raw = (directory / "book.m4b").read_bytes()
-                if sha(raw) != stored["m4b_sha256"]:
-                    raise SynthesisError("Audiobook audio changed")
+                path = directory / "book.m4b"
+                if directory.parent.is_symlink() or path.is_symlink():
+                    raise SynthesisError("Invalid audiobook file")
+                stream = path.open("rb")
+                try:
+                    digest, size = file_digest(stream)
+                    if digest != stored["m4b_sha256"] or size != stored["m4b_bytes"]:
+                        raise SynthesisError("Audiobook audio changed")
+                    stream.seek(0)
+                except BaseException:
+                    stream.close()
+                    raise
             except (OSError, SynthesisError, ValueError):
                 raise NarratorUIError("Audiobook failed integrity verification.", 404) from None
-            return raw
+            return stream, size
+
+    def audiobook(self, job):
+        stream, _ = self.open_audiobook(job)
+        with stream:
+            return stream.read()

@@ -6,13 +6,20 @@ muxes a chaptered M4B with ffmpeg. No inference, no publication, no settings
 changes. Every input WAV is re-verified against its checkpoint marker.
 """
 
+import hashlib
 import io
+import os
+from pathlib import Path
+import tempfile
 import struct
 import subprocess
 import wave
 import zipfile
 import xml.etree.ElementTree as XML
 
+from transcriber.enrichment.epub_inventory import (
+    archive_members, read_xml, resolve_href, CONTAINER, OPF,
+)
 from transcriber.narrator_synthesis import MAX_AUDIO_BYTES, SAMPLE_RATE, SynthesisError
 
 
@@ -22,7 +29,7 @@ PEAK_DBFS = -3.0
 BITRATE = "64k"
 MAX_FFMPEG_BYTES = 4 * 1024 * 1024 * 1024
 MAX_COVER_BYTES = 16 * 1024 * 1024
-FFMPEG_TIMEOUT_S = 600
+FFMPEG_TIMEOUT_S = 3600
 
 
 def read_wav(raw):
@@ -87,15 +94,134 @@ def assemble_program(sections):
     return encode_wav(program), chapters, round(cursor, 3)
 
 
+def file_digest(stream):
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := stream.read(1024 * 1024):
+        size += len(chunk)
+        if size > MAX_FFMPEG_BYTES:
+            raise SynthesisError("Audiobook exceeds size limit")
+        digest.update(chunk)
+    return digest.hexdigest(), size
+
+
+def assemble_checkpoint_program(segments, load, destination, titles):
+    peak, total_frames = 0, 0
+    for segment in segments:
+        frames = read_wav(load(segment["index"]))
+        if not frames:
+            raise SynthesisError("Empty checkpoint audio")
+        peak = max(peak, max(abs(sample) for sample in frames))
+        total_frames += len(frames)
+    count = sum(a == 0 or segments[a - 1]["section_index"] != row["section_index"]
+                for a, row in enumerate(segments))
+    pause_frames = int(CHAPTER_PAUSE_S * SAMPLE_RATE)
+    if not peak or (total_frames + max(0, count - 1) * pause_frames) * 2 + 44 >= MAX_FFMPEG_BYTES:
+        raise SynthesisError("Silent or oversized audiobook program")
+    gain = min(1.0, 10.0 ** (PEAK_DBFS / 20.0) * 32768.0 / peak)
+    chapters, cursor, prior = [], 0, None
+    fd, name = tempfile.mkstemp(dir=destination.parent, suffix=".wav")
+    os.close(fd)
+    try:
+        with wave.open(name, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(SAMPLE_RATE)
+            for segment in segments:
+                index = segment["section_index"]
+                if prior != index:
+                    if chapters:
+                        chapters[-1]["end_s"] = round(cursor / SAMPLE_RATE, 3)
+                        audio.writeframesraw(b"\x00" * (2 * pause_frames))
+                        cursor += pause_frames
+                    chapters.append({"title": titles.get(index, "Section %d" % (index + 1)),
+                                     "start_s": round(cursor / SAMPLE_RATE, 3)})
+                    prior = index
+                frames = read_wav(load(segment["index"]))
+                if gain != 1.0:
+                    frames = [round(sample * gain) for sample in frames]
+                audio.writeframesraw(struct.pack("<%dh" % len(frames), *frames))
+                cursor += len(frames)
+            chapters[-1]["end_s"] = round(cursor / SAMPLE_RATE, 3)
+        os.replace(name, destination)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    return chapters, round(cursor / SAMPLE_RATE, 3)
+
+
+def epub_presentation(raw, source):
+    titles = {}
+    cover = None
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            members = archive_members(archive)
+            container = read_xml(archive, members, "META-INF/container.xml")
+            package = container.find(CONTAINER + "rootfiles/" + CONTAINER + "rootfile").get("full-path")
+            root = read_xml(archive, members, package)
+            items = root.findall(OPF + "manifest/" + OPF + "item")
+            paths = {row["locator"].get("member"): row["index"] for row in source["sections"]}
+            xhtml = "{http://www.w3.org/1999/xhtml}"
+            ncx = "{http://www.daisy.org/z3986/2005/ncx/}"
+            for item in items:
+                nav = "nav" in (item.get("properties") or "").split()
+                legacy = item.get("media-type") == "application/x-dtbncx+xml"
+                if not (nav or legacy):
+                    continue
+                path = resolve_href(package, item.get("href"))
+                try:
+                    tree = read_xml(archive, members, path, allow_html_doctype=nav)
+                    entries = []
+                    if nav:
+                        for node in tree.iter(xhtml + "nav"):
+                            if "toc" in (node.get("{http://www.idpf.org/2007/ops}type") or "").split():
+                                entries.extend((a.get("href"), a) for a in node.iter(xhtml + "a"))
+                    else:
+                        for point in tree.iter(ncx + "navPoint"):
+                            label, content = point.find(ncx + "navLabel"), point.find(ncx + "content")
+                            if label is not None and content is not None:
+                                entries.append((content.get("src"), label))
+                    for href, label in entries:
+                        if not href:
+                            continue
+                        try:
+                            target = resolve_href(path, href.split("#", 1)[0])
+                        except ValueError:
+                            continue
+                        title = " ".join("".join(label.itertext()).split())[:300]
+                        if target in paths and title:
+                            titles.setdefault(paths[target], title)
+                except ValueError:
+                    continue
+            for path, index in paths.items():
+                if index in titles or path not in members:
+                    continue
+                try:
+                    tree = read_xml(archive, members, path, allow_html_doctype=True)
+                    body = tree.find(xhtml + "body")
+                    heading = next((node for node in body.iter()
+                                    if node.tag in (xhtml + "h1", xhtml + "h2")), None) if body is not None else None
+                    if heading is not None:
+                        title = " ".join("".join(heading.itertext()).split())[:300]
+                        if title:
+                            titles[index] = title
+                except ValueError:
+                    continue
+            cover = cover_from_epub(raw)
+    except (ValueError, AttributeError, TypeError, OSError, zipfile.BadZipFile, RuntimeError, KeyError):
+        pass
+    return titles, cover
+
+
 def ffmetadata(title, author, chapters):
-    """Build an ffmetadata chapter file (ASCII only)."""
-    lines = [";FFMETADATA1", "title=" + title, "artist=" + (author or "")]
+    def escape(value):
+        return "".join("\\" + c if c in "\\=;#\n" else c for c in value)
+    lines = [";FFMETADATA1", "title=" + escape(title), "artist=" + escape(author or "")]
     for chapter in chapters:
         lines += ["[CHAPTER]", "TIMEBASE=1/1000",
                   "START=%d" % round(chapter["start_s"] * 1000),
                   "END=%d" % round(chapter["end_s"] * 1000),
-                  "title=" + chapter["title"]]
-    return ("\n".join(lines) + "\n").encode("ascii")
+                  "title=" + escape(chapter["title"])]
+    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def sanitize_ascii(value, limit):
@@ -137,16 +263,17 @@ def cover_from_epub(raw):
     """
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            names = set(archive.namelist())
-            container = archive.read("META-INF/container.xml")
-            opf_path = XML.fromstring(container).find(
+            members = archive_members(archive)
+            names = set(members)
+            container = read_xml(archive, members, "META-INF/container.xml")
+            opf_path = container.find(
                 ".//{urn:oasis:names:tc:opendocument:xmlns:container}rootfile")
             if opf_path is None:
                 return None
             opf_name = opf_path.get("full-path")
             if not opf_name or opf_name not in names:
                 return None
-            root = XML.fromstring(archive.read(opf_name))
+            root = read_xml(archive, members, opf_name)
             namespace = "{http://www.idpf.org/2007/opf}"
             manifest = {item.get("id"): item for item in root.findall(namespace + "manifest/" + namespace + "item")}
             cover_id = next((key for key, item in manifest.items()
@@ -165,8 +292,7 @@ def cover_from_epub(raw):
             if media not in ("image/jpeg", "image/png"):
                 return None
             href = item.get("href", "")
-            base = opf_name.rpartition("/")[0]
-            name = (base + "/" + href).replace("//", "/") if base else href
+            name = resolve_href(opf_name, href)
             if name not in names:
                 return None
             info = archive.getinfo(name)

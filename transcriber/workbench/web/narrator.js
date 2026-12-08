@@ -42,9 +42,10 @@ function controls() {
     $("book-license").disabled = busy || !chosen.length;
     $("book-create").disabled = busy || !configured || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked;
     const book = activeBook;
+    $("selection-count").textContent = chosen.length + " of " + selectable.length + " eligible chapters selected";
     $("book-pause").disabled = !book || book.state !== "running";
     $("book-resume").disabled = !book || book.state !== "paused";
-    $("book-cancel").disabled = !book || (book.state !== "running" && book.state !== "paused");
+    $("book-cancel").disabled = !book || !["running", "paused", "pausing"].includes(book.state);
 }
 
 function showSource(source) {
@@ -52,7 +53,9 @@ function showSource(source) {
     current = source;
     ++sectionVersion;
     sectionReady = false;
-    bookSelection = [];
+    bookSelection = source ? source.sections.filter(r => r.eligible).map(r => r.index) : [];
+    $("book-reviewed").checked = false;
+    $("book-license").checked = false;
     activeBook = null;
     bookAudioKey = "";
     $("book-audio").pause();
@@ -61,7 +64,14 @@ function showSource(source) {
     $("book-output").hidden = true;
     $("review").hidden = !source;
     $("audiobook").hidden = !source;
-    $("book").textContent = source ? [source.title || "Untitled ebook", source.author, source.word_count + " words", source.sections.length + " sections"].filter(Boolean).join(" · ") : "";
+    $("book-title").textContent = source ? source.title || "Untitled ebook" : "Choose an ebook";
+    $("book-author").textContent = source?.author || "";
+    $("book").textContent = source ? source.word_count.toLocaleString() + " words · " + source.sections.length + " sections" : "Select an EPUB to begin.";
+    $("book-art").hidden = !source;
+    $("cover").hidden = !source?.has_cover;
+    $("cover-fallback").hidden = Boolean(source?.has_cover);
+    if (source?.has_cover) $("cover").src = "/api/narrator/cover/" + source.manifest_sha256;
+    else $("cover").removeAttribute("src");
     $("sections").replaceChildren();
     $("reviewed").checked = false;
     $("license").checked = false;
@@ -71,7 +81,7 @@ function showSource(source) {
     placeholder.selected = true;
     $("sections").append(placeholder);
     for (const row of source.sections) {
-        const option = new Option("Section " + (row.index + 1) + " · " + row.word_count + " words" + (row.eligible ? "" : " · unavailable"), row.index);
+        const option = new Option(row.title + " · " + row.word_count + " words" + (row.eligible ? "" : " · unavailable"), row.index);
         option.disabled = !row.eligible;
         $("sections").append(option);
     }
@@ -100,10 +110,30 @@ function renderBookSections(force = false) {
             const index = Number(box.value);
             bookSelection = box.checked ? [...new Set([...bookSelection, index])].sort((a, b) => a - b)
                                         : bookSelection.filter(i => i !== index);
+            $("book-reviewed").checked = false;
             controls();
         });
-        label.append(box, document.createTextNode(" Section " + (row.index + 1) + " · " + row.word_count + " words" + (row.eligible ? "" : " · unavailable")));
-        $("book-sections").append(label);
+        const text = document.createElement("span");
+        text.textContent = row.title;
+        const meta = document.createElement("small");
+        meta.textContent = row.word_count.toLocaleString() + " words" + (row.eligible ? "" : " · unavailable");
+        text.append(meta);
+        label.append(box, text);
+        const line = document.createElement("div");
+        line.className = "narrator-chapter-row";
+        line.append(label);
+        const preview = document.createElement("button");
+        preview.type = "button";
+        preview.className = "secondary";
+        preview.textContent = "Review";
+        preview.disabled = box.disabled;
+        preview.addEventListener("click", () => {
+            $("review").open = true;
+            $("sections").value = String(row.index);
+            loadSection();
+        });
+        line.append(preview);
+        $("book-sections").append(line);
     }
 }
 
@@ -127,9 +157,23 @@ function showBook(book) {
     $("book-output").hidden = false;
     $("book-progress").max = book.segment_count;
     $("book-progress").value = book.completed_segments;
-    const stateText = {running: "Narrating", paused: "Paused", assembling: "Assembling M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
-    $("book-status").textContent = stateText + " · " + book.completed_segments + " of " + book.segment_count + " segments · elapsed " + formatTime(book.elapsed_s) + " · remaining " + formatTime(book.eta_s) + (book.error ? " · " + book.error : "");
-    $("book-chapters").textContent = book.sections.map(s => "Section " + (s.index + 1) + ": " + s.completed_segments + " of " + s.segment_count + " segments · " + s.word_count + " words").join("\n");
+    const stateText = {running: "Narrating", pausing: "Pausing after current batch", paused: "Paused", cancelling: "Cancelling after current batch", assembling: "Assembling M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
+    $("book-status").textContent = stateText + (book.error ? " · " + book.error : "");
+    $("book-job-title").textContent = current?.title || "Audiobook";
+    $("book-percent").textContent = Math.floor(100 * book.completed_segments / book.segment_count) + "%";
+    $("elapsed").textContent = formatTime(book.elapsed_s);
+    $("remaining").textContent = formatTime(book.eta_s);
+    $("completed").textContent = book.sections.filter(s => s.completed_segments === s.segment_count).length + " / " + book.sections.length;
+    $("book-chapters").replaceChildren(...book.sections.map(s => {
+        const row = document.createElement("div");
+        const name = document.createElement("span");
+        const status = document.createElement("small");
+        name.textContent = s.title;
+        status.textContent = s.completed_segments === s.segment_count ? "Complete" : s.completed_segments ? Math.floor(100 * s.completed_segments / s.segment_count) + "%" : "Queued";
+        row.append(name, status);
+        return row;
+    }));
+    $("book-finished").hidden = !book.book;
     if (book.book) {
         const key = book.book.book_id;
         if (key !== bookAudioKey) {
@@ -138,7 +182,7 @@ function showBook(book) {
             $("book-audio").src = "/api/narrator/audiobook/" + book.job_id;
         }
         $("book-download").href = "/api/narrator/audiobook/" + book.job_id;
-        $("book-download").download = "audiobook.m4b";
+        $("book-download").download = (book.book.title || "Audiobook").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120) + ".m4b";
     } else if (bookAudioKey) {
         bookAudioKey = "";
         $("book-audio").pause();
@@ -200,7 +244,7 @@ function showPreview(preview) {
     const priorIndex = activePreview?.job_id === preview.job_id ? Number($("play-segment").value) : 0;
     activePreview = preview;
     $("play-segment").replaceChildren(...preview.segments.map(s => new Option("Segment " + (s.index + 1), s.index)));
-    $("progress").textContent = "Section " + (preview.section + 1) + " · " + preview.completed_segments + " of " + preview.segment_count + " segments generated";
+    $("progress").textContent = (current?.sections.find(s => s.index === preview.section)?.title || "Chapter") + " · " + preview.completed_segments + " of " + preview.segment_count + " clips";
     $("preview-progress").max = preview.segment_count;
     $("preview-progress").value = preview.completed_segments;
     $("output").hidden = false;
@@ -246,11 +290,11 @@ async function refresh() {
     }
 }
 
-$("ebook").addEventListener("change", controls);
+$("ebook").addEventListener("change", () => { controls(); uploadEbook(); });
 $("sections").addEventListener("change", loadSection);
 $("reviewed").addEventListener("change", controls);
 $("license").addEventListener("change", controls);
-$("prepare").addEventListener("click", async () => {
+async function uploadEbook() {
     const file = $("ebook").files[0];
     if (!file) return;
     if (!file.name.toLowerCase().endsWith(".epub") || file.size > 64 * 1024 * 1024 || !file.size) {
@@ -265,21 +309,26 @@ $("prepare").addEventListener("click", async () => {
     try {
         showSource(await api("upload", {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file}));
         $("ebook").value = "";
+        $("prepare").hidden = true;
     } catch (failure) {
+        $("prepare").hidden = false;
         error(failure.message);
     } finally {
         uploading = false;
         await refresh();
     }
-});
+}
+$("prepare").addEventListener("click", uploadEbook);
 $("book-all").addEventListener("click", () => {
     if (!current || working || uploading) return;
     bookSelection = current.sections.filter(r => r.eligible).map(r => r.index);
+    $("book-reviewed").checked = false;
     renderBookSections();
     controls();
 });
 $("book-none").addEventListener("click", () => {
     bookSelection = [];
+    $("book-reviewed").checked = false;
     renderBookSections();
     controls();
 });
