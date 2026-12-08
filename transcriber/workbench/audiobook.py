@@ -8,6 +8,9 @@ changes. Every input WAV is re-verified against its checkpoint marker.
 
 import hashlib
 import io
+import json
+import math
+import re
 import os
 from pathlib import Path
 import tempfile
@@ -24,6 +27,12 @@ from transcriber.narrator_synthesis import MAX_AUDIO_BYTES, SAMPLE_RATE, Synthes
 
 
 BOOK_SCHEMA = "fitbaus.narrator-audiobook/v1"
+MASTERED_BOOK_SCHEMA = "fitbaus.narrator-audiobook/v2"
+LOUDNESS_TARGET = -19.0
+TRUE_PEAK_LIMIT = -3.0
+ENCODER_HEADROOM = 1.0
+MAX_GAIN_DB = 12.0
+MASTERING_POLICY = "linear-integrated-loudness-v1"
 CHAPTER_PAUSE_S = 1.0
 PEAK_DBFS = -3.0
 BITRATE = "64k"
@@ -229,13 +238,50 @@ def sanitize_ascii(value, limit):
     return text.strip()[:limit] or "Untitled"
 
 
-def mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path):
+def measure_loudness(ffmpeg, path):
+    command = [ffmpeg, "-nostdin", "-hide_banner", "-nostats", "-loglevel", "info",
+               "-i", str(path), "-map", "0:a:0", "-vn", "-sn", "-dn",
+               "-af", "loudnorm=I=-19:TP=-3:LRA=11:print_format=json", "-f", "null", "-"]
+    try:
+        completed = subprocess.run(command, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                   timeout=FFMPEG_TIMEOUT_S, check=False)
+        if completed.returncode:
+            raise SynthesisError("Audiobook loudness measurement failed")
+        matches = re.findall(rb'\{\s*"input_i"\s*:[^{}]{1,4096}\}', completed.stderr)
+        if len(matches) != 1:
+            raise SynthesisError("Missing or ambiguous loudness measurement")
+        value = json.loads(matches[0])
+        integrated, peak = float(value["input_i"]), float(value["input_tp"])
+        if not math.isfinite(peak) or not -150 <= peak <= 20:
+            raise SynthesisError("Invalid measured true peak")
+        if integrated == -math.inf:
+            integrated = None
+        elif not math.isfinite(integrated) or not -100 <= integrated <= 20:
+            raise SynthesisError("Invalid integrated loudness")
+        return integrated, peak
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as error:
+        if isinstance(error, SynthesisError):
+            raise
+        raise SynthesisError("Audiobook loudness analysis failed") from None
+
+
+def mastering_gain(integrated, peak):
+    desired = 0.0 if integrated is None else min(MAX_GAIN_DB, LOUDNESS_TARGET - integrated)
+    return round(min(desired, TRUE_PEAK_LIMIT - ENCODER_HEADROOM - peak), 2)
+
+
+def mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, *, gain_db=0.0):
     """Mux one AAC M4B with chapters, title/author, and optional cover art."""
     command = [ffmpeg, "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
                "-i", str(wav_path), "-i", str(meta_path)]
     if cover_path is not None:
         command += ["-i", str(cover_path)]
     command += ["-map", "0:a", "-c:a", "aac", "-b:a", BITRATE, "-ac", "1", "-ar", "24000"]
+    if not math.isfinite(gain_db) or not -150 <= gain_db <= MAX_GAIN_DB:
+        raise SynthesisError("Invalid mastering gain")
+    if gain_db:
+        command += ["-af", "volume=%.2fdB" % gain_db]
     if cover_path is not None:
         command += ["-map", "2:v", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
     command += ["-map_metadata", "1", "-movflags", "+faststart",
@@ -252,6 +298,38 @@ def mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path):
     if m4b_path.stat().st_size > MAX_FFMPEG_BYTES:
         raise SynthesisError("Assembled audiobook exceeds size limit")
     return m4b_path
+
+
+def master_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path):
+    integrated, peak = measure_loudness(ffmpeg, wav_path)
+    gain = mastering_gain(integrated, peak)
+    for attempt in range(2):
+        mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, gain_db=gain)
+        output_i, output_peak = measure_loudness(ffmpeg, m4b_path)
+        if output_peak <= TRUE_PEAK_LIMIT:
+            return {"policy": MASTERING_POLICY, "target_lufs": LOUDNESS_TARGET,
+                    "true_peak_limit_dbtp": TRUE_PEAK_LIMIT,
+                    "input_lufs": integrated, "input_true_peak_dbtp": peak,
+                    "gain_db": gain, "output_lufs": output_i,
+                    "output_true_peak_dbtp": output_peak}
+        gain = round(gain - (output_peak - TRUE_PEAK_LIMIT) - 0.5, 2)
+    raise SynthesisError("Mastered audiobook exceeded the true-peak ceiling")
+
+
+def valid_mastering(record):
+    keys = {"policy", "target_lufs", "true_peak_limit_dbtp", "input_lufs",
+            "input_true_peak_dbtp", "gain_db", "output_lufs", "output_true_peak_dbtp"}
+    def number(value, low, high):
+        return type(value) in (int, float) and low <= value <= high
+    return (isinstance(record, dict) and set(record) == keys
+            and record["policy"] == MASTERING_POLICY
+            and record["target_lufs"] == LOUDNESS_TARGET
+            and record["true_peak_limit_dbtp"] == TRUE_PEAK_LIMIT
+            and all(record[key] is None or number(record[key], -100, 20)
+                    for key in ("input_lufs", "output_lufs"))
+            and number(record["input_true_peak_dbtp"], -150, 20)
+            and number(record["output_true_peak_dbtp"], -150, TRUE_PEAK_LIMIT)
+            and number(record["gain_db"], -150, MAX_GAIN_DB))
 
 
 def cover_from_epub(raw):
