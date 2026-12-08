@@ -1,5 +1,6 @@
 import io
 import json
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,7 +10,7 @@ import wave
 from transcriber.narrator_source import manifest, section
 from transcriber.narrator_synthesis import canonical, checkpoint, seal
 from transcriber.workbench.narrator import (
-    NarratorUIError, NarratorWorkbench, preview_plan, verified_audio,
+    NarratorUIError, NarratorWorkbench, preview_plan, run_command, verified_audio,
 )
 from transcriber.workbench.server import load_static_assets
 
@@ -97,6 +98,28 @@ class NarratorWorkbenchTests(unittest.TestCase):
             marker.write_text(json.dumps({"bad": True}), encoding="utf-8")
             with self.assertRaises(NarratorUIError):
                 app.audio(job["job_id"], 0)
+
+    def test_progress_pipe_and_final_report(self):
+        event = {"completed_segments": 1}
+        report = {"job_id": "a" * 64}
+        code = ("import sys; print('FITBAUS_NARRATOR_PROGRESS ' + " + repr(json.dumps(event))
+                + ", flush=True); print('x' * 70000, flush=True); print(" + repr(json.dumps(report)) + ")")
+        seen = []
+        self.assertEqual(run_command([sys.executable, "-c", code], seen.append), report)
+        self.assertEqual(seen, [event])
+
+    def test_progress_observer_failure_waits_for_worker_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "finished"
+            code = ("from pathlib import Path; print('FITBAUS_NARRATOR_PROGRESS {}', flush=True); "
+                    "Path(" + repr(str(path)) + ").write_text('finished')")
+
+            def reject(event):
+                raise ValueError("bad event")
+
+            with self.assertRaises(ValueError):
+                run_command([sys.executable, "-c", code], reject)
+            self.assertEqual(path.read_text(), "finished")
 
     def test_native_assets_include_narrator(self):
         assets = load_static_assets()
