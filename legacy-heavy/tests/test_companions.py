@@ -1,4 +1,5 @@
 import copy
+from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -52,7 +53,8 @@ class CompanionTests(unittest.TestCase):
     def test_companion_http_errors_are_specific_and_redacted(self):
         handler = object.__new__(Handler)
         handler.path = "/api/companions/book"
-        handler.server = SimpleNamespace(workbench=SimpleNamespace())
+        instance = SimpleNamespace()
+        handler.server = SimpleNamespace(workbench=SimpleNamespace(transcriber=lambda: nullcontext(instance)))
         with patch.object(handler, "valid_host", return_value=True), patch.object(handler, "json") as send:
             for error, status, expected in (
                     (SourceError("unauthorized"), 502, "Audiobookshelf: unauthorized"),
@@ -60,7 +62,7 @@ class CompanionTests(unittest.TestCase):
                      "Invalid companion identity or metadata"),
                     (RuntimeError("private credentials"), 500,
                      "Unexpected companion discovery failure (RuntimeError)")):
-                with patch.object(handler.server.workbench, "companions", create=True, side_effect=error):
+                with patch.object(instance, "companions", create=True, side_effect=error):
                     handler.do_GET()
                 send.assert_called_with({"error": expected}, status)
 

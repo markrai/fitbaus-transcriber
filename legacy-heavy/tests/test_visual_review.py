@@ -1,4 +1,5 @@
 import hashlib
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import tempfile
@@ -132,9 +133,10 @@ class VisualReviewTests(unittest.TestCase):
         with WorkbenchHTTPServer(("127.0.0.1", 0), Handler) as server, patch("app.GpuEngine"):
             server.host = "127.0.0.1:" + str(server.server_port)
             server.static_assets = load_static_assets()
-            server.workbench = Workbench(Library("https://example.test/audiobookshelf", "home", "token"),
-                                         None, PROFILE, self.root)
-            server.workbench.catalog["book"] = {"title": "Test Book"}
+            instance = Workbench(Library("https://example.test/audiobookshelf", "home", "token"),
+                                 None, PROFILE, self.root)
+            server.workbench = SimpleNamespace(transcriber=lambda: nullcontext(instance))
+            instance.catalog["book"] = {"title": "Test Book"}
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             base = "http://" + server.host
@@ -155,20 +157,20 @@ class VisualReviewTests(unittest.TestCase):
                 failure.exception.close()
                 with patch("app.stage_retained_delivery", return_value={"state": "staged"}) as transfer:
                     self.assertEqual(post("stage", {"artifact_id": self.artifact_id}), {"state": "staged"})
-                    transfer.assert_called_once_with(self.root, server.workbench.library, None, PROFILE, self.artifact_id)
-                    server.workbench.running = True
+                    transfer.assert_called_once_with(self.root, instance.library, None, PROFILE, self.artifact_id)
+                    instance.running = True
                     with self.assertRaises(HTTPError) as failure:
                         post("stage", {"artifact_id": self.artifact_id})
                     self.assertEqual(failure.exception.code, 409)
                     failure.exception.close()
-                    server.workbench.running = False
+                    instance.running = False
                 result = post("open", {"artifact_id": self.artifact_id})
                 self.assertEqual(result["title"], "Test Book")
                 self.assertEqual(result["book_url"], "https://example.test/audiobookshelf/item/book")
                 self.assertEqual(result["file_id"], "42")
                 self.assertNotIn("source_id", result)
                 self.assertNotIn("token", json.dumps(result))
-                server.workbench.library = Library("https://other.test", "other", "token")
+                instance.library = Library("https://other.test", "other", "token")
                 other = post("open", {"artifact_id": self.artifact_id})
                 self.assertIsNone(other["book_url"])
                 self.assertIsNone(other["title"])

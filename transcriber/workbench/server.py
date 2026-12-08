@@ -10,7 +10,7 @@ import webbrowser
 
 from contextlib import contextmanager
 
-from .abs_auth import LocalLibrary, LocalAuthError, validated_credentials
+from .abs_auth import authenticate, getpass, LocalLibrary, LocalAuthError, validated_credentials
 from transcriber.audiobookshelf import SourceConfig
 from .gpu_batch import BatchGpuEngine as GpuEngine, GpuBatchError
 from transcriber.gpu_ownership import GpuOwnershipError
