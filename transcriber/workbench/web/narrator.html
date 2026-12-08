@@ -6,6 +6,7 @@
 <div class="narrator-metrics"><div><small>Elapsed</small><strong id="elapsed">—</strong></div><div><small>Remaining</small><strong id="remaining">—</strong></div><div><small>Chapters complete</small><strong id="completed">—</strong></div><div><small>Audio created</small><strong id="audio-created">—</strong></div></div>
 <div id="book-chapters" class="narrator-chapter-progress"></div>
 <div class="actions"><div class="narrator-playback"><button id="book-pause" class="secondary">Pause</button><button id="book-resume" class="secondary">Resume</button><button id="book-cancel" class="secondary">Cancel</button></div><span class="muted">Completed checkpoints are retained.</span></div>
+<p id="book-delivery-state" role="status" hidden></p>
 <div id="book-finished" hidden><audio id="book-audio" controls preload="none"></audio><p><a class="review-link" id="book-download" href="">Download M4B</a></p></div>
 </section>
 <section class="narrator-book-card">
@@ -31,6 +32,8 @@
 <dl><div><dt>Format</dt><dd>M4B · chaptered</dd></div><div><dt>Compute</dt><dd>Local GPU · WSL2</dd></div></dl>
 <label class="enrichment-option"><input type="checkbox" id="book-reviewed"> I reviewed the selected chapters and approve omitting all others.</label>
 <label class="enrichment-option"><input type="checkbox" id="book-license"> I accept the <a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noopener noreferrer">research/non-commercial terms</a>.</label>
+<label id="book-deliver-option" class="enrichment-option" hidden><input type="checkbox" id="book-deliver"> Automatically send this audiobook and the complete source EPUB to my configured private, non-commercial Audiobookshelf research library. I have the rights to transfer both files.</label>
+<p id="book-deliver-note" class="muted" hidden>Delivery uses the configured private folder. Audiobookshelf must index it separately.</p>
 <button id="book-create" disabled>Create audiobook</button>
 <p class="muted">One click narrates the selected chapters in reading order. Existing matching checkpoints are reused.</p>
 </section>
@@ -48,7 +51,7 @@
 <div id="delivery-panel" hidden>
 <h3>Send to Audiobookshelf</h3>
 <p id="delivery-title"></p>
-<label class="enrichment-option"><input id="delivery-approval" type="checkbox"> I confirm this is a private, non-commercial research library restricted to authorized users, and I have the rights to transfer this audiobook.</label>
+<label class="enrichment-option"><input id="delivery-approval" type="checkbox"> I confirm this is a private, non-commercial research library restricted to authorized users, and I have the rights to transfer this audiobook and the original EPUB if included in the previously authorized delivery.</label>
 <div class="actions"><button id="delivery-confirm" disabled>Send M4B</button><button class="secondary" id="delivery-cancel">Cancel</button></div>
 </div>
 <p id="delivery-status" role="status"></p>

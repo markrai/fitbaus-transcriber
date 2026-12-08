@@ -18,7 +18,8 @@ from .audiobook import (
 )
 from .coordinator import require_ffmpeg
 from .audiobook_library import list_books, open_verified
-from .audiobook_delivery import delivery_root, publish_file
+from .audiobook_delivery import (delivery_root, publish_file, destination_identity, delivery_receipt,
+                                 delivery_summary, deliver_project)
 from .audiobook_projects import list_projects, read_project, save_project
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -382,7 +383,7 @@ class NarratorWorkbench:
                   "error": book["error"], "completed_segments": completed,
                   "segment_count": plan["segment_count"], "sections": sections,
                   "elapsed_s": elapsed, "eta_s": eta, "audio_seconds": round(book.get("audio_frames", 0) / 24000, 1),
-                  "book": book["assembled"]}
+                  "book": book["assembled"], "delivery": book.get("delivery", "local")}
         return output
 
     def status(self):
@@ -414,6 +415,7 @@ class NarratorWorkbench:
             return {"source": source_summary(self.source, self.titles, self.cover is not None), "running": self.running,
                     "state": state, "error": error,
                     "configuration_error": configuration, "preview": output,
+                    "automatic_delivery_configured": destination_identity() is not None,
                     "audiobook": audiobook}
 
     def prepare(self, raw):
@@ -506,14 +508,22 @@ class NarratorWorkbench:
         with self.lock:
             if self.running:
                 raise NarratorUIError("A Narrator job is already running.", 409)
+            if not isinstance(request, dict):
+                raise NarratorUIError("Invalid audiobook request.")
+            automatic = request.get("deliver_to_abs", False)
+            if type(automatic) is not bool:
+                raise NarratorUIError("Invalid automatic delivery approval.")
+            destination = destination_identity() if automatic else None
+            if automatic and destination is None:
+                raise NarratorUIError("Configure the private Audiobookshelf destination first.")
             try:
-                review, plan = audiobook_plan(self.source, request)
+                review, plan = audiobook_plan(self.source, {k: v for k, v in request.items() if k != "deliver_to_abs"})
             except SynthesisError:
                 raise NarratorUIError("The selected sections could not form a valid audiobook plan.") from None
             config = read_config()
             source, epub_raw = self.source, self.epub_raw
             try:
-                save_project(config, source, plan, epub_raw)
+                project = save_project(config, source, plan, epub_raw)
             except (OSError, SynthesisError, ValueError):
                 raise NarratorUIError("Cannot save the private audiobook project.") from None
             self.running = True
@@ -523,7 +533,9 @@ class NarratorWorkbench:
                          "review": review, "plan": plan, "job_id": None, "completed": 0,
                          "state": "running", "error": None, "started": time.monotonic(),
                          "assembled": None, "paused": False, "cancelled": False,
-                         "wake": threading.Event()}
+                         "wake": threading.Event(), "delivery": "pending" if automatic else "local",
+                         "delivery_destination": destination,
+                         "delivery_project": project["project_id"] if automatic else None}
             worker = threading.Thread(target=self.run_book, daemon=False)
             try:
                 worker.start()
@@ -680,6 +692,20 @@ class NarratorWorkbench:
                         "chapters": len(assembled["chapters"]),
                         "m4b_bytes": assembled["m4b_bytes"], "mastering": assembled.get("mastering")}
                     book["record"] = assembled
+                    automatic = book.get("delivery_destination")
+                    if automatic:
+                        book["delivery"] = "transferring"
+                if automatic:
+                    try:
+                        with self.delivery_lock:
+                            result = deliver_project(config, assembled["job_id"], assembled["book_id"],
+                                                     book["delivery_project"], automatic)
+                        delivery = "transferred" if result["bundle"] else "audio_only"
+                    except Exception:
+                        delivery = "failed"
+                    with self.lock:
+                        book["delivery"] = delivery
+                with self.lock:
                     book["state"] = "ready"
         except NarratorUIError as failure:
             with self.lock:
@@ -738,6 +764,8 @@ class NarratorWorkbench:
             exclude = self.book.get("job_id") if self.running and self.book else None
         try:
             result = list_books(config, exclude)
+            for item in result["books"]:
+                item["delivery"] = delivery_summary(config, item["job_id"], item["book_id"])
             try:
                 delivery_root(config)
                 result["delivery_available"] = True
@@ -760,6 +788,10 @@ class NarratorWorkbench:
                     raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
                 config = read_config()
                 try:
+                    receipt = delivery_receipt(config, request["job_id"], request["book_id"])
+                    if receipt is not None:
+                        return deliver_project(config, request["job_id"], request["book_id"],
+                                               receipt["project_id"], receipt["destination_id"])
                     return publish_file(config, request["job_id"], request["book_id"])
                 except SynthesisError as error:
                     raise NarratorUIError(str(error)) from None

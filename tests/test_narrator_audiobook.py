@@ -221,6 +221,35 @@ class AudiobookWorkerTests(unittest.TestCase):
             with self.assertRaises(NarratorUIError):
                 app.cancel()
 
+    def test_automatic_delivery_failure_keeps_mastered_book_ready(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                app = NarratorWorkbench()
+                app.source = fixture()
+                app.epub_raw = b"epub"
+                total = audiobook_plan(app.source, request(app.source, [0, 1]))[1]["segment_count"]
+                report = {"job_id": "a" * 64, "completed_segments": total, "segment_count": total}
+                assembled = {"book_id": "b" * 64, "title": "T", "seconds": 1.0,
+                             "chapters": [{"t": 1}], "m4b_bytes": 10, "job_id": "a" * 64}
+                with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
+                     patch("transcriber.workbench.narrator.save_project", return_value={"project_id": "c" * 64}), \
+                     patch("transcriber.workbench.narrator.destination_identity", return_value="d" * 64), \
+                     patch("transcriber.workbench.narrator.threading.Thread"), \
+                     patch("transcriber.workbench.narrator.render_preview", return_value=(None, report)), \
+                     patch("transcriber.workbench.narrator.assemble_audiobook", return_value=(None, assembled)), \
+                     patch("transcriber.workbench.narrator.deliver_project") as deliver:
+                    if fail:
+                        deliver.side_effect = OSError("share unavailable")
+                    else:
+                        deliver.return_value = {"bundle": True}
+                    app.create({**request(app.source, [0, 1]), "deliver_to_abs": True})
+                    app.run_book()
+                    deliver.assert_called_once_with({"work_dir": "w"}, "a" * 64, "b" * 64, "c" * 64, "d" * 64)
+                self.assertEqual(app.book["state"], "ready")
+                self.assertEqual(app.book["delivery"], "failed" if fail else "transferred")
+                self.assertIsNone(app.book["error"])
+                self.assertFalse(app.running)
+
     def test_cancel_between_invocations_keeps_checkpoints(self):
         app = NarratorWorkbench()
         source = fixture()
