@@ -2,6 +2,11 @@ const $ = id => document.getElementById(id);
 const hosted = location.pathname === "/workbench/";
 const endpoint = path => hosted ? "/workbench" + path : path;
 let books = [];
+let localAuth = null;
+let authBusy = false;
+let authEpoch = 0;
+let catalogLoading = false;
+let catalogReady = false;
 let bookIndex = new Map();
 let selected = new Set();
 let running = false;
@@ -57,10 +62,10 @@ function lookupCompanions(id) {
 }
 
 async function scanVisibleBooks() {
-    if (visibleWorker || running) return;
+    if (visibleWorker || running || (!hosted && localAuth?.state !== "connected")) return;
     visibleWorker = true;
     try {
-        while (!running) {
+        while (!running && (hosted || localAuth?.state === "connected")) {
             if (hosted) {
                 const cover = [...visibleBooks].map(id => renderedCovers.get(id)).find(image => image?.dataset.url);
                 if (!cover) break;
@@ -136,7 +141,7 @@ function duration(seconds) {
 
 function updateActions() {
     $("count").textContent = selected.size + " selected";
-    $("start").disabled = hosted || running || companionBusy || !selected.size || selected.size > 32;
+    $("start").disabled = hosted || localAuth?.state !== "connected" || authBusy || running || companionBusy || !selected.size || selected.size > 32;
     $("include-ebook").disabled = running;
 }
 
@@ -201,9 +206,15 @@ function renderBooks() {
 }
 
 async function refresh() {
+    if (catalogLoading || (!hosted && (authBusy || localAuth?.state !== "connected"))) return;
+    catalogLoading = true;
+    const epoch = authEpoch;
     $("refresh").disabled = true;
     try {
-        books = await api("/api/books");
+        const result = await api("/api/books");
+        if (epoch !== authEpoch) return;
+        books = result;
+        catalogReady = true;
         bookIndex = new Map(books.map(book => [book.id, book]));
         companionCache = new Map();
         clearCompanions();
@@ -214,9 +225,11 @@ async function refresh() {
         if (hosted) refreshJobs();
         $("error").textContent = "";
     } catch (error) {
-        $("error").textContent = error.message;
+        if (epoch === authEpoch) $("error").textContent = error.message;
     } finally {
+        catalogLoading = false;
         $("refresh").disabled = false;
+        if (epoch !== authEpoch && localAuth?.state === "connected" && !$("transcriber-panel").hidden) refresh();
     }
 }
 
@@ -225,9 +238,10 @@ async function status() {
         const data = await api("/api/status");
         const wasRunning = running;
         running = data.running;
+        if (!authBusy) showLocalAuth(data.auth);
         $("batch-state").textContent = running ? "Running" : "Idle";
         const activity = $("transcriber-activity");
-        if (activity) activity.textContent = running ? "Running" : "Idle";
+        if (activity) activity.textContent = running ? "Running" : localAuth?.state === "connected" ? "Idle" : localAuth?.state === "connecting" ? "Connecting" : localAuth?.state === "unconfigured" ? "Not configured" : "Sign in";
         const jobs = Object.entries(data.jobs);
         const fragment = document.createDocumentFragment();
         for (const [id, job] of jobs) {
@@ -285,7 +299,7 @@ async function status() {
 $("search").addEventListener("input", renderBooks);
 $("refresh").addEventListener("click", refresh);
 async function discoverSelected() {
-    if (running || companionBusy || selected.size !== 1) return;
+    if (running || companionBusy || selected.size !== 1 || (!hosted && localAuth?.state !== "connected")) return;
     const [id] = selected;
     const request = ++companionRequest;
     companionBusy = true;
@@ -390,7 +404,7 @@ async function discoverSelected() {
     }
 }
 $("start").addEventListener("click", async () => {
-    if (hosted) return;
+    if (hosted || authBusy || localAuth?.state !== "connected") return;
     $("start").disabled = true;
     try {
         await api("/api/start", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -542,6 +556,119 @@ async function refreshJobs(poll = false) {
     }
 }
 
+function resetCatalog() {
+    ++authEpoch;
+    catalogReady = false;
+    books = [];
+    bookIndex = new Map();
+    selected.clear();
+    companionCache = new Map();
+    clearCompanions();
+    observer?.disconnect();
+    visibleBooks.clear();
+    renderedHints.clear();
+    renderedCovers.clear();
+    $("books").replaceChildren();
+    $("search").value = "";
+    $("error").textContent = "";
+    updateActions();
+}
+
+function authControls() {
+    const state = localAuth?.state;
+    const connected = state === "connected";
+    const ready = localAuth?.can_change && !authBusy;
+    $("local-login").hidden = !["signed_out", "expired", "connecting"].includes(state);
+    $("local-signout").hidden = !connected;
+    $("local-signout").disabled = !ready;
+    $("local-connect").disabled = !ready || (localAuth?.insecure_http && !$("local-http-confirm").checked);
+    $("local-method").disabled = !ready;
+    $("local-password-fields").hidden = $("local-method").value !== "password";
+    $("local-token-field").hidden = $("local-method").value !== "token";
+    $("local-operator-field").hidden = !localAuth?.operator_token;
+    $("local-http-warning").hidden = !localAuth?.insecure_http;
+    $("local-transcriber-content").hidden = !connected;
+    $("review-link").hidden = !connected;
+    for (const id of ["local-username", "local-password", "local-token", "local-operator", "local-http-confirm"]) {
+        $(id).disabled = !ready;
+    }
+    updateActions();
+}
+
+function showLocalAuth(auth) {
+    if (!auth) return;
+    const previous = localAuth?.state;
+    localAuth = auth;
+    if (previous !== auth.state) {
+        resetCatalog();
+        if (auth.state === "connected") $("local-auth-error").textContent = "";
+    }
+    $("local-auth-status").textContent = ({
+        connected: "Connected. Audiobookshelf credentials are held in Workbench memory.",
+        signed_out: "Sign in to your configured Audiobookshelf library. Narrator does not require sign-in.",
+        expired: "Audiobookshelf access expired. Sign in again when the current operation finishes.",
+        connecting: "Connecting to the configured servers…",
+        unconfigured: auth.configuration_error
+    })[auth.state] || "Connection unavailable.";
+    authControls();
+    if (auth.state === "connected" && !catalogReady && previous !== "connected" &&
+        !$("transcriber-panel").hidden) refresh();
+}
+
+function clearSecrets() {
+    for (const id of ["local-username", "local-password", "local-token", "local-operator"]) $(id).value = "";
+    $("local-http-confirm").checked = false;
+}
+
+function initLocalAuth() {
+    $("local-method").addEventListener("change", () => {
+        clearSecrets();
+        authControls();
+    });
+    $("local-http-confirm").addEventListener("change", authControls);
+    $("local-login").addEventListener("submit", async event => {
+        event.preventDefault();
+        if ($("local-connect").disabled || authBusy) return;
+        const method = $("local-method").value;
+        const value = {method, allow_insecure: $("local-http-confirm").checked};
+        if (method === "password") {
+            value.username = $("local-username").value;
+            value.password = $("local-password").value;
+        } else value.token = $("local-token").value;
+        if (localAuth?.operator_token) value.operator_token = $("local-operator").value;
+        authBusy = true;
+        $("local-auth-error").textContent = "";
+        $("local-auth-status").textContent = "Connecting to the configured servers…";
+        authControls();
+        const body = JSON.stringify(value);
+        clearSecrets();
+        try {
+            await api("/api/auth/login", {method: "POST", headers: {"Content-Type": "application/json"}, body});
+        } catch (error) {
+            $("local-auth-error").textContent = error.message;
+        } finally {
+            authBusy = false;
+            authControls();
+        }
+    });
+    $("local-signout").addEventListener("click", async () => {
+        if ($("local-signout").disabled || authBusy) return;
+        authBusy = true;
+        $("local-auth-error").textContent = "";
+        authControls();
+        try {
+            await api("/api/auth/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+            showLocalAuth({...localAuth, state: "signed_out"});
+        } catch (error) {
+            $("local-auth-error").textContent = error.message;
+        } finally {
+            authBusy = false;
+            clearSecrets();
+            authControls();
+        }
+    });
+}
+
 if (hosted) {
     document.title = "FitBaus Transcriber | Workbench";
     $("brand").textContent = "FITBAUS / TRANSCRIBER";
@@ -560,7 +687,11 @@ if (hosted) {
         }
     });
 }
-const transcriberPanel = $("transcriber-panel");
-if (transcriberPanel?.hidden) transcriberPanel.addEventListener("workbench:activate", refresh, {once: true});
-else refresh();
-if (!hosted) status();
+if (hosted) refresh();
+else {
+    initLocalAuth();
+    $("transcriber-panel").addEventListener("workbench:activate", () => {
+        if (!catalogReady) refresh();
+    });
+    status();
+}

@@ -1,0 +1,111 @@
+import argparse
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from transcriber.audiobookshelf import SourceError
+from transcriber.workbench.abs_auth import LocalAuthError, LocalLibrary, validated_credentials
+from transcriber.workbench.server import Handler, LocalWorkbench, WorkbenchHTTPServer, load_static_assets
+
+
+def args(**overrides):
+    return argparse.Namespace(**({"abs_url": "http://example.test", "ssh_host": "server",
+                                 "remote_dir": "/srv/compose", "server_url": None} | overrides))
+
+
+def credentials(**overrides):
+    return {"method": "password", "username": "reader", "password": "fixture-password",
+            "allow_insecure": True} | overrides
+
+
+class LocalAuthTests(unittest.TestCase):
+    def test_credentials_fail_closed(self):
+        for value in (credentials(allow_insecure=False), credentials(allow_insecure=1),
+                      credentials(source_url="http://other.test"), credentials(password=""),
+                      credentials(operator_token="a" * 64), credentials(method="token")):
+            with self.subTest(value=value), self.assertRaises(LocalAuthError):
+                validated_credentials(value, False, True)
+        self.assertEqual(validated_credentials(credentials(), False, True), credentials())
+
+    def test_terminal_authentication_failure_marks_local_session_expired(self):
+        library = LocalLibrary("https://example.test", "home", "fixture-token")
+
+        def unauthorized(token):
+            raise SourceError("unauthorized")
+
+        with self.assertRaises(SourceError):
+            library.authorized(unauthorized)
+        self.assertTrue(library.expired.is_set())
+
+    def test_loopback_login_logout_and_narrator_independence(self):
+        with tempfile.TemporaryDirectory() as directory, WorkbenchHTTPServer(("127.0.0.1", 0), Handler) as server:
+            server.host = f"127.0.0.1:{server.server_port}"
+            server.workbench = local = LocalWorkbench(args(), Path(directory))
+            server.static_assets = load_static_assets()
+            origin = "http://" + server.host
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+
+            def request(path, value=None, headers=None):
+                supplied = {"Origin": origin, "Content-Type": "application/json"}
+                supplied.update(headers or {})
+                req = Request(origin + path, data=None if value is None else json.dumps(value).encode(),
+                              headers=supplied)
+                try:
+                    with urlopen(req, timeout=5) as response:
+                        return response.status, json.load(response)
+                except HTTPError as error:
+                    with error:
+                        return error.code, json.load(error)
+
+            try:
+                with patch("transcriber.workbench.server.require_ffmpeg") as ffmpeg, \
+                        patch("transcriber.workbench.server.TranscriberServer") as destination, \
+                        patch("transcriber.workbench.server.LocalLibrary.login") as login:
+                    destination.return_value.configuration.return_value = {"source_id": "home", "profile": "fixture:auto"}
+                    library = LocalLibrary("http://example.test", "home", "fixture-token")
+                    login.return_value = library
+                    with patch.object(library.source, "check_access"), patch.object(library, "books", return_value=[]):
+                        self.assertEqual(request("/api/status")[1]["auth"]["state"], "signed_out")
+                        self.assertEqual(request("/api/books")[0], 401)
+                        self.assertEqual(request("/api/start", {"ids": ["book"]})[0], 401)
+                        self.assertEqual(request("/api/review/list", {})[0], 401)
+                        self.assertEqual(request("/api/narrator/status")[0], 200)
+                        self.assertEqual(request("/api/auth/login", credentials(), {"Origin": "http://other.test"})[0], 403)
+                        self.assertEqual(request("/api/auth/login", credentials(allow_insecure=False))[0], 400)
+                        ffmpeg.assert_not_called()
+                        destination.assert_not_called()
+                        login.assert_not_called()
+
+                        self.assertEqual(request("/api/auth/login", credentials())[0], 200)
+                        login.assert_called_once_with("http://example.test", "home", "reader", "fixture-password")
+                        self.assertEqual(request("/api/status")[1]["auth"]["state"], "connected")
+                        self.assertEqual(request("/api/books"), (200, []))
+                        narrator = local.narrator
+                        with local.transcriber():
+                            self.assertEqual(request("/api/auth/logout", {})[0], 409)
+                        with local.connected.lock:
+                            local.connected.running = True
+                        self.assertEqual(request("/api/auth/logout", {})[0], 409)
+                        with local.connected.lock:
+                            local.connected.running = False
+                        library.expired.set()
+                        self.assertEqual(request("/api/status")[1]["auth"]["state"], "expired")
+                        self.assertEqual(request("/api/books")[0], 401)
+                        self.assertEqual(request("/api/narrator/status")[0], 200)
+                        self.assertEqual(request("/api/auth/logout", {})[0], 200)
+                        self.assertIs(local.narrator, narrator)
+                        self.assertIsNone(local.connected)
+                        self.assertEqual(request("/api/status")[1]["auth"]["state"], "signed_out")
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+if __name__ == "__main__":
+    unittest.main()
