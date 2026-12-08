@@ -5,7 +5,9 @@ import unittest
 from unittest.mock import patch
 
 from transcriber.narrator_synthesis import canonical, seal, sha, SynthesisError
-from transcriber.workbench.audiobook_delivery import DESTINATION_ENV, delivery_root, publish_file
+from transcriber.workbench.audiobook_delivery import (DESTINATION_ENV, delivery_root, publish_file,
+    deliver_project, delivery_receipt, delivery_summary, destination_identity)
+from transcriber.workbench.audiobook_projects import save_project
 from transcriber.workbench.narrator import NarratorWorkbench, NarratorUIError
 
 
@@ -63,6 +65,69 @@ class DeliveryTests(unittest.TestCase):
             with patch.dict(os.environ, {DESTINATION_ENV: path}):
                 with self.assertRaises(SynthesisError):
                     delivery_root(self.config)
+
+    def project(self):
+        raw = b"fixture epub bytes"
+        source = {"source_sha256": sha(raw), "manifest_sha256": "c" * 64,
+                  "title": self.record["title"], "author": self.record["author"]}
+        plan = {"plan_sha256": self.record["plan_sha256"], "segment_count": 1,
+                "segments": [{"section_index": 0}]}
+        return save_project(self.config, source, plan, raw), raw
+
+    def test_grouped_delivery_is_verified_idempotent_and_persisted(self):
+        project, raw = self.project()
+        destination = destination_identity()
+        args = (self.config, self.job, self.record["book_id"], project["project_id"], destination)
+        self.assertEqual(deliver_project(*args)["state"], "delivered")
+        folder, = self.target.iterdir()
+        self.assertTrue(folder.is_dir())
+        self.assertEqual((folder / "book.m4b").read_bytes(), self.raw)
+        self.assertEqual((folder / "source.epub").read_bytes(), raw)
+        self.assertIn(b"AI-generated", (folder / "reader.txt").read_bytes())
+        self.assertEqual(delivery_summary(self.config, self.job, self.record["book_id"]), "transferred")
+        self.assertEqual(deliver_project(*args)["state"], "already_delivered")
+        with self.assertRaises(SynthesisError):
+            self.publish()
+        (folder / "source.epub").write_bytes(b"modified")
+        with self.assertRaises(SynthesisError):
+            deliver_project(*args)
+        self.assertEqual((folder / "source.epub").read_bytes(), b"modified")
+        self.assertEqual(delivery_summary(self.config, self.job, self.record["book_id"]), "failed")
+
+    def test_offline_delivery_can_be_retried_without_synthesis(self):
+        project, raw = self.project()
+        destination = destination_identity()
+        args = (self.config, self.job, self.record["book_id"], project["project_id"], destination)
+        self.target.rmdir()
+        with self.assertRaises(SynthesisError):
+            deliver_project(*args)
+        self.assertEqual(delivery_summary(self.config, self.job, self.record["book_id"]), "failed")
+        self.target.mkdir()
+        app = NarratorWorkbench()
+        request = {"job_id": self.job, "book_id": self.record["book_id"], "private_research": True}
+        with patch("transcriber.workbench.narrator.read_config", return_value=self.config):
+            self.assertEqual(app.deliver(request)["state"], "delivered")
+        self.assertEqual(delivery_receipt(self.config, self.job, self.record["book_id"])["state"], "transferred")
+
+    def test_existing_flat_delivery_is_not_duplicated(self):
+        project, _ = self.project()
+        self.publish()
+        result = deliver_project(self.config, self.job, self.record["book_id"], project["project_id"],
+                                 destination_identity())
+        self.assertEqual(result["state"], "already_delivered")
+        self.assertFalse(result["bundle"])
+        self.assertEqual(len(list(self.target.iterdir())), 1)
+        self.assertEqual(delivery_summary(self.config, self.job, self.record["book_id"]), "audio_only")
+
+    def test_changed_destination_fails_without_copy(self):
+        project, _ = self.project()
+        previous = destination_identity()
+        other = self.target.parent / "other"
+        other.mkdir()
+        with patch.dict(os.environ, {DESTINATION_ENV: str(other)}):
+            with self.assertRaises(SynthesisError):
+                deliver_project(self.config, self.job, self.record["book_id"], project["project_id"], previous)
+            self.assertEqual(list(other.iterdir()), [])
 
     def test_explicit_approval_and_idle_required(self):
         app = NarratorWorkbench()
