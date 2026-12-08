@@ -254,7 +254,7 @@ class LocalWorkbench:
             self.configuration_error = "Configure --server-url or --ssh-host and --remote-dir for Transcriber."
         else:
             try:
-                SourceConfig("local", args.abs_url)
+                self.args.abs_url = SourceConfig("local", args.abs_url).base_url
             except ValueError:
                 self.configuration_error = "Invalid configured Audiobookshelf URL."
 
