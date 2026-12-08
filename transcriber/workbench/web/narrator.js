@@ -152,6 +152,7 @@ function renderBookSections(force = false) {
 function formatTime(seconds) {
     if (seconds === null || seconds === undefined) return "—";
     const total = Math.max(0, Math.round(seconds));
+    if (total >= 3600) return Math.floor(total / 3600) + "h " + String(Math.floor(total / 60) % 60).padStart(2, "0") + "m";
     return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
 }
 
@@ -174,6 +175,7 @@ function showBook(book) {
     $("book-job-title").textContent = current?.title || "Audiobook";
     $("book-percent").textContent = Math.floor(100 * book.completed_segments / book.segment_count) + "%";
     $("elapsed").textContent = formatTime(book.elapsed_s);
+    $("audio-created").textContent = formatTime(book.audio_seconds);
     $("remaining").textContent = formatTime(book.eta_s);
     $("completed").textContent = book.sections.filter(s => s.completed_segments === s.segment_count).length + " / " + book.sections.length;
     $("book-chapters").replaceChildren(...book.sections.map(s => {

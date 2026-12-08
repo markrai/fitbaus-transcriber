@@ -231,10 +231,21 @@ def ensure_regular_destination(path):
 
 
 def run_research_job(root, source, review, plan, *, profile_path, audio_path, text_path,
-                     adapter_id, render, max_new=None):
+                     adapter_id, render, max_new=None, progress=None):
     plan = verify_plan(source, review, plan)
     if not is_digest(adapter_id) or not callable(render):
         raise SynthesisError("Research adapter needs a content identity and callable")
+    progress_model = os.environ.get("FITBAUS_NARRATOR_PROGRESS_MODEL")
+    if progress is None and progress_model is not None:
+        if not is_digest(progress_model):
+            raise SynthesisError("Invalid research progress model identity")
+
+        def progress(event):
+            print("FITBAUS_NARRATOR_PROGRESS " + canonical({
+                **event, "model_sha256": progress_model,
+            }).decode("ascii"), flush=True)
+    if progress is not None and not callable(progress):
+        raise SynthesisError("Invalid research progress observer")
     if max_new is not None and (type(max_new) is not int or max_new < 0):
         raise SynthesisError("Invalid segment budget")
     try:
@@ -278,6 +289,14 @@ def run_research_job(root, source, review, plan, *, profile_path, audio_path, te
                 pending.append((segment, audio, marker))
         if total_bytes > MAX_JOB_AUDIO_BYTES:
             raise SynthesisError("Retained job audio exceeds storage limit")
+        if progress is not None:
+            if any(segment["index"] != reused + offset
+                   for offset, (segment, _, _) in enumerate(pending)):
+                raise SynthesisError("Live progress requires contiguous retained checkpoints")
+            progress({"job_id": job["job_id"], "adapter_sha256": adapter_id,
+                      "plan_sha256": plan["plan_sha256"], "segment_count": plan["segment_count"],
+                      "completed_segments": reused, "generated_segments": 0,
+                      "audio_frames": total_frames})
         for segment, audio, marker in pending:
             if max_new is not None and generated >= max_new:
                 break
@@ -290,6 +309,11 @@ def run_research_job(root, source, review, plan, *, profile_path, audio_path, te
             generated += 1
             total_frames += actual["frames"]
             total_bytes += actual["audio_bytes"]
+            if progress is not None:
+                progress({"job_id": job["job_id"], "adapter_sha256": adapter_id,
+                          "plan_sha256": plan["plan_sha256"], "segment_count": plan["segment_count"],
+                          "completed_segments": reused + generated, "generated_segments": generated,
+                          "audio_frames": total_frames})
         completed = reused + generated
     return {"job_id": job["job_id"], "completed_segments": completed,
             "segment_count": plan["segment_count"], "reused_segments": reused,

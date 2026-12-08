@@ -210,10 +210,12 @@ def wsl_path(config, path):
     return value
 
 
-def command_for(config, directory, max_new=1):
+def command_for(config, directory, max_new=1, progress=False):
     prefix = ["wsl.exe", "--distribution", config["distribution"],
-              "--cd", wsl_path(config, ROOT), "--exec", config["python"],
-              "-B", "-m", "transcriber.narrator_breeze", "research-run"]
+              "--cd", wsl_path(config, ROOT), "--exec"]
+    if progress:
+        prefix += ["/usr/bin/env", "FITBAUS_NARRATOR_PROGRESS_MODEL=" + config["model_sha256"]]
+    prefix += [config["python"], "-B", "-m", "transcriber.narrator_breeze", "research-run"]
     for name in ("source", "review", "plan"):
         prefix += ["--" + name, wsl_path(config, directory / (name + ".json"))]
     for name in ("profile", "reference_audio", "reference_text", "breeze_checkout", "model", "model_sha256"):
@@ -222,15 +224,42 @@ def command_for(config, directory, max_new=1):
                      "--max-new", str(max_new), "--accept-research-license"]
 
 
-def run_command(command):
+PROGRESS_PREFIX = b"FITBAUS_NARRATOR_PROGRESS "
+
+
+def run_command(command, progress=None):
     tail = b""
+    line = b""
+    overflow = False
+    observer_error = None
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         while True:
-            block = process.stdout.read(4096)
+            block = process.stdout.read1(4096)
             if not block:
                 break
             tail = (tail + block)[-MAX_OUTPUT_TAIL:]
+            if progress is None:
+                continue
+            parts = block.split(b"\n")
+            for index, part in enumerate(parts):
+                if not overflow:
+                    if len(line) + len(part) > MAX_OUTPUT_TAIL:
+                        overflow = True
+                        line = b""
+                    else:
+                        line += part
+                if index == len(parts) - 1:
+                    continue
+                if not overflow and line.startswith(PROGRESS_PREFIX) and observer_error is None:
+                    try:
+                        progress(json.loads(line[len(PROGRESS_PREFIX):]))
+                    except Exception as error:
+                        observer_error = error
+                line = b""
+                overflow = False
         result = process.wait()
+    if observer_error is not None:
+        raise SynthesisError("Invalid Narrator progress report") from observer_error
     if result:
         if b"GPU is reserved by" in tail:
             raise NarratorUIError("GPU is reserved by another workload. Wait for it to finish.", 409)
@@ -271,7 +300,7 @@ def verified_audio(root, plan, result, index):
     return raw
 
 
-def render_preview(config, source, review, plan, max_new=1):
+def render_preview(config, source, review, plan, max_new=1, progress=None):
     root = Path(config["work_dir"])
     if root.is_symlink() or root.resolve().is_relative_to(ROOT):
         raise SynthesisError("Invalid private preview workspace")
@@ -282,7 +311,7 @@ def render_preview(config, source, review, plan, max_new=1):
     directory.mkdir(parents=True, exist_ok=True)
     for name, value in (("source", source), ("review", review), ("plan", plan)):
         persist(directory / (name + ".json"), canonical(value))
-    result = run_command(command_for(config, directory, max_new))
+    result = run_command(command_for(config, directory, max_new, progress is not None), progress)
     completed = result.get("completed_segments")
     if (result.get("research_only") is not True or result.get("synthesis_qualified") is not False
             or result.get("model_sha256") != config["model_sha256"]
@@ -326,13 +355,18 @@ class NarratorWorkbench:
                      "completed_segments": done, "segment_count": total}
                     for index, (total, done) in sorted(counts.items())]
         elapsed = round(book.get("ended", time.monotonic()) - book["started"], 1)
+        generated = book.get("generated", 0)
+        active_seconds = book.get("active_seconds", 0)
+        if book.get("batch_started") is not None:
+            active_seconds += time.monotonic() - book["batch_started"]
         eta = None
-        if book["state"] == "running" and completed > 0:
-            eta = round(elapsed / completed * (plan["segment_count"] - completed), 1)
+        if book["state"] == "running" and generated > 0:
+            eta = round(active_seconds / generated * (plan["segment_count"] - completed), 1)
         output = {"job_id": book.get("job_id"), "state": book["state"],
                   "error": book["error"], "completed_segments": completed,
                   "segment_count": plan["segment_count"], "sections": sections,
-                  "elapsed_s": elapsed, "eta_s": eta, "book": book["assembled"]}
+                  "elapsed_s": elapsed, "eta_s": eta, "audio_seconds": round(book.get("audio_frames", 0) / 24000, 1),
+                  "book": book["assembled"]}
         return output
 
     def status(self):
@@ -505,6 +539,44 @@ class NarratorWorkbench:
             self.book["state"] = "cancelling"
             self.book["wake"].set()
 
+    def observe_progress(self, book, event, baseline, generated_before):
+        plan, config = book["plan"], book["config"]
+        if (not isinstance(event, dict)
+                or event.get("plan_sha256") != plan["plan_sha256"]
+                or event.get("model_sha256") != config["model_sha256"]
+                or event.get("segment_count") != plan["segment_count"]
+                or not is_digest(event.get("job_id"))
+                or not is_digest(event.get("adapter_sha256"))
+                or type(event.get("completed_segments")) is not int
+                or type(event.get("generated_segments")) is not int
+                or type(event.get("audio_frames")) is not int
+                or not 0 <= event["generated_segments"] <= AUDIOBOOK_BUDGET
+                or not 0 <= event["completed_segments"] <= plan["segment_count"]
+                or not 0 <= event["audio_frames"] <= event["completed_segments"] * 24000 * 120):
+            raise SynthesisError("Invalid live checkpoint progress")
+        completed = event["completed_segments"]
+        generated = event["generated_segments"]
+        with self.lock:
+            if (self.book is not book
+                    or book.get("job_id") not in (None, event["job_id"])
+                    or book.get("adapter_sha256") not in (None, event["adapter_sha256"])
+                    or completed < book["completed"]
+                    or event["audio_frames"] < book.get("audio_frames", 0)
+                    or generated_before + generated < book.get("generated", 0)
+                    or (baseline is not None and completed != baseline + generated)):
+                raise SynthesisError("Live checkpoint progress changed identity or regressed")
+            if baseline is None and generated != 0:
+                raise SynthesisError("Live checkpoint progress lacks retained baseline")
+        if completed:
+            verified_audio(Path(config["work_dir"]), plan, event, completed - 1)
+        with self.lock:
+            book["job_id"] = event["job_id"]
+            book["adapter_sha256"] = event["adapter_sha256"]
+            book["completed"] = completed
+            book["generated"] = generated_before + generated
+            book["audio_frames"] = event["audio_frames"]
+        return completed if baseline is None else baseline
+
     def run_book(self):
         with self.lock:
             book = self.book
@@ -531,14 +603,41 @@ class NarratorWorkbench:
                 if wait:
                     book["wake"].wait()
                     continue
-                _, report = render_preview(config, source, review, plan, AUDIOBOOK_BUDGET)
+                with self.lock:
+                    previous = book["completed"]
+                    generated_before = book.get("generated", 0)
+                    book["batch_started"] = time.monotonic()
+                baseline = None
+
+                def progress(event):
+                    nonlocal baseline
+                    baseline = self.observe_progress(book, event, baseline, generated_before)
+
+                try:
+                    _, report = render_preview(config, source, review, plan, AUDIOBOOK_BUDGET, progress)
+                finally:
+                    with self.lock:
+                        book["active_seconds"] = book.get("active_seconds", 0) + time.monotonic() - book.pop("batch_started")
                 with self.lock:
                     if (book["job_id"] is not None and report["job_id"] != book["job_id"]
-                            or not book["completed"] < report["completed_segments"] <= plan["segment_count"]
-                            or report["segment_count"] != plan["segment_count"]):
-                        raise SynthesisError("Audiobook checkpoint progress did not advance")
+                            or not previous < report["completed_segments"] <= plan["segment_count"]
+                            or report["segment_count"] != plan["segment_count"]
+                            or (baseline is not None and (
+                                report["completed_segments"] != book["completed"]
+                                or report.get("adapter_sha256") != book["adapter_sha256"]
+                                or report.get("audio_frames") != book["audio_frames"]
+                                or report.get("generated_segments") != book["generated"] - generated_before))):
+                        raise SynthesisError("Audiobook checkpoint progress did not advance or disagreed")
                     book["job_id"] = report["job_id"]
                     book["completed"] = report["completed_segments"]
+                    if baseline is None:
+                        frames = report.get("audio_frames", book.get("audio_frames", 0))
+                        generated = report.get("generated_segments", 0)
+                        if (type(frames) is not int or not book.get("audio_frames", 0) <= frames <= book["completed"] * 24000 * 120
+                                or type(generated) is not int or not 0 <= generated <= AUDIOBOOK_BUDGET):
+                            raise SynthesisError("Invalid final audio progress")
+                        book["audio_frames"] = frames
+                        book["generated"] = generated_before + generated
             if finished:
                 _, assembled = assemble_audiobook(config, source, plan, report, book["epub_raw"])
                 with self.lock:

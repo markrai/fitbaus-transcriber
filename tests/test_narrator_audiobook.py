@@ -198,7 +198,7 @@ class AudiobookWorkerTests(unittest.TestCase):
         app.epub_raw = b"epub"
         calls = []
 
-        def fake_render(config, src, review, plan, budget):
+        def fake_render(config, src, review, plan, budget, progress):
             self.assertEqual(budget, AUDIOBOOK_BUDGET)
             calls.append(1)
             app.cancel()
@@ -224,7 +224,7 @@ class AudiobookWorkerTests(unittest.TestCase):
         app.source = fixture()
         app.epub_raw = b"epub"
 
-        def render(config, source, review, plan, budget):
+        def render(config, source, review, plan, budget, progress):
             app.cancel()
             self.assertEqual(app.book["state"], "cancelling")
             return None, {"job_id": "a" * 64, "completed_segments": plan["segment_count"],
@@ -239,6 +239,34 @@ class AudiobookWorkerTests(unittest.TestCase):
             assemble.assert_not_called()
         self.assertEqual(app.book["state"], "cancelled")
         self.assertFalse(app.running)
+
+    def test_live_progress_reports_retained_and_new_audio(self):
+        app = NarratorWorkbench()
+        source = fixture()
+        _, plan = audiobook_plan(source, request(source, [0, 1]))
+        import time as time_module
+        book = {"plan": plan, "source": source, "config": {"work_dir": "w", "model_sha256": "c" * 64},
+                "completed": 0, "state": "running", "error": None, "started": time_module.monotonic(),
+                "assembled": None, "job_id": None}
+        app.book = book
+        event = {"job_id": "a" * 64, "adapter_sha256": "b" * 64,
+                 "model_sha256": "c" * 64, "plan_sha256": plan["plan_sha256"],
+                 "segment_count": plan["segment_count"], "completed_segments": 1,
+                 "generated_segments": 0, "audio_frames": 24000}
+        with patch("transcriber.workbench.narrator.verified_audio") as verify:
+            baseline = app.observe_progress(book, event, None, 0)
+            self.assertEqual(baseline, 1)
+            self.assertEqual(app.book_status()["audio_seconds"], 1)
+            self.assertIsNone(app.book_status()["eta_s"])
+            next_event = {**event, "completed_segments": 2, "generated_segments": 1, "audio_frames": 48000}
+            app.observe_progress(book, next_event, baseline, 0)
+            self.assertEqual(app.book_status()["completed_segments"], 2)
+            self.assertEqual(app.book_status()["audio_seconds"], 2)
+            self.assertEqual(verify.call_count, 2)
+            with self.assertRaises(ValueError):
+                app.observe_progress(book, event, baseline, 0)
+            with self.assertRaises(ValueError):
+                app.observe_progress(book, {**next_event, "job_id": "d" * 64}, baseline, 0)
 
     def test_book_status_reports_per_section_progress(self):
         app = NarratorWorkbench()

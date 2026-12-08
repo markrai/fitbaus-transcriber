@@ -124,6 +124,41 @@ class ResearchJobTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertFalse(again["synthesis_qualified"])
 
+    def test_progress_follows_durable_checkpoints_and_reuse(self):
+        first = self.run_job(max_new=1)
+        events = []
+        directory = self.directory(first)
+
+        def observe(event):
+            self.assertEqual(event["job_id"], first["job_id"])
+            self.assertEqual(event["plan_sha256"], self.plan["plan_sha256"])
+            for index in range(event["completed_segments"]):
+                self.assertTrue((directory / ("%06d.wav" % index)).is_file())
+                self.assertTrue((directory / ("%06d.json" % index)).is_file())
+            events.append(dict(event))
+
+        final = self.run_job(progress=observe)
+        self.assertEqual(events[0]["completed_segments"], 1)
+        self.assertEqual(events[0]["generated_segments"], 0)
+        self.assertEqual([row["completed_segments"] for row in events],
+                         list(range(1, self.plan["segment_count"] + 1)))
+        self.assertEqual(events[-1]["audio_frames"], final["audio_frames"])
+        self.assertEqual(final["job_id"], first["job_id"])
+
+    def test_progress_does_not_report_failed_marker(self):
+        from transcriber.narrator_synthesis import atomic_bytes
+        events = []
+
+        def fail_marker(path, raw):
+            if path.name == "000000.json":
+                raise OSError("simulated crash")
+            return atomic_bytes(path, raw)
+
+        with patch("transcriber.narrator_synthesis.atomic_bytes", side_effect=fail_marker):
+            with self.assertRaises(OSError):
+                self.run_job(progress=events.append)
+        self.assertEqual([event["completed_segments"] for event in events], [0])
+
     def test_interruption_preserves_committed_prefix(self):
         def interrupt(text, index):
             if index == 1:
