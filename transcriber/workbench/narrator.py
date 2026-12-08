@@ -16,6 +16,7 @@ MAX_UPLOAD_BYTES = MAX_SOURCE_BYTES
 MAX_SECTION_CHARS = 128_000
 MAX_CONFIG_BYTES = 16_384
 MAX_OUTPUT_TAIL = 65_536
+MAX_PREVIEW_SEGMENTS = 4
 CONFIG_KEYS = {"distribution", "python", "breeze_checkout", "model", "model_sha256",
                "profile", "reference_audio", "reference_text", "work_dir"}
 LINUX_PATHS = CONFIG_KEYS - {"distribution", "model_sha256", "work_dir"}
@@ -85,9 +86,13 @@ def selected_section(source, digest, index):
 
 
 def preview_plan(source, request):
-    if (not isinstance(request, dict) or set(request) != {"manifest_sha256", "section", "reviewed", "license"}
+    required = {"manifest_sha256", "section", "reviewed", "license"}
+    if (not isinstance(request, dict) or set(request) not in (required, required | {"max_new"})
             or request["reviewed"] is not True or request["license"] is not True):
         raise NarratorUIError("Explicit source review and research-license acknowledgement are required.")
+    budget = request.get("max_new", 1)
+    if type(budget) is not int or not 1 <= budget <= MAX_PREVIEW_SEGMENTS:
+        raise NarratorUIError("Choose between one and four new preview segments.")
     row = selected_section(source, request["manifest_sha256"], request["section"])
     review = review_template(source)
     for item in review["sections"]:
@@ -119,7 +124,7 @@ def wsl_path(config, path):
     return value
 
 
-def command_for(config, directory):
+def command_for(config, directory, max_new=1):
     prefix = ["wsl.exe", "--distribution", config["distribution"],
               "--cd", wsl_path(config, ROOT), "--exec", config["python"],
               "-B", "-m", "transcriber.narrator_breeze", "research-run"]
@@ -128,7 +133,7 @@ def command_for(config, directory):
     for name in ("profile", "reference_audio", "reference_text", "breeze_checkout", "model", "model_sha256"):
         prefix += ["--" + name.replace("_", "-"), config[name]]
     return prefix + ["--work-dir", wsl_path(config, directory.parent.parent),
-                     "--max-new", "1", "--accept-research-license"]
+                     "--max-new", str(max_new), "--accept-research-license"]
 
 
 def run_command(command):
@@ -180,7 +185,7 @@ def verified_audio(root, plan, result, index):
     return raw
 
 
-def render_preview(config, source, review, plan):
+def render_preview(config, source, review, plan, max_new=1):
     root = Path(config["work_dir"])
     if root.is_symlink() or root.resolve().is_relative_to(ROOT):
         raise SynthesisError("Invalid private preview workspace")
@@ -191,7 +196,7 @@ def render_preview(config, source, review, plan):
     directory.mkdir(parents=True, exist_ok=True)
     for name, value in (("source", source), ("review", review), ("plan", plan)):
         persist(directory / (name + ".json"), canonical(value))
-    result = run_command(command_for(config, directory))
+    result = run_command(command_for(config, directory, max_new))
     completed = result.get("completed_segments")
     if (result.get("research_only") is not True or result.get("synthesis_qualified") is not False
             or result.get("model_sha256") != config["model_sha256"]
@@ -225,7 +230,9 @@ class NarratorWorkbench:
                 output = {"job_id": result["job_id"], "section": plan["segments"][index]["section_index"],
                           "index": index, "text": plan["segments"][index]["text"],
                           "completed_segments": result["completed_segments"],
-                          "segment_count": plan["segment_count"]}
+                          "segment_count": plan["segment_count"],
+                          "segments": [{"index": s["index"], "text": s["text"]}
+                                       for s in plan["segments"][:result["completed_segments"]]]}
             return {"source": source_summary(self.source), "running": self.running,
                     "state": self.state, "error": self.error,
                     "configuration_error": configuration, "preview": output}
@@ -267,7 +274,9 @@ class NarratorWorkbench:
             self.state = "running"
             self.error = None
             self.result = None
-            worker = threading.Thread(target=self.run, args=(config, source, review, plan), daemon=False)
+            worker = threading.Thread(target=self.run,
+                                      args=(config, source, review, plan, request.get("max_new", 1)),
+                                      daemon=False)
             try:
                 worker.start()
             except RuntimeError:
@@ -275,11 +284,11 @@ class NarratorWorkbench:
                 self.state = "failed"
                 raise NarratorUIError("Cannot start the local preview worker.", 500) from None
 
-    def run(self, config, source, review, plan):
+    def run(self, config, source, review, plan, max_new=1):
         result = None
         error = None
         try:
-            root, report = render_preview(config, source, review, plan)
+            root, report = render_preview(config, source, review, plan, max_new)
             result = (root, plan, report)
         except NarratorUIError as failure:
             error = str(failure)
@@ -297,7 +306,8 @@ class NarratorWorkbench:
             if self.result is None:
                 raise NarratorUIError("Preview audio unavailable.", 404)
             root, plan, result = self.result
-            if job != result["job_id"] or index != result["completed_segments"] - 1:
+            if (job != result["job_id"] or type(index) is not int
+                    or not 0 <= index < result["completed_segments"]):
                 raise NarratorUIError("Preview audio unavailable.", 404)
             try:
                 return verified_audio(root, plan, result, index)

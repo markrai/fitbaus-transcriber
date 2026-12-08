@@ -17,14 +17,21 @@
 <div class="details"><div><small>VOICE</small><strong>Breeze B1</strong><p>Mature British male</p></div><div><small>COMPUTE</small><strong>CUDA · WSL2</strong></div><div><small>MODE</small><strong>Private research preview</strong></div></div>
 <section><div class="section-header"><h2>Current preview</h2><span id="state" role="status">Idle</span></div>
 <p id="configuration" role="status" hidden></p><p id="error" role="alert" hidden></p>
-<div id="output" hidden><p id="progress"></p><audio id="audio" controls preload="none"></audio><details><summary>Spoken text</summary><p id="spoken" class="narrator-text"></p></details></div></section>
+<div id="output" hidden>
+<p id="progress"></p><progress id="preview-progress" aria-label="Generated segments"></progress>
+<div class="narrator-playback"><button id="previous" class="secondary" disabled>Previous</button><label for="play-segment">Listen to segment</label><select id="play-segment"></select><button id="next" class="secondary" disabled>Next</button></div>
+<audio id="audio" controls preload="none"></audio>
+<label class="enrichment-option"><input type="checkbox" id="continuous"> Play consecutive segments automatically</label>
+<details><summary>Spoken text</summary><p id="spoken" class="narrator-text"></p></details>
+</div></section>
 <section><h2>1. Choose an ebook</h2><p>EPUB · up to 64 MiB. The original file is not changed.</p><div class="narrator-upload"><label for="ebook">Select EPUB</label><input id="ebook" type="file" accept=".epub,application/epub+zip"><button id="prepare" disabled>Extract text</button></div><p id="book" aria-live="polite"></p></section>
 <section id="review" hidden><h2>2. Review a section</h2><p>Choose one source section. Review its complete extracted text and findings against the ebook. All other sections are omitted from this research preview.</p>
 <label for="sections">Source section</label><select id="sections"></select>
 <p id="findings"></p><div id="text" class="narrator-text narrator-source" tabindex="0"></div>
 <label class="enrichment-option"><input type="checkbox" id="reviewed"> I reviewed this section and its findings and approve omitting all other sections for this preview.</label>
 <label class="enrichment-option"><input type="checkbox" id="license"> I have reviewed and accept the <a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noopener noreferrer">Breeze research/non-commercial terms</a> for this run.</label>
-<div class="actions"><span>One new segment per run. Verified checkpoints are reused.</span><button id="generate" disabled>Generate preview</button></div>
+<label for="budget">New segments per run</label><select id="budget"><option value="1">1 segment</option><option value="2">Up to 2 segments</option><option value="4" selected>Up to 4 segments</option></select>
+<div class="actions"><span>Existing verified checkpoints are reused. Audio is available after the run ends.</span><button id="generate" disabled>Generate preview</button></div>
 </section>
 <footer>Local research only. No publication, chapter mastering, PDF uploads or alternate voices in this preview. A running GPU job is allowed to finish even if the browser is closed.</footer>
 </main>
