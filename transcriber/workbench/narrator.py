@@ -18,6 +18,7 @@ from .audiobook import (
 )
 from .coordinator import require_ffmpeg
 from .audiobook_library import list_books, open_verified
+from .audiobook_delivery import delivery_root, publish_file
 from .audiobook_projects import list_projects, read_project, save_project
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -328,6 +329,7 @@ BOOK_STATES = ("running", "pausing", "paused", "cancelling", "assembling", "read
 class NarratorWorkbench:
     def __init__(self):
         self.lock = threading.Lock()
+        self.delivery_lock = threading.Lock()
         self.source = None
         self.epub_raw = None
         self.titles = {}
@@ -704,9 +706,36 @@ class NarratorWorkbench:
             config = read_config()
             exclude = self.book.get("job_id") if self.running and self.book else None
         try:
-            return list_books(config, exclude)
+            result = list_books(config, exclude)
+            try:
+                delivery_root(config)
+                result["delivery_available"] = True
+            except (OSError, ValueError):
+                result["delivery_available"] = False
+            return result
         except (OSError, ValueError, TypeError):
             raise NarratorUIError("Private audiobook library unavailable.", 422) from None
+
+    def deliver(self, request):
+        if (not isinstance(request, dict) or set(request) != {"job_id", "book_id", "private_research"}
+                or request["private_research"] is not True
+                or not is_digest(request["job_id"]) or not is_digest(request["book_id"])):
+            raise NarratorUIError("Explicit private research delivery approval is required.", 400)
+        if not self.delivery_lock.acquire(blocking=False):
+            raise NarratorUIError("An audiobook delivery is already in progress.", 409)
+        try:
+            with self.lock:
+                if self.running:
+                    raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
+                config = read_config()
+                try:
+                    return publish_file(config, request["job_id"], request["book_id"])
+                except SynthesisError as error:
+                    raise NarratorUIError(str(error)) from None
+                except (OSError, ValueError, TypeError, RecursionError):
+                    raise NarratorUIError("Private audiobook delivery failed; check the share and permissions.") from None
+        finally:
+            self.delivery_lock.release()
 
     def open_audiobook(self, job):
         with self.lock:
