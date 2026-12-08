@@ -39,5 +39,6 @@ jobs:
         with:
           node-version: "24"
       - run: python -m unittest discover -s tests -p test_heavy_launcher.py -v
+      - run: node --test tests/narrator-index-watch.test.mjs
       - run: call ci.bat workbench
         shell: cmd

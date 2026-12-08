@@ -177,7 +177,7 @@ class HostedHttpTests(unittest.TestCase):
         self.assertNotIn(b'/narrator.js', page)
         self.assertNotIn(b'/workbench.js', page)
         for path in ("/workbench/narrator", "/workbench/narrator.js", "/workbench/workbench.js",
-                     "/workbench/api/narrator/status"):
+                     "/workbench/narrator-index.mjs", "/workbench/api/narrator/status"):
             self.assertEqual(self.request("GET", path, cookie=cookie)[0], 404)
         self.assertEqual(self.request("GET", "/v1/capabilities", cookie=cookie)[0], 401)
         self.assertEqual(self.request("GET", "/v1/capabilities",

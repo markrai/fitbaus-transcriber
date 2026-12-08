@@ -363,7 +363,8 @@ def load_static_assets():
                                           "/review": ("review.html", "text/html"),
                                           "/review.js": ("review.js", "text/javascript"),
                                           "/narrator.js": ("narrator.js", "text/javascript"),
-                                          "/workbench.js": ("workbench.js", "text/javascript")}.items()}
+                                          "/workbench.js": ("workbench.js", "text/javascript"),
+                                          "/narrator-index.mjs": ("narrator-index.mjs", "text/javascript")}.items()}
     assets["/"] = ("text/html; charset=utf-8", render_local_workbench())
     assets["/narrator"] = ("text/html; charset=utf-8", render_local_workbench(narrator=True))
     return assets
@@ -409,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host():
             return self.json({"error": "Invalid host"}, 403)
         try:
-            if self.path in ("/", "/app.js", "/style.css", "/review", "/review.js", "/narrator", "/narrator.js", "/workbench.js"):
+            if self.path in ("/", "/app.js", "/style.css", "/review", "/review.js", "/narrator", "/narrator.js", "/workbench.js", "/narrator-index.mjs"):
                 kind, raw = self.server.static_assets[self.path]
                 self.send(200, kind, raw)
             elif self.path.startswith("/api/narrator/"):

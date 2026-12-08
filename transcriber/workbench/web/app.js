@@ -600,6 +600,8 @@ function showLocalAuth(auth) {
     const previous = localAuth?.state;
     localAuth = auth;
     if (previous !== auth.state) {
+        document.documentElement.dataset.absAuth = auth.state;
+        document.dispatchEvent(new Event("workbench:abs-auth"));
         resetCatalog();
         if (auth.state === "connected") $("local-auth-error").textContent = "";
     }
