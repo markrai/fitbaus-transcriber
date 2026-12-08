@@ -5,7 +5,7 @@ import stat
 from transcriber.narrator_synthesis import (
     MAX_JSON_BYTES, SynthesisError, is_digest, read_object, seal,
 )
-from .audiobook import BOOK_SCHEMA, MAX_FFMPEG_BYTES, file_digest
+from .audiobook import BOOK_SCHEMA, MASTERED_BOOK_SCHEMA, MAX_FFMPEG_BYTES, file_digest, valid_mastering
 
 MAX_LIBRARY_ENTRIES = 512
 RECORD_KEYS = {"schema", "job_id", "plan_sha256", "title", "author", "chapters",
@@ -28,8 +28,11 @@ def record_for(config, job):
     if directory.is_symlink():
         raise SynthesisError("Invalid audiobook directory")
     record = read_object(directory / "book.json", MAX_JSON_BYTES)
-    if (not isinstance(record, dict) or set(record) != RECORD_KEYS
-            or record["schema"] != BOOK_SCHEMA or record["job_id"] != job
+    if (not isinstance(record, dict)
+            or not ((record.get("schema") == BOOK_SCHEMA and set(record) == RECORD_KEYS)
+                    or (record.get("schema") == MASTERED_BOOK_SCHEMA
+                        and set(record) == RECORD_KEYS | {"mastering"} and valid_mastering(record["mastering"])))
+            or record["job_id"] != job
             or not all(is_digest(record[key]) for key in ("book_id", "plan_sha256", "m4b_sha256"))
             or record["research_only"] is not True or record["synthesis_qualified"] is not False
             or any(not isinstance(record[key], str) or len(record[key]) > 300
@@ -81,7 +84,7 @@ def list_books(config, exclude=None):
                 books.append({"job_id": record["job_id"], "book_id": record["book_id"],
                               "title": record["title"], "author": record["author"],
                               "seconds": record["seconds"], "chapters": len(record["chapters"]),
-                              "m4b_bytes": record["m4b_bytes"]})
+                              "m4b_bytes": record["m4b_bytes"], "mastering": record.get("mastering")})
             except (OSError, ValueError, TypeError, OverflowError, RecursionError):
                 skipped += 1
     books.sort(key=lambda row: (row["title"].casefold(), row["author"].casefold(), row["job_id"]))

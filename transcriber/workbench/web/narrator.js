@@ -170,7 +170,7 @@ function showBook(book) {
     $("book-output").hidden = false;
     $("book-progress").max = book.segment_count;
     $("book-progress").value = book.completed_segments;
-    const stateText = {running: "Narrating", pausing: "Pausing after current batch", paused: "Paused", cancelling: "Cancelling after current batch", assembling: "Assembling M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
+    const stateText = {running: "Narrating", pausing: "Pausing after current batch", paused: "Paused", cancelling: "Cancelling after current batch", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
     $("book-status").textContent = stateText + (book.error ? " · " + book.error : "");
     $("book-job-title").textContent = current?.title || "Audiobook";
     $("book-percent").textContent = Math.floor(100 * book.completed_segments / book.segment_count) + "%";
@@ -297,7 +297,8 @@ async function refreshLibrary() {
                 const author = document.createElement("small");
                 author.textContent = book.author || "";
                 const details = document.createElement("small");
-                details.textContent = formatTime(book.seconds) + " · " + book.chapters + " chapters · M4B";
+                details.textContent = formatTime(book.seconds) + " · " + book.chapters + " chapters · M4B" +
+                    (book.mastering?.output_lufs != null ? " · " + book.mastering.output_lufs.toFixed(1) + " LUFS" : "");
                 info.append(title, author, details);
                 const play = document.createElement("button");
                 play.className = "secondary";

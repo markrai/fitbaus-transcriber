@@ -13,8 +13,8 @@ from transcriber.narrator_synthesis import (
     checked_source, create_plan, is_digest, read_object, review_template, seal,
 )
 from .audiobook import (
-    BITRATE, BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
-    epub_presentation, ffmetadata, file_digest, mux_m4b,
+    BITRATE, MASTERED_BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
+    epub_presentation, ffmetadata, file_digest, master_m4b,
 )
 from .coordinator import require_ffmpeg
 from .audiobook_library import list_books, open_verified
@@ -172,19 +172,19 @@ def assemble_audiobook(config, source, plan, result, epub_raw):
     os.close(fd)
     try:
         candidate = Path(temporary)
-        mux_m4b(require_ffmpeg(), directory / "program.wav", directory / "chapters.ffmeta",
-                cover_path, title, author, candidate)
+        mastering = master_m4b(require_ffmpeg(), directory / "program.wav", directory / "chapters.ffmeta",
+                               cover_path, title, author, candidate)
         with candidate.open("rb") as stream:
             digest, size = file_digest(stream)
         os.replace(candidate, m4b_path)
     finally:
         Path(temporary).unlink(missing_ok=True)
-    book = seal({"schema": BOOK_SCHEMA, "job_id": result["job_id"],
+    book = seal({"schema": MASTERED_BOOK_SCHEMA, "job_id": result["job_id"],
                  "plan_sha256": plan["plan_sha256"], "title": title, "author": author,
                  "chapters": chapters, "seconds": seconds, "m4b_sha256": digest,
                  "m4b_bytes": size, "peak_dbfs": PEAK_DBFS,
                  "chapter_pause_s": CHAPTER_PAUSE_S, "bitrate": BITRATE,
-                 "research_only": True, "synthesis_qualified": False}, "book_id")
+                 "mastering": mastering, "research_only": True, "synthesis_qualified": False}, "book_id")
     atomic_bytes(directory / "book.json", canonical(book))
     return directory, book
 
@@ -391,7 +391,7 @@ class NarratorWorkbench:
             if audiobook is not None:
                 state = {"running": "Creating audiobook · GPU", "paused": "Audiobook paused",
                          "pausing": "Pausing after current batch", "cancelling": "Cancelling after current batch",
-                         "assembling": "Assembling audiobook", "ready": "Audiobook ready",
+                         "assembling": "Mastering audiobook", "ready": "Audiobook ready",
                          "failed": "Audiobook failed",
                          "cancelled": "Audiobook cancelled"}[audiobook["state"]]
                 error = audiobook["error"]
@@ -645,7 +645,7 @@ class NarratorWorkbench:
                         "book_id": assembled["book_id"], "title": assembled["title"],
                         "seconds": assembled["seconds"],
                         "chapters": len(assembled["chapters"]),
-                        "m4b_bytes": assembled["m4b_bytes"]}
+                        "m4b_bytes": assembled["m4b_bytes"], "mastering": assembled.get("mastering")}
                     book["record"] = assembled
                     book["state"] = "ready"
         except NarratorUIError as failure:

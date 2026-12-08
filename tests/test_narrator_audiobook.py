@@ -1,5 +1,6 @@
 import io
 import json
+import math
 import shutil
 import struct
 import tempfile
@@ -12,7 +13,8 @@ from unittest.mock import patch
 from transcriber.narrator_source import manifest, section
 from transcriber.narrator_synthesis import canonical, seal, sha
 from transcriber.workbench.audiobook import (
-    assemble_checkpoint_program, assemble_program, cover_from_epub, ffmetadata, mux_m4b, read_wav, sanitize_ascii,
+    MASTERED_BOOK_SCHEMA, MASTERING_POLICY, assemble_checkpoint_program, assemble_program, cover_from_epub,
+    ffmetadata, master_m4b, mastering_gain, measure_loudness, mux_m4b, read_wav, sanitize_ascii, valid_mastering,
 )
 from transcriber.workbench.narrator import (
     AUDIOBOOK_BUDGET, NarratorUIError, NarratorWorkbench, audiobook_plan,
@@ -153,6 +155,34 @@ class AssemblyTests(unittest.TestCase):
             archive.writestr("mimetype", "application/epub+zip")
         self.assertIsNone(cover_from_epub(bare.getvalue()))
 
+    def test_mastering_gain_limits(self):
+        self.assertEqual(mastering_gain(-30.0, -20.0), 11.0)
+        self.assertEqual(mastering_gain(-50.0, -30.0), 12.0)
+        self.assertEqual(mastering_gain(-30.0, -5.0), 1.0)
+        self.assertEqual(mastering_gain(-12.0, -3.0), -7.0)
+        self.assertEqual(mastering_gain(None, -20.0), 0.0)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required for mastering test")
+    def test_mastering_measures_encoded_output(self):
+        frames = [round(1800 * math.sin(2 * math.pi * 440 * index / 24000))
+                  for index in range(24000 * 3)]
+        raw, chapters, _ = assemble_program([frames])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            wav = root / "program.wav"
+            meta = root / "chapters.ffmeta"
+            out = root / "book.m4b"
+            wav.write_bytes(raw)
+            meta.write_bytes(ffmetadata("Title", "Author", chapters))
+            result = master_m4b(shutil.which("ffmpeg"), wav, meta, None, "Title", "Author", out)
+            self.assertTrue(valid_mastering(result))
+            self.assertGreater(result["gain_db"], 0)
+            self.assertAlmostEqual(result["output_lufs"], -19.0, delta=0.8)
+            self.assertLessEqual(result["output_true_peak_dbtp"], -3.0)
+            self.assertEqual(wav.read_bytes(), raw)
+            self.assertEqual(measure_loudness(shutil.which("ffmpeg"), out),
+                             (result["output_lufs"], result["output_true_peak_dbtp"]))
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required for mux test")
     def test_mux_m4b_with_chapters(self):
         raw, chapters, _ = assemble_program([tone(24000, 8000)])
@@ -281,6 +311,34 @@ class AudiobookWorkerTests(unittest.TestCase):
         self.assertIsNone(status["eta_s"])
         self.assertEqual(len(status["sections"]), 2)
         self.assertEqual(status["state"], "running")
+
+    def test_mastered_record_is_backward_compatible_with_library(self):
+        from transcriber.workbench.audiobook_library import list_books, open_verified
+        with tempfile.TemporaryDirectory() as temporary:
+            config = {"work_dir": temporary}
+            job = "c" * 64
+            directory = Path(temporary) / "audiobooks" / job
+            directory.mkdir(parents=True)
+            mastering = {"policy": MASTERING_POLICY, "target_lufs": -19.0,
+                         "true_peak_limit_dbtp": -3.0, "input_lufs": -25.0,
+                         "input_true_peak_dbtp": -12.0, "gain_db": 6.0,
+                         "output_lufs": -19.1, "output_true_peak_dbtp": -6.0}
+            fields = {"schema": MASTERED_BOOK_SCHEMA, "job_id": job,
+                      "plan_sha256": "d" * 64, "title": "T", "author": "A",
+                      "chapters": [], "seconds": 1.0, "m4b_sha256": sha(b"audio"),
+                      "m4b_bytes": 5, "peak_dbfs": -3.0, "chapter_pause_s": 1.0,
+                      "bitrate": "64k", "research_only": True,
+                      "synthesis_qualified": False, "mastering": mastering}
+            (directory / "book.m4b").write_bytes(b"audio")
+            (directory / "book.json").write_bytes(canonical(seal(fields, "book_id")))
+            self.assertEqual(list_books(config)["books"][0]["mastering"], mastering)
+            stream, size = open_verified(config, job)
+            with stream:
+                self.assertEqual(stream.read(), b"audio")
+            self.assertEqual(size, 5)
+            mastering["output_true_peak_dbtp"] = -2.0
+            (directory / "book.json").write_bytes(canonical(seal(fields, "book_id")))
+            self.assertEqual(list_books(config)["skipped"], 1)
 
     def test_audiobook_serves_only_verified_bytes(self):
         app = NarratorWorkbench()
