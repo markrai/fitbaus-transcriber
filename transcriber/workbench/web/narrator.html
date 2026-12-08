@@ -60,6 +60,14 @@
 <div class="section-header"><h2>My Audiobooks</h2><button class="secondary" id="library-refresh">Refresh</button></div>
 <p id="library-status" role="status">Loading saved audiobooks…</p>
 <div id="library-books"></div>
+<p id="delivery-config" class="muted" hidden></p>
+<div id="delivery-panel" hidden>
+<h3>Send to Audiobookshelf</h3>
+<p id="delivery-title"></p>
+<label class="enrichment-option"><input id="delivery-approval" type="checkbox"> I confirm this is a private, non-commercial research library restricted to authorized users, and I have the rights to transfer this audiobook.</label>
+<div class="actions"><button id="delivery-confirm" disabled>Send M4B</button><button class="secondary" id="delivery-cancel">Cancel</button></div>
+</div>
+<p id="delivery-status" role="status"></p>
 <div id="library-player" hidden><p id="library-playing"></p><audio id="library-audio" controls preload="none"></audio><p><a class="review-link" id="library-download" href="">Download M4B</a></p></div>
 </section>
 <footer>Private local research · No publication or cloud upload</footer>

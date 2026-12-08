@@ -14,6 +14,9 @@ let activeBook = null;
 let bookAudioKey = "";
 let libraryKey = "";
 let libraryLoading = false;
+let deliveryBook = null;
+let deliveryAvailable = false;
+let delivering = false;
 let libraryPlaying = "";
 let lastBookReady = "";
 let projectsLoading = false;
@@ -32,7 +35,10 @@ function error(message) {
 }
 
 function controls() {
-    const busy = working || uploading;
+    const busy = working || uploading || delivering;
+    $("delivery-confirm").disabled = busy || !deliveryAvailable || !deliveryBook || !$("delivery-approval").checked;
+    $("delivery-cancel").disabled = delivering;
+    for (const button of $("library-books").querySelectorAll(".deliver-book")) button.disabled = busy;
     $("ebook").disabled = busy;
     $("prepare").disabled = busy || !$("ebook").files.length;
     $("sections").disabled = busy;
@@ -279,13 +285,61 @@ function libraryFilename(book) {
     return ([book.title || "Audiobook", book.author].filter(Boolean).join(" - ")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120) + ".m4b";
 }
 
+function closeDelivery() {
+    deliveryBook = null;
+    $("delivery-approval").checked = false;
+    $("delivery-panel").hidden = true;
+    controls();
+}
+
+function chooseDelivery(book) {
+    if (!deliveryAvailable || delivering || working || uploading) return;
+    deliveryBook = book;
+    $("delivery-title").textContent = book.title;
+    $("delivery-panel").hidden = false;
+    $("delivery-approval").checked = false;
+    $("delivery-status").textContent = "";
+    controls();
+    $("delivery-approval").focus();
+}
+
+$("delivery-approval").addEventListener("change", controls);
+$("delivery-cancel").addEventListener("click", closeDelivery);
+$("delivery-confirm").addEventListener("click", async () => {
+    if (!deliveryBook || delivering || working || uploading || !deliveryAvailable || !$("delivery-approval").checked) return;
+    const book = deliveryBook;
+    delivering = true;
+    ++requestVersion;
+    controls();
+    $("delivery-status").textContent = "Verifying and transferring audiobook…";
+    try {
+        const result = await api("deliver", {method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({job_id: book.job_id, book_id: book.book_id, private_research: true})});
+        $("delivery-status").textContent = result.state === "already_delivered"
+            ? "Identical audiobook already in the private library folder."
+            : "Audiobook transferred. Audiobookshelf will discover it on its next scan.";
+        closeDelivery();
+    } catch (failure) {
+        $("delivery-status").textContent = failure.message;
+        $("delivery-approval").checked = false;
+    } finally {
+        delivering = false;
+        controls();
+        await refresh();
+    }
+});
+
 async function refreshLibrary() {
     if (libraryLoading) return;
     libraryLoading = true;
     $("library-refresh").disabled = true;
     try {
         const result = await api("library");
-        const key = JSON.stringify(result.books);
+        deliveryAvailable = result.delivery_available === true;
+        $("delivery-config").hidden = deliveryAvailable;
+        $("delivery-config").textContent = "Configure a dedicated private Audiobookshelf library folder to enable direct transfer.";
+        if (!deliveryAvailable && !delivering) closeDelivery();
+        const key = JSON.stringify([result.books, deliveryAvailable]);
         if (key !== libraryKey) {
             libraryKey = key;
             $("library-books").replaceChildren(...result.books.map(book => {
@@ -320,6 +374,13 @@ async function refreshLibrary() {
                 download.href = "/api/narrator/audiobook/" + book.job_id;
                 download.download = libraryFilename(book);
                 row.append(info, play, download);
+                if (deliveryAvailable) {
+                    const send = document.createElement("button");
+                    send.className = "secondary deliver-book";
+                    send.textContent = "Send to Audiobookshelf";
+                    send.addEventListener("click", () => chooseDelivery(book));
+                    row.append(send);
+                }
                 return row;
             }));
         }
@@ -331,6 +392,7 @@ async function refreshLibrary() {
     } finally {
         libraryLoading = false;
         $("library-refresh").disabled = false;
+        controls();
     }
 }
 
@@ -408,7 +470,7 @@ async function refreshProjects() {
 $("projects-refresh").addEventListener("click", refreshProjects);
 
 async function refresh() {
-    if (refreshing || uploading) return;
+    if (refreshing || uploading || delivering) return;
     refreshing = true;
     const version = requestVersion;
     try {
