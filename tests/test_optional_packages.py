@@ -94,11 +94,12 @@ print(json.dumps({'isolated': True}))
 import sys
 from transcriber.workbench.server import load_static_assets
 assets = load_static_assets()
-assert set(assets) == {'/', '/app.js', '/style.css', '/review', '/review.js'}
+assert set(assets) == {'/', '/app.js', '/style.css', '/review', '/review.js',
+                       '/narrator', '/narrator.js'}
 assert all(raw for _, raw in assets.values())
 assert not any(name in sys.modules for name in
                ('numpy', 'ctranslate2', 'faster_whisper', 'huggingface_hub',
-                'PIL', 'heavy', 'stem', 'shared_checkout'))
+                'PIL', 'heavy', 'stem', 'shared_checkout', 'torch', 'transcriber.narrator_breeze'))
 """
         subprocess.run([sys.executable, "-S", "-c", script], cwd=root,
                        capture_output=True, text=True, check=True, timeout=20)
