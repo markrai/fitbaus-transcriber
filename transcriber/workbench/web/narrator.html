@@ -33,7 +33,21 @@
 <label for="budget">New segments per run</label><select id="budget"><option value="1">1 segment</option><option value="2">Up to 2 segments</option><option value="4" selected>Up to 4 segments</option></select>
 <div class="actions"><span>Existing verified checkpoints are reused. Audio is available after the run ends.</span><button id="generate" disabled>Generate preview</button></div>
 </section>
-<footer>Local research only. No publication, chapter mastering, PDF uploads or alternate voices in this preview. A running GPU job is allowed to finish even if the browser is closed.</footer>
+<section id="audiobook" hidden><h2>3. Create audiobook</h2><p>Select any eligible sections. Each selected section becomes a chapter in reading order. One press narrates every segment, then assembles a chaptered M4B.</p>
+<div id="book-sections"></div>
+<div class="actions"><span>Choose chapters</span><span><button id="book-all" class="secondary">Select all</button> <button id="book-none" class="secondary">Select none</button></span></div>
+<label class="enrichment-option"><input type="checkbox" id="book-reviewed"> I reviewed the selected sections and approve omitting all other sections for this audiobook.</label>
+<label class="enrichment-option"><input type="checkbox" id="book-license"> I have reviewed and accept the <a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noopener noreferrer">Breeze research/non-commercial terms</a> for this run.</label>
+<div class="actions"><span>Pause and cancel keep completed checkpoints. A finished book can be resumed by creating it again.</span><button id="book-create" disabled>Create audiobook</button></div>
+<div id="book-output" hidden>
+<p id="book-status" role="status"></p><progress id="book-progress" aria-label="Audiobook segments"></progress>
+<div id="book-chapters" class="narrator-text"></div>
+<div class="narrator-playback"><button id="book-pause" class="secondary">Pause</button><button id="book-resume" class="secondary">Resume</button><button id="book-cancel" class="secondary">Cancel</button></div>
+<audio id="book-audio" controls preload="none"></audio>
+<p><a id="book-download" href="">Download finished M4B</a></p>
+</div>
+</section>
+<footer>Local research only. No publication, PDF uploads or alternate voices in this preview. A running GPU job is allowed to finish even if the browser is closed.</footer>
 </main>
 </body>
 </html>

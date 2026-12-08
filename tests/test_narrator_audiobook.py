@@ -1,0 +1,237 @@
+import io
+import json
+import shutil
+import struct
+import tempfile
+import unittest
+import wave
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from transcriber.narrator_source import manifest, section
+from transcriber.narrator_synthesis import canonical, seal, sha
+from transcriber.workbench.audiobook import (
+    assemble_program, cover_from_epub, ffmetadata, mux_m4b, read_wav, sanitize_ascii,
+)
+from transcriber.workbench.narrator import (
+    AUDIOBOOK_BUDGET, NarratorUIError, NarratorWorkbench, audiobook_plan,
+)
+
+
+def fixture():
+    return manifest(b"private source", "epub", "Fixture", "Author", [
+        section(0, {"spine_index": 0, "member": "one.xhtml", "linear": True},
+                "First chapter text here. " * 40, {}),
+        section(1, {"spine_index": 1, "member": "two.xhtml", "linear": True},
+                "Second chapter text here. " * 40, {}),
+        section(2, {"spine_index": 2, "member": "three.xhtml", "linear": True},
+                "", {"nonlinear_spine_entry": 1}),
+    ], extraction={"engine": "fixture"})
+
+
+def request(source, sections):
+    return {"manifest_sha256": source["manifest_sha256"], "sections": sections,
+            "reviewed": True, "license": True}
+
+
+def tone(frames, amplitude=10000):
+    return [int(amplitude) if i % 2 == 0 else int(-amplitude) for i in range(frames)]
+
+
+def wav_bytes(frames):
+    stream = io.BytesIO()
+    with wave.open(stream, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(24000)
+        audio.writeframes(struct.pack("<%dh" % len(frames), *frames))
+    return stream.getvalue()
+
+
+class AudiobookPlanTests(unittest.TestCase):
+    def test_requires_acks_and_nonempty_eligible_selection(self):
+        source = fixture()
+        good = request(source, [0, 1])
+        for changes in ({"reviewed": False}, {"license": False}, {"sections": []},
+                        {"sections": [0, 99]}, {"sections": [2]}, {"sections": [0, 0.5]},
+                        {"sections": "01"}, {"manifest_sha256": "a" * 64}):
+            with self.subTest(changes=changes), self.assertRaises(NarratorUIError):
+                audiobook_plan(source, {**good, **changes})
+        with self.assertRaises(NarratorUIError):
+            audiobook_plan(None, good)
+
+    def test_includes_selected_sections_in_reading_order(self):
+        source = fixture()
+        review, plan = audiobook_plan(source, request(source, [1, 0]))
+        self.assertEqual(plan["omitted_sections"], [2])
+        self.assertTrue(all(s["section_index"] in (0, 1) for s in plan["segments"]))
+        self.assertEqual([s["section_index"] for s in plan["segments"][:2]], [0, 0])
+        self.assertFalse(plan["synthesis_qualified"])
+        self.assertEqual(review["sections"][0]["decision"], "include")
+        self.assertEqual(review["sections"][2]["decision"], "omit")
+
+
+class AssemblyTests(unittest.TestCase):
+    def test_peak_ceiling_and_chapter_timing(self):
+        loud = tone(24000, 32767)
+        quiet = tone(48000, 1000)
+        raw, chapters, seconds = assemble_program([loud, quiet])
+        self.assertEqual(len(chapters), 2)
+        self.assertAlmostEqual(chapters[0]["end_s"], 1.0, places=2)
+        self.assertAlmostEqual(chapters[1]["start_s"], 2.0, places=2)
+        self.assertAlmostEqual(seconds, 4.0, places=2)
+        self.assertEqual(chapters[0]["title"], "Section 1")
+        program = read_wav(raw)
+        self.assertEqual(len(program), 24000 + 24000 + 48000)
+        peak = max(abs(sample) for sample in program) / 32768.0
+        self.assertLessEqual(peak, 10.0 ** (-3.0 / 20.0) + 1e-4)
+        self.assertGreaterEqual(peak, 0.70)
+        self.assertTrue(all(sample == 0 for sample in program[24000:48000]))
+
+    def test_quiet_audio_passes_through_unchanged(self):
+        frames = tone(24000, 1000)
+        raw, _, _ = assemble_program([frames])
+        self.assertEqual(read_wav(raw), frames)
+
+    def test_rejects_empty_or_silent_sections(self):
+        with self.assertRaises(Exception):
+            assemble_program([[]])
+        with self.assertRaises(Exception):
+            assemble_program([[0] * 24000])
+
+    def test_ffmetadata_is_ascii_chapters(self):
+        chapters = [{"title": "Section 1", "start_s": 0.0, "end_s": 1.5},
+                    {"title": "Section 2", "start_s": 2.5, "end_s": 4.0}]
+        meta = ffmetadata("Title", "Author", chapters).decode("ascii")
+        self.assertIn("START=0", meta)
+        self.assertIn("END=1500", meta)
+        self.assertIn("START=2500", meta)
+
+    def test_sanitize_ascii(self):
+        self.assertEqual(sanitize_ascii("  Héllo—world  ", 8), "H?llo?w")
+        self.assertEqual(sanitize_ascii("", 8), "Untitled")
+
+    def test_cover_from_epub(self):
+        opf = """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="b">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata>
+<manifest><item id="c" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+<item id="x" href="x.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="x"/></spine></package>"""
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("mimetype", "application/epub+zip")
+            archive.writestr("META-INF/container.xml",
+                             '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"'
+                             ' version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf"'
+                             ' media-type="application/oebps-package+xml"/></rootfiles></container>')
+            archive.writestr("OEBPS/content.opf", opf)
+            archive.writestr("OEBPS/cover.jpg", b"\xff\xd8" + b"\x00" * 100)
+            archive.writestr("OEBPS/x.xhtml", "<html/>")
+        cover = cover_from_epub(stream.getvalue())
+        self.assertEqual(cover, (b"\xff\xd8" + b"\x00" * 100, "image/jpeg"))
+        self.assertIsNone(cover_from_epub(b"not a zip"))
+        bare = io.BytesIO()
+        with zipfile.ZipFile(bare, "w") as archive:
+            archive.writestr("mimetype", "application/epub+zip")
+        self.assertIsNone(cover_from_epub(bare.getvalue()))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required for mux test")
+    def test_mux_m4b_with_chapters(self):
+        raw, chapters, _ = assemble_program([tone(24000, 8000)])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "program.wav").write_bytes(raw)
+            (root / "chapters.ffmeta").write_bytes(ffmetadata("T", "A", chapters))
+            out = root / "book.m4b"
+            mux_m4b(shutil.which("ffmpeg"), root / "program.wav",
+                    root / "chapters.ffmeta", None, "T", "A", out)
+            self.assertGreater(out.stat().st_size, 0)
+
+
+class AudiobookWorkerTests(unittest.TestCase):
+    def test_create_pause_resume_cancel_transitions(self):
+        app = NarratorWorkbench()
+        app.source = fixture()
+        app.epub_raw = b"epub"
+        with patch("transcriber.workbench.narrator.render_preview") as render, \
+             patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
+            render.return_value = (None, {"job_id": "a" * 64, "completed_segments": 2,
+                                          "segment_count": 2})
+            assemble.return_value = (None, {"book_id": "b" * 64, "title": "T",
+                                            "seconds": 1.0, "chapters": [{"t": 1}],
+                                            "m4b_bytes": 10, "job_id": "a" * 64})
+            with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}):
+                app.create(request(app.source, [0, 1]))
+            app.run_book()
+            self.assertEqual(app.book["state"], "ready")
+            self.assertFalse(app.running)
+            with self.assertRaises(NarratorUIError):
+                app.pause()
+            with self.assertRaises(NarratorUIError):
+                app.cancel()
+
+    def test_cancel_between_invocations_keeps_checkpoints(self):
+        app = NarratorWorkbench()
+        source = fixture()
+        app.source = source
+        app.epub_raw = b"epub"
+        calls = []
+
+        def fake_render(config, src, review, plan, budget):
+            self.assertEqual(budget, AUDIOBOOK_BUDGET)
+            calls.append(1)
+            app.book["cancelled"] = True
+            return None, {"job_id": "a" * 64, "completed_segments": 1,
+                          "segment_count": 3}
+
+        with patch("transcriber.workbench.narrator.render_preview", side_effect=fake_render), \
+             patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}):
+            app.create(request(source, [0, 1]))
+        app.run_book()
+        self.assertEqual(app.book["state"], "cancelled")
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(app.running)
+
+    def test_book_status_reports_per_section_progress(self):
+        app = NarratorWorkbench()
+        source = fixture()
+        review_plan = audiobook_plan(source, request(source, [0, 1]))
+        import time as time_module
+        app.book = {"plan": review_plan[1], "source": source, "completed": 0,
+                    "state": "running", "error": None, "started": time_module.monotonic(),
+                    "assembled": None, "job_id": None}
+        status = app.book_status()
+        self.assertEqual(status["completed_segments"], 0)
+        self.assertIsNone(status["eta_s"])
+        self.assertEqual(len(status["sections"]), 2)
+        self.assertEqual(status["state"], "running")
+
+    def test_audiobook_serves_only_verified_bytes(self):
+        app = NarratorWorkbench()
+        with tempfile.TemporaryDirectory() as temporary:
+            config = {"work_dir": temporary}
+            job = "c" * 64
+            directory = Path(temporary) / "audiobooks" / job
+            directory.mkdir(parents=True)
+            record = seal({"schema": "fitbaus.narrator-audiobook/v1", "job_id": job,
+                           "plan_sha256": "d" * 64, "title": "T", "author": "A",
+                           "chapters": [], "seconds": 0.0, "m4b_sha256": sha(b"audio"),
+                           "m4b_bytes": 5, "peak_dbfs": -3.0, "chapter_pause_s": 1.0,
+                           "bitrate": "64k", "research_only": True,
+                           "synthesis_qualified": False}, "book_id")
+            (directory / "book.json").write_bytes(canonical(record))
+            (directory / "book.m4b").write_bytes(b"audio")
+            app.book = {"config": config, "assembled": {"book_id": record["book_id"]},
+                        "record": record}
+            self.assertEqual(app.audiobook(job), b"audio")
+            with self.assertRaises(NarratorUIError):
+                app.audiobook("e" * 64)
+            (directory / "book.m4b").write_bytes(b"tampered!")
+            with self.assertRaises(NarratorUIError):
+                app.audiobook(job)
+
+
+if __name__ == "__main__":
+    unittest.main()

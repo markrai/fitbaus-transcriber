@@ -9,6 +9,9 @@ let audioKey = "";
 let activePreview = null;
 let requestVersion = 0;
 let refreshing = false;
+let bookSelection = [];
+let activeBook = null;
+let bookAudioKey = "";
 
 async function api(path, options) {
     const response = await fetch("/api/narrator/" + path, {cache: "no-store", ...options});
@@ -31,6 +34,17 @@ function controls() {
     $("reviewed").disabled = busy || !sectionReady;
     $("license").disabled = busy || !sectionReady;
     $("generate").disabled = busy || !configured || !sectionReady || !$("reviewed").checked || !$("license").checked;
+    const selectable = current ? current.sections.filter(r => r.eligible) : [];
+    const chosen = bookSelection.filter(i => selectable.some(r => r.index === i));
+    $("book-all").disabled = busy || !selectable.length;
+    $("book-none").disabled = busy || !chosen.length;
+    $("book-reviewed").disabled = busy || !chosen.length;
+    $("book-license").disabled = busy || !chosen.length;
+    $("book-create").disabled = busy || !configured || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked;
+    const book = activeBook;
+    $("book-pause").disabled = !book || book.state !== "running";
+    $("book-resume").disabled = !book || book.state !== "paused";
+    $("book-cancel").disabled = !book || (book.state !== "running" && book.state !== "paused");
 }
 
 function showSource(source) {
@@ -38,7 +52,15 @@ function showSource(source) {
     current = source;
     ++sectionVersion;
     sectionReady = false;
+    bookSelection = [];
+    activeBook = null;
+    bookAudioKey = "";
+    $("book-audio").pause();
+    $("book-audio").removeAttribute("src");
+    $("book-audio").load();
+    $("book-output").hidden = true;
     $("review").hidden = !source;
+    $("audiobook").hidden = !source;
     $("book").textContent = source ? [source.title || "Untitled ebook", source.author, source.word_count + " words", source.sections.length + " sections"].filter(Boolean).join(" · ") : "";
     $("sections").replaceChildren();
     $("reviewed").checked = false;
@@ -55,6 +77,74 @@ function showSource(source) {
     }
     $("text").textContent = "";
     $("findings").textContent = "";
+    bookSectionsKey = "";
+    renderBookSections();
+}
+
+let bookSectionsKey = "";
+function renderBookSections(force = false) {
+    const key = (current?.manifest_sha256 || "") + "|" + (working || uploading) + "|" + bookSelection.join(",");
+    if (!force && key === bookSectionsKey) return;
+    bookSectionsKey = key;
+    $("book-sections").replaceChildren();
+    if (!current) return;
+    for (const row of current.sections) {
+        const label = document.createElement("label");
+        label.className = "enrichment-option";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = String(row.index);
+        box.disabled = !row.eligible || working || uploading;
+        box.checked = bookSelection.includes(row.index);
+        box.addEventListener("change", () => {
+            const index = Number(box.value);
+            bookSelection = box.checked ? [...new Set([...bookSelection, index])].sort((a, b) => a - b)
+                                        : bookSelection.filter(i => i !== index);
+            controls();
+        });
+        label.append(box, document.createTextNode(" Section " + (row.index + 1) + " · " + row.word_count + " words" + (row.eligible ? "" : " · unavailable")));
+        $("book-sections").append(label);
+    }
+}
+
+function formatTime(seconds) {
+    if (seconds === null || seconds === undefined) return "—";
+    const total = Math.max(0, Math.round(seconds));
+    return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
+}
+
+function showBook(book) {
+    if (!book) {
+        activeBook = null;
+        bookAudioKey = "";
+        $("book-audio").pause();
+        $("book-audio").removeAttribute("src");
+        $("book-audio").load();
+        $("book-output").hidden = true;
+        return;
+    }
+    activeBook = book;
+    $("book-output").hidden = false;
+    $("book-progress").max = book.segment_count;
+    $("book-progress").value = book.completed_segments;
+    const stateText = {running: "Narrating", paused: "Paused", assembling: "Assembling M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
+    $("book-status").textContent = stateText + " · " + book.completed_segments + " of " + book.segment_count + " segments · elapsed " + formatTime(book.elapsed_s) + " · remaining " + formatTime(book.eta_s) + (book.error ? " · " + book.error : "");
+    $("book-chapters").textContent = book.sections.map(s => "Section " + (s.index + 1) + ": " + s.completed_segments + " of " + s.segment_count + " segments · " + s.word_count + " words").join("\n");
+    if (book.book) {
+        const key = book.book.book_id;
+        if (key !== bookAudioKey) {
+            bookAudioKey = key;
+            $("book-audio").pause();
+            $("book-audio").src = "/api/narrator/audiobook/" + book.job_id;
+        }
+        $("book-download").href = "/api/narrator/audiobook/" + book.job_id;
+        $("book-download").download = "audiobook.m4b";
+    } else if (bookAudioKey) {
+        bookAudioKey = "";
+        $("book-audio").pause();
+        $("book-audio").removeAttribute("src");
+        $("book-audio").load();
+    }
 }
 
 async function loadSection() {
@@ -143,6 +233,8 @@ async function refresh() {
         if (status.error) error(status.error);
         const preview = status.preview;
         if (preview || activePreview) showPreview(preview);
+        if (status.audiobook || activeBook) showBook(status.audiobook);
+        renderBookSections();
         $("generate").textContent = preview && $("sections").value === String(preview.section) && preview.completed_segments < preview.segment_count ? "Generate next segment" : "Generate preview";
     } catch (failure) {
         if (version !== requestVersion) return;
@@ -179,6 +271,70 @@ $("prepare").addEventListener("click", async () => {
         uploading = false;
         await refresh();
     }
+});
+$("book-all").addEventListener("click", () => {
+    if (!current || working || uploading) return;
+    bookSelection = current.sections.filter(r => r.eligible).map(r => r.index);
+    renderBookSections();
+    controls();
+});
+$("book-none").addEventListener("click", () => {
+    bookSelection = [];
+    renderBookSections();
+    controls();
+});
+$("book-reviewed").addEventListener("change", controls);
+$("book-license").addEventListener("change", controls);
+$("book-create").addEventListener("click", async () => {
+    if (!current || working || uploading || !configured || !bookSelection.length) return;
+    error("");
+    working = true;
+    uploading = true;
+    ++requestVersion;
+    controls();
+    try {
+        await api("create", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
+            manifest_sha256: current.manifest_sha256, sections: bookSelection,
+            reviewed: $("book-reviewed").checked, license: $("book-license").checked
+        })});
+        $("book-reviewed").checked = false;
+        $("book-license").checked = false;
+    } catch (failure) {
+        error(failure.message);
+    } finally {
+        uploading = false;
+        await refresh();
+    }
+});
+$("book-pause").addEventListener("click", async () => {
+    try {
+        await api("pause", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    } catch (failure) {
+        error(failure.message);
+    } finally {
+        await refresh();
+    }
+});
+$("book-resume").addEventListener("click", async () => {
+    try {
+        await api("resume", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    } catch (failure) {
+        error(failure.message);
+    } finally {
+        await refresh();
+    }
+});
+$("book-cancel").addEventListener("click", async () => {
+    try {
+        await api("cancel", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    } catch (failure) {
+        error(failure.message);
+    } finally {
+        await refresh();
+    }
+});
+$("book-audio").addEventListener("error", () => {
+    if (bookAudioKey) error("Audiobook audio could not be loaded or failed verification.");
 });
 $("generate").addEventListener("click", async () => {
     if (!sectionReady || working || uploading || !configured) return;

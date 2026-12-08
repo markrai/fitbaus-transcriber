@@ -333,6 +333,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path.startswith("/api/narrator/audio/"):
                 job, index = self.path.removeprefix("/api/narrator/audio/").split("/")
                 self.send(200, "audio/wav", narrator.audio(job, int(index)))
+            elif self.path.startswith("/api/narrator/audiobook/"):
+                job = self.path.removeprefix("/api/narrator/audiobook/")
+                self.send(200, "audio/mp4", narrator.audiobook(job))
             else:
                 self.json({"error": "Unknown Narrator route"}, 404)
         except NarratorUIError as error:
@@ -345,7 +348,9 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Transfer-Encoding") is not None):
             return self.json({"error": "Request rejected"}, 403)
         upload = self.path == "/api/narrator/upload"
-        if not upload and self.path != "/api/narrator/start":
+        if not upload and self.path not in ("/api/narrator/start", "/api/narrator/create",
+                                            "/api/narrator/pause", "/api/narrator/resume",
+                                            "/api/narrator/cancel"):
             return self.json({"error": "Unknown Narrator route"}, 404)
         kind = "application/octet-stream" if upload else "application/json"
         if self.headers.get_content_type() != kind:
@@ -363,9 +368,21 @@ class Handler(BaseHTTPRequestHandler):
             narrator = self.server.workbench.narrator
             if upload:
                 self.json(narrator.prepare(raw))
-            else:
+            elif self.path == "/api/narrator/start":
                 narrator.start(json.loads(raw))
                 self.json({"accepted": True}, 202)
+            elif self.path == "/api/narrator/create":
+                narrator.create(json.loads(raw))
+                self.json({"accepted": True}, 202)
+            elif self.path == "/api/narrator/pause":
+                narrator.pause()
+                self.json({"paused": True})
+            elif self.path == "/api/narrator/resume":
+                narrator.resume()
+                self.json({"resumed": True})
+            else:
+                narrator.cancel()
+                self.json({"cancelled": True})
         except NarratorUIError as error:
             self.json({"error": str(error)}, error.status)
         except (ValueError, TypeError, RecursionError):
