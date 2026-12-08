@@ -126,3 +126,19 @@ python -m transcriber.narrator_breeze research-run \
 Explicitly acknowledge the research/non-commercial license only after reviewing the terms. Each invocation admits at most 16 new segments and returns a research-only checkpoint summary. Use one new segment for initial physical qualification; repeat the same command to resume. Reference assets are copied into a private temporary directory and reverified before use; the originals are not modified. Upstream offline flags are set before inference imports; no remote checkpoint identifier is accepted. The adapter checks prompt shape and observed codec-step budget against the pinned 2048 sequence and 1500 generation limits, and rejects limit-reaching or invalid audio instead of committing it. These checks are conservative, not proof of complete or correct speech. The full B1 audition reference may exhaust context for some passages: if so, stop and qualify a shorter excerpt with its exact transcript rather than silently changing the reference or splitting already-bound checkpoints.
 
 Physical CUDA execution, voice identity/continuity, output fidelity, long-form quality, global GPU coordination and worker termination remain pending. Do not run concurrently with Heavy Transcriber or other GPU-intensive jobs. Run only as a dedicated local research process; no production Workbench endpoint or publishing path is enabled.
+
+## N.2C.1 conservative shared GPU ownership
+
+The supported Heavy Workbench launchers (root heavy.bat/heavy.sh, legacy app launcher and canonical module CLI) and the Breeze research CLI now acquire the same per-user GPU reservation before starting a supervised GPU process. Windows uses LOCALAPPDATA/FitBaus/gpu; WSL2 resolves the Windows user's LOCALAPPDATA through Windows interop and wslpath, failing closed if unavailable. Native Linux uses ~/.local/state/fitbaus/gpu. The reservation is an atomic directory creation, independent of repository/work directories. Do not redirect LOCALAPPDATA or run the two workloads under different Windows users. This is cooperative application ownership, not an OS-wide GPU scheduler or protection against old launchers, custom scripts, Ollama, other users or unrelated GPU applications.
+
+The parent holds the reservation until the child process has exited, including nonzero exits. A second supported workload is rejected, not queued. Because Whisper retains its model in the Workbench process, even an idle open Heavy Workbench reserves the GPU in this phase. Close the Workbench completely before launching Breeze; closing the browser tab alone does not stop it. A running Heavy batch is allowed to finish on ordinary UI shutdown. Help and model-inventory commands do not reserve the GPU. GPU workers require the supervisor's matching private token; this is not a security boundary against arbitrary local code.
+
+Inspect ownership from either environment:
+
+```sh
+python -m transcriber.gpu_ownership status
+```
+
+A killed supervisor or incomplete reservation remains locked. Never infer staleness from a PID alone (Windows and WSL PID spaces differ). Inspect both environments and GPU activity, ensure the old supervisor and all inference processes have exited, then manually remove only the reported gpu-reservation directory after verifying its contents. No automatic stale-lock stealing or forced process termination is implemented. A repeated interruption while the supervisor is waiting retains the reservation. Do not remove a live reservation.
+
+Physical cross-boundary atomicity and process-exit qualification on Titan remain mandatory. The next phase will replace process-lifetime exclusion with a qualified worker lifecycle that lets an idle Workbench remain open while switching between models, without releasing ownership before GPU cleanup. Current behavior deliberately favors safety over concurrent UI availability.
