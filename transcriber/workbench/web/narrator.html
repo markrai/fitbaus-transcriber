@@ -35,10 +35,15 @@
 <label id="book-deliver-option" class="enrichment-option" hidden><input type="checkbox" id="book-deliver"> Automatically send this audiobook and the complete source EPUB to my configured private, non-commercial Audiobookshelf research library. I have the rights to transfer both files.</label>
 <p id="book-deliver-note" class="muted" hidden>Delivery uses the configured private folder. Audiobookshelf must index it separately.</p>
 <div id="book-recovery" hidden><p id="book-recovery-text" role="status"></p><progress id="book-recovery-progress" aria-label="Saved audiobook progress"></progress></div>
-<div id="book-completed-recovery" hidden><p id="book-completed-note" class="muted"></p><button id="book-use-completed" class="secondary" type="button">Use completed chapters</button></div>
-<button id="book-create" disabled>Create audiobook</button>
-<button id="book-finish" hidden disabled>Finish audiobook (no GPU)</button>
-<p class="muted">One click narrates the selected chapters in reading order. Existing matching checkpoints are reused.</p>
+<div id="book-completed-recovery" hidden>
+<p id="book-completed-note" class="muted" role="status"></p>
+<button id="book-use-completed" class="secondary" type="button" aria-describedby="book-completed-note book-skip-help" title="Select every fully narrated chapter and deselect unfinished chapters. Review the selection, then create the M4B from saved audio. No audio is deleted and clicking this button does not start a job.">Skip unfinished chapters</button>
+<p id="book-skip-help" class="muted">Changes the chapter selection only. You can review it before creating the M4B. Saved audio is kept.</p>
+</div>
+<button id="book-create" aria-describedby="book-create-help" disabled>Create audiobook</button>
+<p id="book-create-help" class="muted">Narrates the selected chapters in reading order, reusing matching saved audio.</p>
+<button id="book-finish" aria-describedby="book-finish-help" title="Assemble the selected completed chapters into a chaptered M4B from verified saved audio. Unselected chapters are omitted. No new narration or GPU synthesis is needed." hidden disabled>Create M4B from saved audio</button>
+<p id="book-finish-help" class="muted" hidden>Review and approve the selected chapters above, then create the M4B. No new narration is needed. Unselected chapters are omitted; their saved audio is kept.</p>
 </section>
 </div>
 <section id="saved-projects">

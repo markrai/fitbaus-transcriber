@@ -235,6 +235,18 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 for id_ in ("books", "start", "ebook", "book-create", "book-recovery", "book-recovery-progress", "book-use-completed", "book-finish", "error", "narrator-error",
                             "transcriber-panel", "narrator-panel"):
                     self.assertIn(id_, parser.ids)
+                for button_id, description_ids in (
+                        ("book-use-completed", ["book-completed-note", "book-skip-help"]),
+                        ("book-finish", ["book-finish-help"])):
+                    button = parser.ids[button_id]
+                    self.assertTrue(button.get("title"))
+                    self.assertEqual(button["aria-describedby"].split(), description_ids)
+                    for description_id in description_ids:
+                        self.assertIn(description_id, parser.ids)
+                self.assertEqual(parser.ids["book-create"]["aria-describedby"], "book-create-help")
+                self.assertIn("book-create-help", parser.ids)
+                self.assertIn(b"Skip unfinished chapters", assets[route][1])
+                self.assertIn(b"Create M4B from saved audio", assets[route][1])
                 self.assertNotIn("hidden", parser.ids[active + "-panel"])
                 self.assertIn("hidden", parser.ids[inactive + "-panel"])
                 self.assertEqual(parser.ids[active + "-mode"]["aria-current"], "page")
