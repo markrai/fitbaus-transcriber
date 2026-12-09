@@ -833,6 +833,8 @@ async function checkBookIndex(entry) {
             link.href = result.url;
             link.hidden = false;
         }
+        if (book.api_delivery && ["indexed", "not_indexed", "incomplete", "conflict", "inconclusive"].includes(result.state))
+            await refreshLibrary();
         return result.state;
     } catch (failure) {
         if (!stillCurrent()) return "inconclusive";
@@ -955,7 +957,7 @@ async function refreshLibrary() {
                 if (["transferred", "audio_only", "uncertain"].includes(book.delivery)) {
                     const check = document.createElement("button");
                     check.className = "secondary check-index";
-                    check.textContent = "Check Audiobookshelf";
+                    check.textContent = book.local_audio === false ? "Check & open Audiobookshelf" : "Check Audiobookshelf";
                     const note = document.createElement("small");
                     note.setAttribute("role", "status");
                     info.append(note);
@@ -973,7 +975,16 @@ async function refreshLibrary() {
                             indexWatch.finished = true;
                         }
                     });
+                    const previous = indexRows.get(book.book_id);
                     if (indexAuthState !== "connected") note.textContent = indexLabels.sign_in;
+                    else if (previous?.book.job_id === book.job_id &&
+                             previous.note.textContent === indexLabels[observation?.state]) {
+                        note.textContent = previous.note.textContent;
+                        if (!previous.link.hidden && previous.link.href && observation?.state === "indexed") {
+                            link.href = previous.link.href;
+                            link.hidden = false;
+                        }
+                    }
                     row.append(check, link);
                 }
                 return row;

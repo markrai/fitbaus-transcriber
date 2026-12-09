@@ -258,7 +258,8 @@ def release_local(config, library, ident, token):
 
 def transaction_record(folder, targets, state):
     atomic_bytes(folder / "transaction.json", canonical(seal({
-        "schema": "fitbaus.narrator-cleanup/v1", "targets": [list(t) for t in targets],
+        "schema": ("fitbaus.narrator-cleanup/v2" if any(t[0] == "local-audio" for t in targets)
+                   else "fitbaus.narrator-cleanup/v1"), "targets": [list(t) for t in targets],
         "state": state,
     }, "transaction_id")))
 
@@ -269,12 +270,17 @@ def read_transaction(folder):
     safe_info(marker)
     row = read_object(marker, 1024 * 1024)
     if (not isinstance(row, dict) or set(row) != {"schema", "targets", "state", "transaction_id"}
-            or row["schema"] != "fitbaus.narrator-cleanup/v1"
+            or row["schema"] not in ("fitbaus.narrator-cleanup/v1", "fitbaus.narrator-cleanup/v2")
             or row["state"] not in ("staging", "committed")
             or not isinstance(row["targets"], list) or not row["targets"]
             or len(row["targets"]) > 5 * MAX_DIRECTORIES
             or any(not isinstance(t, list) or len(t) != 2 or t[0] not in KINDS or not is_digest(t[1])
                    for t in row["targets"])
+            or (row["schema"] == "fitbaus.narrator-cleanup/v1" and any(t[0] == "local-audio" for t in row["targets"]))
+            or (row["schema"] == "fitbaus.narrator-cleanup/v2" and (
+                len([t for t in row["targets"] if t[0] == "local-audio"]) != 1
+                or any(t[0] not in ("local-audio", "narrator-research") or t[1] != row["targets"][0][1]
+                       for t in row["targets"])))
             or len({tuple(t) for t in row["targets"]}) != len(row["targets"])
             or seal({k: v for k, v in row.items() if k != "transaction_id"}, "transaction_id") != row):
         raise SynthesisError("Cleanup journal could not be verified.")

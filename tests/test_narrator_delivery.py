@@ -10,7 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from transcriber.narrator_synthesis import canonical, seal, sha, SynthesisError
+from transcriber.narrator_synthesis import canonical, seal, sha, SynthesisError, JOB_SCHEMA
+from transcriber.workbench import audiobook_cleanup as cleanup
+from transcriber.workbench.audiobook_library import list_books, open_verified, release_proof
 from transcriber.workbench.audiobook_delivery import (DESTINATION_ENV, delivery_root, publish_file,
     deliver_project, delivery_receipt, delivery_summary, destination_identity)
 from transcriber.workbench.audiobook_projects import save_project
@@ -300,6 +302,111 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(SynthesisError):
             api_delivery.deliver_api(*args[:-1], {**target, "account": "different-user"})
         self.assertEqual(state["uploads"], 1)
+
+    def release_fixture(self):
+        job = seal({"schema": JOB_SCHEMA, "plan_sha256": self.record["plan_sha256"],
+                    "segment_count": 1, "adapter_sha256": "d" * 64,
+                    "reference_profile_sha256": "e" * 64,
+                    "research_only": True, "synthesis_qualified": False}, "job_id")
+        old_directory = self.directory
+        self.job = job["job_id"]
+        self.directory = old_directory.with_name(self.job)
+        old_directory.rename(self.directory)
+        self.record = seal({**{k: v for k, v in self.record.items() if k != "book_id"},
+                            "job_id": self.job}, "book_id")
+        (self.directory / "book.json").write_bytes(canonical(self.record))
+        checkpoints = Path(self.config["work_dir"]) / "narrator-research" / self.job
+        checkpoints.mkdir(parents=True)
+        (checkpoints / "job.json").write_bytes(canonical(job))
+        (checkpoints / "000000.wav").write_bytes(b"checkpoint")
+        project, raw = self.project()
+        library, state = self.api_server()
+        target = api_delivery.destinations(library)[0]["target"]
+        api_delivery.deliver_api(self.config, library, self.job, self.record["book_id"],
+                                 project["project_id"], target)
+        state["indexed"] = True
+        return project, raw, library, state, checkpoints
+
+    def test_release_requires_fresh_verification_and_retains_publication(self):
+        project, raw, library, state, checkpoints = self.release_fixture()
+        app = NarratorWorkbench()
+        request = {"action": "review", "kind": "release", "identity": self.job}
+        with patch("transcriber.workbench.narrator.read_config", return_value=self.config), \
+                patch("transcriber.workbench.narrator.gpu_ownership.acquire", return_value=("fixture", {})), \
+                patch("transcriber.workbench.narrator.gpu_ownership.release"):
+            review = app.storage_cleanup(request)
+            self.assertEqual(review["bytes"], len(self.raw) + sum(p.stat().st_size for p in checkpoints.iterdir()))
+            self.assertEqual(review["job_count"], 1)
+            confirm = {**request, "action": "delete", "token": review["token"], "confirm": True}
+            with self.assertRaises(NarratorUIError):
+                app.storage_cleanup(confirm)
+            state["files"]["book.m4b"] = b"x" * len(self.raw)
+            with self.assertRaisesRegex(NarratorUIError, "Remote audio and EPUB"):
+                app.storage_cleanup(confirm, library=library)
+            self.assertTrue(checkpoints.exists())
+            self.assertEqual((self.directory / "book.m4b").read_bytes(), self.raw)
+            state["files"]["book.m4b"] = self.raw
+            result = app.storage_cleanup(confirm, library=library)
+            self.assertFalse(result["cleanup_pending"])
+            self.assertFalse(checkpoints.exists())
+            self.assertFalse((self.directory / "book.m4b").exists())
+            self.assertEqual(state["files"]["source.epub"], raw)
+            self.assertEqual(state["files"]["book.m4b"], self.raw)
+            self.assertIsNotNone(release_proof(self.config, self.record))
+            book = list_books(self.config)["books"][0]
+            self.assertEqual(book["book_id"], self.record["book_id"])
+            self.assertFalse(book["local_audio"])
+            with self.assertRaises(OSError):
+                open_verified(self.config, self.job)
+            app = NarratorWorkbench()
+            identity = {"job_id": self.job, "book_id": self.record["book_id"]}
+            state["permission"] = False
+            self.assertEqual(app.check_index(library, identity)["state"], "indexed")
+            version = app.collection()["groups"][0]["versions"][0]
+            self.assertEqual(version["lifecycle"]["stage"], "remote_only")
+            state["indexed"] = False
+            self.assertEqual(app.check_index(library, identity)["state"], "not_indexed")
+            version = app.collection()["groups"][0]["versions"][0]
+            self.assertEqual(version["lifecycle"]["stage"], "needs_attention")
+            self.assertFalse(version["books"][0]["local_audio"])
+            self.assertEqual(state["uploads"], 1)
+        self.assertEqual(api_delivery.api_receipt(self.config, self.job, self.record["book_id"])["project_id"],
+                         project["project_id"])
+
+    def test_release_cleanup_rollback_and_recovery(self):
+        _, _, library, state, checkpoints = self.release_fixture()
+        plan = cleanup.release_plan(self.config, self.job)
+        rename = os.rename
+        calls = 0
+
+        def fail_second(source, target):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("fixture staging failure")
+            return rename(source, target)
+
+        with patch.object(cleanup.os, "rename", side_effect=fail_second):
+            with self.assertRaisesRegex(SynthesisError, "original storage restored"):
+                cleanup.release_local(self.config, library, self.job, plan["token"])
+        self.assertFalse(cleanup.pending_cleanup(self.config))
+        self.assertTrue(checkpoints.exists())
+        self.assertEqual((self.directory / "book.m4b").read_bytes(), self.raw)
+        plan = cleanup.release_plan(self.config, self.job)
+        with patch.object(cleanup.shutil, "rmtree", side_effect=OSError("fixture cleanup failure")):
+            result = cleanup.release_local(self.config, library, self.job, plan["token"])
+        self.assertTrue(result["cleanup_pending"])
+        self.assertTrue(cleanup.pending_cleanup(self.config))
+        cleanup.recover_cleanup(self.config)
+        self.assertFalse(cleanup.pending_cleanup(self.config))
+        self.assertFalse(list_books(self.config)["books"][0]["local_audio"])
+        self.assertEqual(state["uploads"], 1)
+
+    def test_missing_audio_without_release_proof_not_treated_as_published(self):
+        (self.directory / "book.m4b").unlink()
+        result = list_books(self.config)
+        self.assertEqual(result["books"], [])
+        self.assertEqual(result["skipped"], 1)
 
     def test_api_discovery_requires_upload_permission(self):
         library, state = self.api_server()
