@@ -10,6 +10,7 @@ from transcriber.narrator_synthesis import canonical, seal, sha
 from transcriber.workbench.narrator import NarratorUIError, NarratorWorkbench, audiobook_plan
 from transcriber.narrator_synthesis import JOB_SCHEMA
 from transcriber.workbench import audiobook_cleanup as cleanup
+from transcriber.workbench import audiobook_lifecycle as lifecycle
 import os
 
 
@@ -172,6 +173,53 @@ class StorageCleanupTests(unittest.TestCase):
         (output / "book.json").write_bytes(canonical(book))
         (output / "book.m4b").write_bytes(audio)
         return project, (self.root / "projects" / project["project_id"], inputs, checkpoints, output)
+
+    def test_mastered_output_with_saved_intent_is_delivery_pending_after_restart(self):
+        project, paths = self.version([1])
+        target = {"server": "http://example.test", "account": "u", "library": "l",
+                  "folder": "f", "root": "/books"}
+        intent = lifecycle.save_intent(self.config, project, None, target, None)
+        app = NarratorWorkbench()
+        with patch("transcriber.workbench.narrator.read_config", return_value=self.config), \
+                patch("transcriber.workbench.narrator.prepare_epub", return_value=self.source), \
+                patch("transcriber.workbench.narrator.threading.Thread") as worker:
+            result = app.collection()
+            version = result["groups"][0]["versions"][0]
+            self.assertEqual(version["lifecycle"]["stage"], "delivery_pending")
+            self.assertEqual(version["books"][0]["production_intent"]["destination_key"], intent["destination_key"])
+            self.assertEqual(version["books"][0]["delivery"], "pending")
+            restored = app.restore_project({"project_id": project["project_id"]})
+            self.assertTrue(restored["mastered"])
+            self.assertIsNone(restored["recovery"])
+            with self.assertRaisesRegex(NarratorUIError, "already has a mastered"):
+                app.create(selection(self.source))
+            worker.assert_not_called()
+        lifecycle.require_destination(self.config, project, "api", intent["destination_key"])
+        with self.assertRaisesRegex(SynthesisError, "approved destination"):
+            lifecycle.require_destination(self.config, project, "api", "e" * 64)
+        self.assertTrue(all(path.exists() for path in paths))
+
+    def test_unfinished_recovery_dependency_protects_original_checkpoint_job(self):
+        project, paths = self.version([0, 1])
+        _, plan = audiobook_plan(self.source, {**selection(self.source), "sections": [1]})
+        other = save_project(self.config, self.source, plan, RAW)
+        lifecycle.save_intent(self.config, other, None, None, paths[2].name)
+        with self.assertRaisesRegex(SynthesisError, "unfinished version needs"):
+            cleanup.deletion_plan(self.config, "version", project["project_id"])
+        self.assertTrue(all(path.exists() for path in paths))
+        plan = cleanup.deletion_plan(self.config, "source", project["source_sha256"])
+        self.assertEqual(plan["project_count"], 2)
+
+    def test_invalid_intent_is_not_silently_treated_as_local(self):
+        project, paths = self.version([1])
+        marker = paths[0] / "production.json"
+        marker.write_bytes(b'{"invalid": true}')
+        with self.assertRaises(SynthesisError):
+            lifecycle.read_intent(self.config, project)
+        with patch("transcriber.workbench.narrator.read_config", return_value=self.config):
+            version = NarratorWorkbench().collection()["groups"][0]["versions"][0]
+        self.assertEqual(version["lifecycle"]["stage"], "needs_attention")
+        self.assertEqual(version["books"][0]["delivery"], "invalid")
 
     def test_delete_exact_version_preserves_sibling_and_reports_bytes(self):
         project, paths = self.version([1])

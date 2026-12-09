@@ -9,7 +9,8 @@ from transcriber.narrator_synthesis import (
     job_lock, read_object, seal, sha,
 )
 from .audiobook_projects import list_projects
-from .audiobook_library import record_for
+from .audiobook_library import record_for, list_books
+from .audiobook_lifecycle import read_intent
 
 KINDS = ("projects", "inputs", "narrator-research", "audiobooks")
 MAX_DIRECTORIES = 512
@@ -139,6 +140,13 @@ def deletion_plan(config, kind, ident):
                         or seal({k: v for k, v in row.items() if k != "plan_sha256"}, "plan_sha256") != row):
                     raise SynthesisError("Narration input ownership cannot be verified.")
                 targets.append(("inputs", plan))
+    if jobs:
+        mastered = {book["plan_sha256"] for book in list_books(config)["books"]}
+        for project in rows:
+            if project["project_id"] not in chosen:
+                intent = read_intent(config, project)
+                if intent and intent["recovery_job"] in jobs and project["plan_sha256"] not in mastered:
+                    raise SynthesisError("Another unfinished version needs these recovery checkpoints.")
     output_count = 0
     for path in inventory(root, "audiobooks"):
         if kind == "output" and path.name != ident:

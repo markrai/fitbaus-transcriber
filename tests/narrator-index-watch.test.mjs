@@ -79,6 +79,44 @@ test("library renders on startup and a failed render can be retried", async () =
     assert.equal(vm.runInContext("indexRows.size", context), 1);
 });
 
+test("saved destination survives discovery and cannot silently switch to another library", () => {
+    const {context, node} = narratorHarness();
+    vm.runInContext(`
+        apiDestinations = [{key: "other", label: "Other library"}];
+        restoreDestination({mode: "api", destination_key: "original"});
+    `, context);
+    assert.equal(node("abs-destination").value, "");
+    assert.equal(vm.runInContext("automaticDeliveryConfigured", context), false);
+    vm.runInContext('apiDestinations.push({key: "original", label: "Original library"}); renderDestinations()', context);
+    assert.equal(node("abs-destination").value, "original");
+    assert.equal(vm.runInContext("automaticDeliveryConfigured", context), true);
+    assert.equal(vm.runInContext('canDeliverBook({delivery: "pending", production_intent: {mode: "api", destination_key: "original"}})', context), true);
+    assert.equal(vm.runInContext('canDeliverBook({delivery: "pending", production_intent: {mode: "api", destination_key: "other"}})', context), false);
+});
+
+test("mastered selection disables redundant production while fully saved narration offers mastering", () => {
+    const {context, node} = narratorHarness();
+    vm.runInContext(`
+        current = {sections: [{index: 1, eligible: true}]};
+        configured = true;
+        bookSelection = restoredSelection = [1];
+        restoredMastered = true;
+        controls();
+    `, context);
+    assert.equal(node("book-create").hidden, true);
+    assert.equal(node("book-mastered-note").hidden, false);
+    vm.runInContext(`
+        restoredMastered = false;
+        recovery = {job_id: "a", state: "interrupted", selection: [1], completed_segments: 2,
+            segment_count: 2, sections: [{index: 1, completed_segments: 2, segment_count: 2}]};
+        activeBook = recovery;
+        controls();
+    `, context);
+    assert.equal(node("book-create").hidden, false);
+    assert.equal(node("book-create").textContent, "Master saved audio");
+    assert.equal(node("book-finish").hidden, true);
+});
+
 test("storage review cannot delete until explicitly confirmed", async () => {
     const {context, node, requests} = narratorHarness();
     vm.runInContext(`

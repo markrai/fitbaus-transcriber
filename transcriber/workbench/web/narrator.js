@@ -22,6 +22,30 @@ let activeBook = null;
 let recovery = null;
 let restoredSelection = null;
 let recoveryError = null;
+let restoredIntent = null;
+let restoredMastered = false;
+let destinationPreference = null;
+let lastLifecycleKey = "";
+
+function restoredSelectionMatches() {
+    return restoredSelection?.join(",") === bookSelection.join(",");
+}
+
+function selectionAlreadyMastered() {
+    return Boolean((restoredMastered && restoredSelectionMatches()) ||
+        (activeBook?.state === "ready" && activeBook.book &&
+            activeBook.sections.map(section => section.index).join(",") === bookSelection.join(",")));
+}
+
+function restoreDestination(intent) {
+    if (!intent) return;
+    $("book-deliver").checked = intent.mode !== "local";
+    $("book-local").checked = intent.mode === "local";
+    if (intent.mode !== "local") {
+        destinationPreference = intent.mode === "api" ? intent.destination_key : "legacy";
+        renderDestinations();
+    }
+}
 
 function matchingRecovery() {
     return recovery && bookSelection.join(",") === recovery.selection.join(",") ? recovery : null;
@@ -37,6 +61,10 @@ function completedChapterSource() {
 }
 
 function matchingChapterRecovery() {
+    const saved = matchingRecovery();
+    if (saved && saved.completed_segments === saved.segment_count) return null;
+    if (restoredSelectionMatches() && restoredIntent?.recovery_job)
+        return {book: {job_id: restoredIntent.recovery_job}};
     const candidate = completedChapterSource();
     if (!candidate || !bookSelection.length ||
             !bookSelection.every(index => candidate.complete.includes(index))) return null;
@@ -70,6 +98,7 @@ function selectDestination() {
 function renderDestinations() {
     const select = $("abs-destination");
     const previous = select.value;
+    const desired = destinationPreference ?? previous;
     const placeholder = document.createElement("option");
     placeholder.value = "";
     placeholder.textContent = "Choose a private audiobook library";
@@ -87,8 +116,8 @@ function renderDestinations() {
         rows.push(option);
     }
     select.replaceChildren(...rows);
-    select.value = previous && rows.some(row => row.value === previous) ? previous :
-        !previous && apiDestinations.length === 1 ? apiDestinations[0].key : "";
+    select.value = desired && rows.some(row => row.value === desired) ? desired :
+        !desired && apiDestinations.length === 1 ? apiDestinations[0].key : "";
     selectDestination();
     if (select.value !== previous) {
         $("book-license").checked = false;
@@ -143,12 +172,17 @@ function destinationNotice() {
 function canDeliverBook(book) {
     if (!book || !deliveryAvailable) return false;
     const key = apiDestination();
+    if (["invalid", "destination_changed"].includes(book.delivery)) return false;
     if (book.api_delivery) return Boolean(key && key === book.api_delivery.key);
+    const intent = book.production_intent;
+    if (intent?.mode === "api") return key === intent.destination_key;
+    if (intent?.mode === "filesystem") return $("abs-destination").value === "legacy";
     if (key) return book.delivery === "local";
     return true;
 }
 
 $("abs-destination").addEventListener("change", () => {
+    destinationPreference = $("abs-destination").value;
     selectDestination();
     $("book-license").checked = false;
     $("delivery-approval").checked = false;
@@ -329,18 +363,22 @@ function controls() {
             " chapters fully narrated. Skip " + remaining + " unfinished " + (remaining === 1 ? "chapter" : "chapters") +
             " to avoid further narration.";
     }
-    $("book-create").textContent = saved ? "Resume audiobook" : "Create audiobook";
-    $("book-create").title = saved ?
+    const mastered = selectionAlreadyMastered();
+    const readyToMaster = saved && saved.completed_segments === saved.segment_count;
+    $("book-create").textContent = readyToMaster ? "Master saved audio" : saved ? "Resume audiobook" : "Create audiobook";
+    $("book-create").title = readyToMaster ? "Verify the saved audio and master it without starting Breeze." : saved ?
         "Continue narrating the unfinished segments of the selected chapters, then assemble the audiobook." :
         "Narrate the selected chapters, reusing matching saved audio, then assemble the audiobook.";
-    $("book-create-help").textContent = saved ?
+    $("book-create-help").textContent = readyToMaster ?
+        "All segments are saved. Verify and master them without new GPU synthesis." : saved ?
         "Continue narrating unfinished segments, then assemble the M4B." :
         "Narrates the selected chapters in reading order, reusing matching saved audio.";
-    $("book-create").hidden = Boolean(finish);
-    $("book-create-help").hidden = Boolean(finish);
-    $("book-finish").hidden = !finish;
-    $("book-finish-help").hidden = !finish;
-    $("book-finish").disabled = busy || !configured || destinationBlocked || !finish || !$("book-reviewed").checked || !$("book-license").checked;
+    $("book-create").hidden = Boolean(finish) || mastered;
+    $("book-create-help").hidden = Boolean(finish) || mastered;
+    $("book-finish").hidden = !finish || mastered;
+    $("book-finish-help").hidden = !finish || mastered;
+    $("book-mastered-note").hidden = !mastered;
+    $("book-finish").disabled = busy || !configured || destinationBlocked || !finish || mastered || !$("book-reviewed").checked || !$("book-license").checked;
     $("book-recovery").hidden = !saved || busy;
     if (saved && !busy) {
         const percent = Math.round(100 * saved.completed_segments / saved.segment_count);
@@ -348,7 +386,7 @@ function controls() {
         $("book-recovery-progress").max = saved.segment_count;
         $("book-recovery-progress").value = saved.completed_segments;
     }
-    $("book-create").disabled = busy || !configured || destinationBlocked || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked || Boolean(blocked) || Boolean(finish);
+    $("book-create").disabled = busy || !configured || destinationBlocked || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked || Boolean(blocked) || Boolean(finish) || mastered;
     if (!activeBook || activeBook.state === "interrupted") {
         if (saved !== activeBook) showBook(saved);
     }
@@ -361,7 +399,7 @@ function controls() {
         input.disabled = busy || !row?.eligible;
     }
     $("book-resume").disabled = !book || book.state !== "paused";
-    $("book-cancel").disabled = !book || !["running", "paused", "pausing"].includes(book.state);
+    $("book-cancel").disabled = !book || !["checking", "running", "paused", "pausing"].includes(book.state);
 }
 
 function showSource(source, force = false) {
@@ -374,7 +412,8 @@ function showSource(source, force = false) {
     $("book-license").checked = false;
     $("book-deliver").checked = true;
     activeBook = null;
-    recovery = restoredSelection = recoveryError = null;
+    recovery = restoredSelection = recoveryError = restoredIntent = null;
+    restoredMastered = false;
     bookAudioKey = "";
     $("book-audio").pause();
     $("book-audio").removeAttribute("src");
@@ -495,6 +534,14 @@ function showBookProgress(book) {
     bar.max = book.segment_count;
     bar.value = book.completed_segments;
     percent.textContent = Math.floor(100 * book.completed_segments / book.segment_count) + "%";
+    if (book.state === "checking") {
+        percent.textContent = "Checking";
+        bar.removeAttribute("value");
+        bar.setAttribute("aria-label", "Checking saved audio");
+        note.textContent = "Verifying retained narration before choosing the next production stage.";
+        note.hidden = false;
+        return;
+    }
     if (deliveringBook) {
         percent.textContent = "Delivery";
         bar.removeAttribute("value");
@@ -566,7 +613,7 @@ function showBook(book) {
     activeBook = book;
     $("book-output").hidden = false;
     showBookProgress(book);
-    const stateText = {interrupted: "Saved progress · resume will recheck runtime identity", running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
+    const stateText = {interrupted: "Saved progress · verify before continuing", checking: "Checking saved audio", running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
     $("book-status").textContent = (book.delivery === "transferring" ? "Delivering audiobook" : stateText) + (book.error ? " · " + book.error : "");
     $("book-job-title").textContent = current?.title || "Audiobook";
     $("elapsed").textContent = formatTime(book.elapsed_s);
@@ -930,14 +977,26 @@ async function refreshLibrary() {
                 if (project) title.title = "Selected source sections: " +
                     project.sections.map(index => index + 1).join(", ");
                 const description = document.createElement("small");
-                description.textContent = version.books.length ?
-                    version.books.length + (version.books.length === 1 ? " mastered output" : " mastered outputs") :
-                    "Saved narration plan · open to check progress";
+                const stage = version.lifecycle?.stage;
+                const stages = {prepared: "Ready to narrate", narration_saved: "Narration saved · verify to resume",
+                    mastering_ready: "All segment files saved · verify to master", recovery_ready: "Completed-chapter recovery saved",
+                    mastered: "Mastered · local audio ready", delivery_pending: "Mastered · delivery pending",
+                    index_pending: "Transferred · indexing not confirmed", indexed: "Previously verified in Audiobookshelf",
+                    reconcile: "Upload result uncertain · check before retry", needs_attention: "Saved production needs attention",
+                    checking: "Checking saved audio", running: "Narrating", pausing: "Pausing", paused: "Paused", cancelling: "Stopping",
+                    assembling: "Mastering", delivering: "Delivering"};
+                description.textContent = (stages[stage] || (version.books.length ?
+                    "Mastered output available" : "Saved narration plan · open to check progress")) +
+                    (version.lifecycle?.saved_segments != null && project ?
+                        " · " + version.lifecycle.saved_segments + "/" + project.segment_count + " segment files" : "");
                 heading.append(title, description);
                 if (project) {
                     const open = document.createElement("button");
                     open.className = "secondary restore-project";
-                    open.textContent = version.books.length ? "Edit chapter selection" : "Open project";
+                    open.textContent = version.books.length ? "Review chapter selection" :
+                        ({narration_saved: "Resume narration", mastering_ready: "Master saved audio",
+                            recovery_ready: "Continue recovery", prepared: "Prepare narration",
+                            needs_attention: "Inspect project"})[stage] || "Open project";
                     open.addEventListener("click", () => restoreProject(project));
                     heading.append(open);
                     heading.append(deleteButton("version", project.project_id,
@@ -1026,11 +1085,14 @@ async function restoreProject(project) {
         recovery = restored.recovery || null;
         restoredSelection = restored.sections;
         recoveryError = restored.recovery_error || null;
+        restoredIntent = restored.intent || null;
+        restoredMastered = restored.mastered === true;
         showBook(matchingRecovery());
         statusError(recoveryError);
         $("book-reviewed").checked = false;
         $("book-license").checked = false;
         $("book-deliver").checked = true;
+        restoreDestination(restoredIntent);
         renderBookSections(true);
         $("book").textContent += " · Saved project restored";
         $("book-title").scrollIntoView({block: "start"});
@@ -1060,7 +1122,7 @@ async function refresh() {
         const activity = $("narrator-activity");
         if (activity) {
             const bookState = status.audiobook?.state;
-            activity.textContent = ({running: "Narrating", pausing: "Pausing", paused: "Paused",
+            activity.textContent = ({checking: "Checking", running: "Narrating", pausing: "Pausing", paused: "Paused",
                 cancelling: "Stopping", assembling: "Mastering", ready: "Ready", failed: "Failed",
                 cancelled: "Stopped"})[bookState] || (working ? "Working" : configured ? "Idle" : "Not configured");
         }
@@ -1078,13 +1140,18 @@ async function refresh() {
         recovery = status.recovery || null;
         recoveryError = status.recovery_error || null;
         restoredSelection = status.restored_sections || null;
+        restoredIntent = status.restored_intent || null;
+        restoredMastered = status.restored_mastered === true;
+        if (sourceChanged && restoredSelection) restoreDestination(restoredIntent);
         const displayedBook = status.audiobook || matchingRecovery();
         if (displayedBook || activeBook) showBook(displayedBook);
         const ready = !status.running && status.audiobook?.book?.book_id || "";
         if (ready && ["transferred", "audio_only", "uncertain"].includes(status.audiobook.delivery)) {
             recentDelivery = ready;
         }
-        if (ready && ready !== lastBookReady) refreshLibrary();
+        const lifecycleKey = JSON.stringify([status.running, status.audiobook?.state, status.audiobook?.delivery]);
+        if (lifecycleKey !== lastLifecycleKey || (ready && ready !== lastBookReady)) refreshLibrary();
+        lastLifecycleKey = lifecycleKey;
         lastBookReady = ready;
         renderBookSections();
         $("generate").textContent = preview && $("sections").value === String(preview.section) && preview.completed_segments < preview.segment_count ? "Generate next segment" : "Generate preview";
@@ -1166,6 +1233,10 @@ async function submitBook(recoverOnly) {
             !$("book-reviewed").checked || !$("book-license").checked) return;
     if ($("book-deliver").checked && !automaticDeliveryConfigured) {
         error(destinationNotice());
+        return;
+    }
+    if (selectionAlreadyMastered()) {
+        error("This selection already has a mastered audiobook. Continue from Narration Projects.");
         return;
     }
     const finish = matchingChapterRecovery();
