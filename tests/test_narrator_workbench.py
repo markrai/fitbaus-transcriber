@@ -62,7 +62,10 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 self.assertIsNone(metrics["eta_s"])
 
     def test_checkpoint_measurement_excludes_retained_audio_and_duplicate_events(self):
-        source = fixture()
+        source = manifest(b"private source", "epub", "Throughput fixture", "Author", [
+            section(0, {"spine_index": 0, "member": "one.xhtml", "linear": True},
+                    "A complete sentence. " * 300, {}),
+        ], extraction={"engine": "fixture"})
         _, plan = audiobook_plan(source, {"manifest_sha256": source["manifest_sha256"],
                                         "reviewed": True, "license": True, "sections": [0]})
         self.assertGreaterEqual(plan["segment_count"], 4)
