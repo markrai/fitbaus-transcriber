@@ -120,8 +120,48 @@ def list_projects(config):
             try:
                 record = read_record(config, entry.name)
                 projects.append({key: record[key] for key in
-                                 ("project_id", "plan_sha256", "title", "author", "segment_count", "sections")})
+                                 ("project_id", "plan_sha256", "source_sha256", "title", "author", "segment_count", "sections")})
             except (OSError, ValueError, TypeError, RecursionError):
                 skipped += 1
     projects.sort(key=lambda row: (row["title"].casefold(), row["project_id"]))
     return {"projects": projects, "skipped": skipped, "truncated": truncated}
+
+
+def collection_groups(projects, books):
+    groups = {}
+    plans = {}
+    for project in projects:
+        source = project["source_sha256"]
+        group = groups.setdefault("source:" + source, {
+            "key": "source:" + source, "title": project["title"], "author": project["author"],
+            "versions": []})
+        version = {"project": project, "books": []}
+        group["versions"].append(version)
+        plans.setdefault(project["plan_sha256"], []).append(version)
+    for book in books:
+        matches = plans.get(book["plan_sha256"], [])
+        if len(matches) == 1:
+            matches[0]["books"].append(book)
+        else:
+            key = "book:" + book["book_id"]
+            groups[key] = {"key": key, "title": book["title"], "author": book["author"],
+                           "versions": [{"project": None, "books": [book]}]}
+
+    def book_order(book):
+        indexed = (book.get("api_delivery") or {}).get("state") == "indexed"
+        rank = 0 if indexed else 1 if book.get("delivery") in ("transferred", "audio_only") else 2
+        return rank, book["job_id"]
+
+    def version_order(version):
+        project = version["project"]
+        outputs = version["books"]
+        return (book_order(outputs[0])[0] if outputs else 3,
+                -(len(project["sections"]) if project else 0),
+                project["project_id"] if project else outputs[0]["book_id"])
+
+    for group in groups.values():
+        for version in group["versions"]:
+            version["books"].sort(key=book_order)
+        group["versions"].sort(key=version_order)
+    return sorted(groups.values(), key=lambda group: (group["title"].casefold(),
+                                                       group["author"].casefold(), group["key"]))

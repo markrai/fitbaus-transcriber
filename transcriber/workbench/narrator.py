@@ -20,7 +20,7 @@ from .coordinator import require_ffmpeg
 from .audiobook_library import list_books, open_verified, record_for
 from .audiobook_delivery import (delivery_root, publish_file, destination_identity, delivery_receipt,
                                  delivery_summary, deliver_project)
-from .audiobook_projects import list_projects, read_project, save_project
+from .audiobook_projects import collection_groups, list_projects, read_project, save_project
 from .audiobook_index import check_delivery_index
 from . import audiobook_api_delivery as api_delivery
 from transcriber.audiobookshelf import SourceError
@@ -1073,6 +1073,15 @@ class NarratorWorkbench:
             return {"source": source_summary(source, titles, cover is not None),
                     "sections": record["sections"], "recovery": self.recovery,
                     "recovery_error": self.recovery_error}
+
+    def collection(self):
+        projects = self.projects()
+        library = self.library()
+        return {"groups": collection_groups(projects["projects"], library["books"]),
+                "project_count": len(projects["projects"]), "book_count": len(library["books"]),
+                "skipped": projects["skipped"] + library["skipped"],
+                "truncated": projects["truncated"] or library["truncated"],
+                "delivery_available": library["delivery_available"]}
 
     def library(self):
         with self.lock:
