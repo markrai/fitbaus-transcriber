@@ -6,11 +6,16 @@ from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 import threading
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 from app import Handler, WorkbenchHTTPServer, WorkbenchBusyError, LocalWorkbench, load_static_assets, main
 from epub_inventory import EpubError
+from transcriber.audiobookshelf import SourceConfig
+from transcriber.workbench.abs_auth import LocalAuthError
+from transcriber.workbench.coordinator import WorkbenchError
 
 
 class WorkbenchHTTPTests(unittest.TestCase):
@@ -38,8 +43,49 @@ class WorkbenchHTTPTests(unittest.TestCase):
                     patch("app.WorkbenchHTTPServer") as listener, patch("app.webbrowser.open"):
                 main(arguments)
                 instance = listener.return_value.__enter__.return_value.workbench
-                self.assertEqual(instance.status()["auth"]["state"], "unconfigured")
+                auth = instance.status()["auth"]
+                self.assertEqual(auth["state"], "signed_out" if arguments else "unconfigured")
+                self.assertFalse(auth["transcription_ready"])
+                self.assertIn("Configure --server-url", auth["transcription_error"])
                 self.assertIsNotNone(instance.narrator)
+
+    def test_library_login_survives_transcription_initialization_failure(self):
+        for failure in ("unconfigured", "ffmpeg", "receiver", "operator", "workspace"):
+            with self.subTest(failure=failure), TemporaryDirectory() as directory, \
+                    patch.dict("os.environ", {}, clear=True), patch("app.LocalLibrary") as login, \
+                    patch("app.require_ffmpeg") as ffmpeg, patch("app.TranscriberServer") as destination, \
+                    patch("app.VisualReview") as review, patch("app.GpuEngine"):
+                args = SimpleNamespace(abs_url="https://library.example.test",
+                                       ssh_host=None if failure == "unconfigured" else "server",
+                                       remote_dir="/srv/transcriber",
+                                       server_url="https://receiver.example.test" if failure == "operator" else None)
+                library = login.login.return_value
+                library.expired.is_set.return_value = False
+                library.source.config = SourceConfig("local", args.abs_url)
+                library.books.return_value = [{"id": "book", "title": "Fixture"}]
+                destination.return_value.configuration.return_value = {"source_id": "receiver", "profile": "fixture:auto"}
+                if failure == "ffmpeg":
+                    ffmpeg.side_effect = WorkbenchError("missing")
+                if failure == "receiver":
+                    destination.return_value.configuration.side_effect = RuntimeError("private error")
+                if failure == "workspace":
+                    review.side_effect = OSError("private path")
+                instance = LocalWorkbench(args, Path(directory))
+                instance.login({"method": "password", "username": "user", "password": "password",
+                                "allow_insecure": False})
+                auth = instance.status()["auth"]
+                self.assertEqual(auth["state"], "connected")
+                self.assertFalse(auth["transcription_ready"])
+                self.assertTrue(auth["transcription_error"])
+                with instance.transcriber() as connected:
+                    self.assertIs(connected.library, library)
+                    self.assertEqual(connected.books(), [{"id": "book", "title": "Fixture", "previously_imported": False}])
+                    self.assertEqual(library.source.config.source_id, "local")
+                    with self.assertRaises(LocalAuthError) as failure_response:
+                        connected.start(["book"])
+                    self.assertEqual(failure_response.exception.status, 503)
+                instance.logout()
+                self.assertEqual(instance.status()["auth"]["state"], "signed_out")
 
     def test_direct_destination_is_deferred(self):
         with patch.dict("os.environ", {}, clear=True), patch("app.WorkbenchHTTPServer") as listener, \
