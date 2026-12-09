@@ -521,7 +521,8 @@ async function refreshLibrary() {
                 details.textContent = formatTime(book.seconds) + " · " + book.chapters + " chapters · M4B" +
                     (book.mastering?.output_lufs != null ? " · " + book.mastering.output_lufs.toFixed(1) + " LUFS" : "");
                 info.append(title, author, details);
-                const delivery = deliveryLabel(book.delivery);
+                const delivery = book.delivery === "local" ?
+                    "Saved locally · no automatic delivery recorded" : deliveryLabel(book.delivery);
                 if (delivery) {
                     const note = document.createElement("small");
                     note.textContent = delivery;
