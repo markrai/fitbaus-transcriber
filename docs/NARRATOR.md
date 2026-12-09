@@ -253,3 +253,7 @@ After a newly completed automatic delivery, the open native Workbench checks the
 ### Deployment preflight
 
 See [Deploy Narrator to a private Audiobookshelf library](deployment/NARRATOR-ABS.md) for the operator runbook. Run `heavy.bat --check-delivery` before the first actual delivery. The command tests a disposable staging/promotion cycle without launching the application, contacting the publication server, or loading the GPU model. `LOCAL_PREFLIGHT_PASS` is not a claim of remote indexing or physical playback qualification.
+
+### Breeze failure diagnostics
+
+The local Workbench classifies recognized generation-limit, checkpoint integrity, reference/model identity, CUDA and storage failures without changing the synthesis adapter or checkpoint identities. On a nonzero worker exit or invalid progress observation, the latest bounded subprocess output (up to 64 KiB plus exit code) is retained in `inputs/<plan identity>/breeze-last-failure.log` under the private Narrator workspace. The log is not exposed by the HTTP API and may contain private text, paths or runtime details. Review it locally and redact it before sharing. A generic adapter error may still require additional local investigation; this change does not claim to fix the underlying model failure. A successfully recovered completed-chapter subset can still be assembled without invoking Breeze.
