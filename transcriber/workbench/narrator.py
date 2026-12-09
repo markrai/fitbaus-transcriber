@@ -440,6 +440,7 @@ class NarratorWorkbench:
         self.recovery = None
         self.recovery_error = None
         self.restored_plan_sha256 = None
+        self.restored_sections = None
 
     def book_status(self):
         book = self.book
@@ -503,7 +504,8 @@ class NarratorWorkbench:
                     "configuration_error": configuration, "preview": output,
                     "automatic_delivery_configured": destination_identity() is not None,
                     "audiobook": audiobook, "recovery": self.recovery,
-                    "recovery_error": self.recovery_error}
+                    "recovery_error": self.recovery_error,
+                    "restored_sections": self.restored_sections}
 
     def prepare(self, raw):
         if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_UPLOAD_BYTES:
@@ -525,7 +527,7 @@ class NarratorWorkbench:
             self.state = "idle"
             self.error = None
             self.book = None
-            self.recovery = self.recovery_error = self.restored_plan_sha256 = None
+            self.recovery = self.recovery_error = self.restored_plan_sha256 = self.restored_sections = None
             return source_summary(source, self.titles, self.cover is not None)
 
     def cover_image(self, digest):
@@ -811,6 +813,16 @@ class NarratorWorkbench:
         finally:
             with self.lock:
                 if self.book is book:
+                    if plan["plan_sha256"] == self.restored_plan_sha256:
+                        if book["state"] == "ready":
+                            self.recovery = self.recovery_error = None
+                        else:
+                            try:
+                                self.recovery = restored_progress(config, plan, source, self.titles)
+                                self.recovery_error = None
+                            except (OSError, ValueError, TypeError, RecursionError):
+                                self.recovery = None
+                                self.recovery_error = "Saved narration progress could not be verified unambiguously; resume refused. Check the local checkpoint store."
                     book["ended"] = time.monotonic()
                     self.running = False
 
@@ -849,6 +861,7 @@ class NarratorWorkbench:
             self.result = self.book = self.error = None
             self.state = "idle"
             self.restored_plan_sha256 = plan["plan_sha256"]
+            self.restored_sections = record["sections"]
             self.recovery = self.recovery_error = None
             try:
                 self.recovery = restored_progress(config, plan, source, titles)
