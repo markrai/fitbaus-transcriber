@@ -129,6 +129,8 @@ def checkpoint_inventory(config, projects):
 
 
 def output_stage(book):
+    if book.get("delivery") in ("invalid", "destination_changed"):
+        return "needs_attention"
     if (book.get("api_delivery") or {}).get("state") == "indexed":
         return "indexed"
     delivery = book.get("delivery")
