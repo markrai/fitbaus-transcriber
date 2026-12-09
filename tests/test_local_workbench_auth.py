@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -10,6 +11,7 @@ from urllib.request import Request, urlopen
 
 from transcriber.audiobookshelf import SourceError
 from transcriber.workbench.abs_auth import LocalAuthError, LocalLibrary, validated_credentials
+from transcriber.workbench.remembered_auth import RememberedLogin, CredentialStorageError
 from transcriber.workbench.server import Handler, LocalWorkbench, WorkbenchHTTPServer, load_static_assets
 
 
@@ -24,6 +26,40 @@ def credentials(**overrides):
 
 
 class LocalAuthTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows DPAPI required")
+    def test_real_windows_protection_round_trip_and_scope(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"LOCALAPPDATA": directory}):
+            storage = RememberedLogin(args())
+            self.assertIsNone(storage.load())
+            storage.save(credentials())
+            self.assertTrue(storage.exists())
+            self.assertNotIn(b"fixture-password", storage.path.read_bytes())
+            self.assertEqual(RememberedLogin(args()).load(), credentials())
+            other = RememberedLogin(args(abs_url="http://other.test"))
+            self.assertIsNone(other.load())
+            other.path.write_bytes(storage.path.read_bytes())
+            with self.assertRaises(CredentialStorageError):
+                other.load()
+            storage.forget()
+            self.assertIsNone(storage.load())
+
+    def test_remember_checkbox_is_rendered_and_not_prechecked(self):
+        from html.parser import HTMLParser
+
+        class Inputs(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                if tag == "input":
+                    attrs = dict(attrs)
+                    if attrs.get("id") == "local-remember":
+                        self.remember = attrs
+
+        for route in ("/", "/narrator"):
+            parser = Inputs()
+            parser.feed(load_static_assets()[route][1].decode("utf-8"))
+            self.assertEqual(parser.remember["type"], "checkbox")
+            self.assertNotIn("checked", parser.remember)
+
+
     def test_credentials_fail_closed(self):
         for value in (credentials(allow_insecure=False), credentials(allow_insecure=1),
                       credentials(source_url="http://other.test"), credentials(password=""),
