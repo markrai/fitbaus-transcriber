@@ -217,6 +217,33 @@ test("mastered selection disables redundant production while fully saved narrati
     assert.equal(node("book-finish").hidden, true);
 });
 
+test("production controls follow exact active project and terminal state", () => {
+    const {context, node} = narratorHarness();
+    vm.runInContext(`
+        working = true;
+        activeBook = {project_id: "project-a", state: "running"};
+        controls();
+    `, context);
+    assert.equal(vm.runInContext('activeProjectMatches("project-a")', context), true);
+    assert.equal(vm.runInContext('activeProjectMatches("project-b")', context), false);
+    assert.equal(node("book-pause").hidden, false);
+    assert.equal(node("book-resume").hidden, true);
+    assert.equal(node("book-cancel").hidden, false);
+    vm.runInContext('activeBook.state = "paused"; controls()', context);
+    assert.equal(node("book-pause").hidden, true);
+    assert.equal(node("book-resume").hidden, false);
+    assert.equal(node("book-cancel").hidden, false);
+    vm.runInContext('activeBook.state = "assembling"; controls()', context);
+    assert.equal(node("book-job-actions").hidden, true);
+    vm.runInContext('working = false; activeBook.state = "failed"; controls()', context);
+    assert.equal(node("book-job-actions").hidden, true);
+    assert.equal(node("book-review-saved").hidden, false);
+    assert.equal(vm.runInContext("stoppedProject()", context), "project-a");
+    assert.equal(vm.runInContext('activeProjectMatches("project-a")', context), false);
+    vm.runInContext('activeBook.state = "ready"; controls()', context);
+    assert.equal(node("book-review-saved").hidden, true);
+});
+
 test("storage review cannot delete until explicitly confirmed", async () => {
     const {context, node, requests} = narratorHarness();
     vm.runInContext(`
