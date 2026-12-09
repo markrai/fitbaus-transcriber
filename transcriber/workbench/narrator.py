@@ -9,7 +9,7 @@ import time
 
 from transcriber.narrator_source import MAX_SOURCE_BYTES, SourcePreparationError, prepare_epub
 from transcriber.narrator_synthesis import (
-    MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
+    JOB_SCHEMA, MAX_JOB_AUDIO_BYTES, MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
     checked_source, create_plan, is_digest, read_object, review_template, seal,
 )
 from .audiobook import (
@@ -17,7 +17,7 @@ from .audiobook import (
     epub_presentation, ffmetadata, file_digest, master_m4b,
 )
 from .coordinator import require_ffmpeg
-from .audiobook_library import list_books, open_verified
+from .audiobook_library import list_books, open_verified, record_for
 from .audiobook_delivery import (delivery_root, publish_file, destination_identity, delivery_receipt,
                                  delivery_summary, deliver_project)
 from .audiobook_projects import list_projects, read_project, save_project
@@ -232,6 +232,8 @@ def command_for(config, directory, max_new=1, progress=False):
     if progress:
         prefix += ["/usr/bin/env", "FITBAUS_NARRATOR_PROGRESS_MODEL=" + config["model_sha256"],
                    "FITBAUS_NARRATOR_STOP_FILE=" + wsl_path(config, directory) + "/" + STOP_REQUEST]
+    if progress and config.get("expected_job_id"):
+        prefix += ["FITBAUS_NARRATOR_EXPECTED_JOB=" + config["expected_job_id"]]
     prefix += [config["python"], "-B", "-m", "transcriber.narrator_breeze", "research-run"]
     for name in ("source", "review", "plan"):
         prefix += ["--" + name, wsl_path(config, directory / (name + ".json"))]
@@ -278,6 +280,8 @@ def run_command(command, progress=None):
     if observer_error is not None:
         raise SynthesisError("Invalid Narrator progress report") from observer_error
     if result:
+        if b"Saved narration job identity changed; resume refused" in tail:
+            raise NarratorUIError("Saved narration job identity changed; restore the original model, reference and runtime to resume.", 409)
         if b"GPU is reserved by" in tail:
             raise NarratorUIError("GPU is reserved by another workload. Wait for it to finish.", 409)
         raise NarratorUIError("Breeze did not complete. Check the local WSL runtime, model, B1 reference and GPU reservation.")
@@ -339,6 +343,84 @@ def render_preview(config, source, review, plan, max_new=1, progress=None):
     return root, result
 
 
+def restored_progress(config, plan, source, titles):
+    root = Path(config["work_dir"])
+    directory = root / "narrator-research"
+    if root.is_symlink() or directory.is_symlink():
+        raise SynthesisError("Invalid saved narration workspace")
+    if not directory.exists():
+        return None
+    candidates = []
+    with os.scandir(directory) as entries:
+        for index, entry in enumerate(entries):
+            if index >= 512:
+                raise SynthesisError("Saved narration discovery limit reached")
+            if not is_digest(entry.name) or not entry.is_dir(follow_symlinks=False):
+                continue
+            folder = directory / entry.name
+            try:
+                job = read_object(folder / "job.json", 16384)
+            except (OSError, ValueError, TypeError, RecursionError):
+                continue
+            if not isinstance(job, dict) or job.get("plan_sha256") != plan["plan_sha256"]:
+                continue
+            if (job.get("schema") != JOB_SCHEMA or job.get("job_id") != entry.name
+                    or type(job.get("segment_count")) is not int
+                    or job["segment_count"] != plan["segment_count"]
+                    or not is_digest(job.get("adapter_sha256"))
+                    or not is_digest(job.get("reference_profile_sha256"))
+                    or job.get("research_only") is not True
+                    or job.get("synthesis_qualified") is not False
+                    or seal({k: v for k, v in job.items() if k != "job_id"}, "job_id") != job):
+                raise SynthesisError("Saved narration metadata changed")
+            try:
+                record, _ = record_for(config, entry.name)
+                if record["plan_sha256"] == plan["plan_sha256"]:
+                    stream, _ = open_verified(config, entry.name, record)
+                    stream.close()
+                    continue
+            except (OSError, ValueError, TypeError, RecursionError):
+                pass
+            completed = frames = size = 0
+            missing = False
+            for segment in plan["segments"]:
+                stem = f'{segment["index"]:06d}'
+                marker = folder / (stem + ".json")
+                if not marker.exists() and not marker.is_symlink():
+                    missing = True
+                    continue
+                if missing:
+                    raise SynthesisError("Saved narration checkpoints are not contiguous")
+                raw = bounded_audio(folder / (stem + ".wav"))
+                actual = checkpoint(entry.name, segment, raw)
+                if canonical(read_object(marker, 16384)) != canonical(actual):
+                    raise SynthesisError("Saved narration checkpoint changed")
+                completed += 1
+                frames += actual["frames"]
+                size += actual["audio_bytes"]
+                if size > MAX_JOB_AUDIO_BYTES:
+                    raise SynthesisError("Saved narration exceeds checkpoint storage limit")
+            if completed:
+                counts = {}
+                for segment in plan["segments"]:
+                    section = segment["section_index"]
+                    total, done = counts.get(section, (0, 0))
+                    counts[section] = (total + 1, done + int(segment["index"] < completed))
+                words = {row["index"]: row["word_count"] for row in source["sections"]}
+                sections = [{"index": section, "title": titles.get(section, "Section %d" % (section + 1)),
+                             "word_count": words.get(section, 0), "segment_count": total,
+                             "completed_segments": done}
+                            for section, (total, done) in sorted(counts.items())]
+                candidates.append({"job_id": entry.name, "state": "interrupted",
+                                   "completed_segments": completed, "segment_count": plan["segment_count"],
+                                   "audio_seconds": frames / 24000, "sections": sections,
+                                   "eta_s": None, "elapsed_s": None, "book": None, "delivery": "local",
+                                   "selection": sorted(counts)})
+    if len(candidates) > 1:
+        raise SynthesisError("Multiple saved narration identities match this project")
+    return candidates[0] if candidates else None
+
+
 BOOK_STATES = ("running", "pausing", "paused", "cancelling", "assembling", "ready", "failed", "cancelled")
 
 
@@ -355,6 +437,9 @@ class NarratorWorkbench:
         self.state = "idle"
         self.error = None
         self.book = None
+        self.recovery = None
+        self.recovery_error = None
+        self.restored_plan_sha256 = None
 
     def book_status(self):
         book = self.book
@@ -417,7 +502,8 @@ class NarratorWorkbench:
                     "state": state, "error": error,
                     "configuration_error": configuration, "preview": output,
                     "automatic_delivery_configured": destination_identity() is not None,
-                    "audiobook": audiobook}
+                    "audiobook": audiobook, "recovery": self.recovery,
+                    "recovery_error": self.recovery_error}
 
     def prepare(self, raw):
         if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_UPLOAD_BYTES:
@@ -439,6 +525,7 @@ class NarratorWorkbench:
             self.state = "idle"
             self.error = None
             self.book = None
+            self.recovery = self.recovery_error = self.restored_plan_sha256 = None
             return source_summary(source, self.titles, self.cover is not None)
 
     def cover_image(self, digest):
@@ -522,6 +609,11 @@ class NarratorWorkbench:
             except SynthesisError:
                 raise NarratorUIError("The selected sections could not form a valid audiobook plan.") from None
             config = read_config()
+            if plan["plan_sha256"] == self.restored_plan_sha256:
+                if self.recovery_error:
+                    raise NarratorUIError(self.recovery_error, 409)
+                if self.recovery:
+                    config = {**config, "expected_job_id": self.recovery["job_id"]}
             source, epub_raw = self.source, self.epub_raw
             try:
                 project = save_project(config, source, plan, epub_raw)
@@ -756,8 +848,15 @@ class NarratorWorkbench:
             self.titles, self.cover = titles, cover
             self.result = self.book = self.error = None
             self.state = "idle"
+            self.restored_plan_sha256 = plan["plan_sha256"]
+            self.recovery = self.recovery_error = None
+            try:
+                self.recovery = restored_progress(config, plan, source, titles)
+            except (OSError, ValueError, TypeError, RecursionError):
+                self.recovery_error = "Saved narration progress could not be verified unambiguously; resume refused. Check the local checkpoint store."
             return {"source": source_summary(source, titles, cover is not None),
-                    "sections": record["sections"]}
+                    "sections": record["sections"], "recovery": self.recovery,
+                    "recovery_error": self.recovery_error}
 
     def library(self):
         with self.lock:
