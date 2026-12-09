@@ -6,13 +6,32 @@ import {IndexWatch} from "../transcriber/workbench/web/narrator-index.mjs";
 
 function narratorHarness() {
     const nodes = new Map();
-    const makeNode = () => ({
-        children: [], dataset: {}, files: [], checked: false, hidden: false,
-        addEventListener() {}, querySelectorAll() { return []; },
-        append(...items) { this.children.push(...items); },
-        replaceChildren(...items) { this.children = items; },
-        setAttribute() {}, removeAttribute() {}, pause() {}, load() {}
-    });
+    const makeNode = () => {
+        const classes = new Set();
+        const attributes = new Map();
+        return {
+            children: [], dataset: {}, files: [], checked: false, hidden: false,
+            classList: {
+                toggle(name, force) {
+                    const enabled = force === undefined ? !classes.has(name) : Boolean(force);
+                    if (enabled) classes.add(name);
+                    else classes.delete(name);
+                    return enabled;
+                },
+                contains(name) { return classes.has(name); }
+            },
+            addEventListener() {}, querySelectorAll() { return []; },
+            append(...items) { this.children.push(...items); },
+            replaceChildren(...items) { this.children = items; },
+            setAttribute(name, value) { attributes.set(name, String(value)); },
+            getAttribute(name) { return attributes.get(name) ?? null; },
+            removeAttribute(name) {
+                attributes.delete(name);
+                if (name === "value") delete this.value;
+            },
+            pause() {}, load() {}
+        };
+    };
     const document = {
         documentElement: {dataset: {}}, hidden: false,
         addEventListener() {}, createElement: makeNode,
@@ -62,6 +81,8 @@ test("completed-chapter action requires a recovery identity and never falls back
         refresh = async () => {};
         refreshProjects = async () => {};
     `, context);
+    node("book-deliver").checked = false;
+    node("book-local").checked = true;
     node("book-reviewed").checked = true;
     node("book-license").checked = true;
     vm.runInContext("controls()", context);
@@ -72,11 +93,57 @@ test("completed-chapter action requires a recovery identity and never falls back
     await vm.runInContext("submitBook(true)", context);
     assert.equal(requests.length, 1);
     assert.equal(JSON.parse(requests[0].options.body).recover_from_job, "a".repeat(64));
+    assert.equal(JSON.parse(requests[0].options.body).deliver_to_abs, false);
     vm.runInContext("working = false; uploading = false; recovery = null;", context);
     node("book-reviewed").checked = true;
     node("book-license").checked = true;
     await vm.runInContext("submitBook(true)", context);
     assert.equal(requests.length, 1);
+});
+
+test("default Audiobookshelf workflow blocks missing destination and submits explicit approval when configured", async () => {
+    const {context, node, requests} = narratorHarness();
+    vm.runInContext(`
+        current = {manifest_sha256: "c".repeat(64), sections: [{index: 1, eligible: true}]};
+        bookSelection = [1];
+        configured = true;
+        refresh = async () => {};
+        refreshProjects = async () => {};
+    `, context);
+    node("book-deliver").checked = true;
+    node("book-reviewed").checked = true;
+    node("book-license").checked = true;
+    vm.runInContext("controls()", context);
+    assert.equal(node("book-create").disabled, true);
+    assert.equal(node("book-deliver-note").classList.contains("destination-blocked"), true);
+    await vm.runInContext("submitBook(false)", context);
+    assert.equal(requests.length, 0);
+    vm.runInContext("automaticDeliveryConfigured = true; controls()", context);
+    assert.equal(node("book-create").disabled, false);
+    assert.equal(node("book-deliver-note").classList.contains("destination-blocked"), false);
+    await vm.runInContext("submitBook(false)", context);
+    assert.equal(requests.length, 1);
+    assert.equal(JSON.parse(requests[0].options.body).deliver_to_abs, true);
+});
+
+test("mastering displays stage progress and delivery stays indeterminate", () => {
+    const {context, document, node} = narratorHarness();
+    node("book-mastering-stages").replaceChildren(...Array.from({length: 5}, () => document.createElement("li")));
+    vm.runInContext(`
+        showBookProgress({state: "assembling", completed_segments: 10, segment_count: 10,
+            mastering_progress: {stage: "analyze_loudness", completed: 64, total: 100, attempt: 1}});
+    `, context);
+    assert.equal(node("book-percent").textContent, "Stage 3 of 5");
+    assert.equal(node("book-progress").value, 64);
+    assert.equal(node("book-mastering-stages").children[2].dataset.status, "active");
+    assert.match(node("book-progress-note").textContent, /Narration complete.*64% of this stage/);
+    vm.runInContext(`
+        showBookProgress({state: "assembling", delivery: "transferring",
+            completed_segments: 10, segment_count: 10});
+    `, context);
+    assert.equal(node("book-percent").textContent, "Delivery");
+    assert.equal(node("book-progress").value, undefined);
+    assert.equal(node("book-mastering-stages").hidden, true);
 });
 
 test("one immediate check and three bounded retries", () => {
