@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -32,6 +32,36 @@ class LocalAuthTests(unittest.TestCase):
                 validated_credentials(value, False, True)
         self.assertEqual(validated_credentials(credentials(), False, True), credentials())
 
+    def test_remember_login_requires_explicit_opt_in_and_forgets_on_logout(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("transcriber.workbench.server.require_ffmpeg"), \
+                patch("transcriber.workbench.server.TranscriberServer") as destination, \
+                patch("transcriber.workbench.server.LocalLibrary.login") as login:
+            destination.return_value.configuration.return_value = {"source_id": "home", "profile": "fixture:auto"}
+            library = LocalLibrary("http://example.test", "home", "fixture-token")
+            login.return_value = library
+            local = LocalWorkbench(args(), Path(directory))
+            storage = Mock()
+            storage.available = True
+            local.remembered_login = storage
+            with patch.object(library.source, "check_access"):
+                with self.assertRaises(LocalAuthError):
+                    local.login(credentials(remember="yes"))
+                storage.save.assert_not_called()
+                local.login(credentials(remember=True))
+                storage.save.assert_called_once_with(credentials())
+                local.logout()
+                storage.forget.assert_called_once()
+                storage.reset_mock()
+                storage.load.return_value = credentials()
+                local.restore_login()
+                self.assertEqual(local.status()["auth"]["state"], "connected")
+                storage.save.assert_not_called()
+                local.logout()
+                local.login(credentials())
+                self.assertEqual(storage.forget.call_count, 2)
+                storage.save.assert_not_called()
+
     def test_terminal_authentication_failure_marks_local_session_expired(self):
         library = LocalLibrary("https://example.test", "home", "fixture-token")
 
@@ -46,6 +76,8 @@ class LocalAuthTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, WorkbenchHTTPServer(("127.0.0.1", 0), Handler) as server:
             server.host = f"127.0.0.1:{server.server_port}"
             server.workbench = local = LocalWorkbench(args(), Path(directory))
+            local.remembered_login = Mock(available=False)
+            local.remembered_login.exists.return_value = False
             server.static_assets = load_static_assets()
             origin = "http://" + server.host
             thread = threading.Thread(target=server.serve_forever)

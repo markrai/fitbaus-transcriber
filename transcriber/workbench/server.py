@@ -11,6 +11,7 @@ import webbrowser
 from contextlib import contextmanager
 
 from .abs_auth import authenticate, getpass, LocalLibrary, LocalAuthError, validated_credentials
+from .remembered_auth import RememberedLogin, CredentialStorageError
 from transcriber.audiobookshelf import SourceConfig
 from .gpu_batch import BatchGpuEngine as GpuEngine, GpuBatchError
 from transcriber.gpu_ownership import GpuOwnershipError
@@ -258,6 +259,22 @@ class LocalWorkbench:
                 self.args.abs_url = SourceConfig("local", args.abs_url).base_url
             except ValueError:
                 self.configuration_error = "Invalid configured Audiobookshelf URL."
+        self.remembered_login = RememberedLogin(self.args)
+        self.remember_notice = ""
+
+    def restore_login(self):
+        if self.configuration_error:
+            return
+        try:
+            credentials = self.remembered_login.load()
+            if credentials is not None:
+                self.login({**credentials, "remember": True}, restoring=True)
+        except CredentialStorageError:
+            with self.lock:
+                self.remember_notice = "Saved login unavailable. Sign in again or forget the saved login."
+        except LocalAuthError as error:
+            with self.lock:
+                self.remember_notice = "Automatic sign-in failed: " + str(error)
 
     def _busy(self):
         if self.connecting or self.requests:
@@ -284,7 +301,10 @@ class LocalWorkbench:
                 value = {"running": False, "jobs": {}}
             value["auth"] = {"state": state, "configuration_error": self.configuration_error,
                              "insecure_http": bool(self.args.abs_url and self.args.abs_url.startswith("http://")),
-                             "operator_token": bool(self.args.server_url), "can_change": not self._busy()}
+                             "operator_token": bool(self.args.server_url), "can_change": not self._busy(),
+                             "remember_available": self.remembered_login.available,
+                             "remembered": self.remembered_login.exists(),
+                             "remember_notice": self.remember_notice}
             return value
 
     @contextmanager
@@ -300,11 +320,18 @@ class LocalWorkbench:
             with self.lock:
                 self.requests -= 1
 
-    def login(self, value):
+    def login(self, value, *, restoring=False):
         if self.configuration_error:
             raise LocalAuthError(self.configuration_error, 409)
-        credentials = validated_credentials(value, bool(self.args.server_url),
-                                            self.args.abs_url.startswith("http://"))
+        if not isinstance(value, dict):
+            raise LocalAuthError("Invalid authentication request.", 400)
+        remember = value.get("remember", False)
+        if type(remember) is not bool:
+            raise LocalAuthError("Invalid remember-login preference.", 400)
+        if remember and not self.remembered_login.available:
+            raise LocalAuthError("Remembering login requires Windows user protection.", 400)
+        credentials = validated_credentials({k: v for k, v in value.items() if k != "remember"},
+                                            bool(self.args.server_url), self.args.abs_url.startswith("http://"))
         with self.lock:
             if self._busy():
                 raise LocalAuthError("Wait for the current Transcriber operation to finish.", 409)
@@ -346,6 +373,15 @@ class LocalWorkbench:
                 raise LocalAuthError("Cannot open Transcriber workspace. Check local storage and configuration.", 503) from None
             with self.lock:
                 self.connected = instance
+                self.remember_notice = ""
+                if not restoring:
+                    try:
+                        if remember:
+                            self.remembered_login.save(credentials)
+                        else:
+                            self.remembered_login.forget()
+                    except CredentialStorageError:
+                        self.remember_notice = "Connected, but the saved-login preference could not be applied. Use Sign out and forget to remove any previous saved login."
         finally:
             with self.lock:
                 self.connecting = False
@@ -358,7 +394,12 @@ class LocalWorkbench:
         with self.lock:
             if self._busy():
                 raise LocalAuthError("Wait for the current Transcriber operation to finish.", 409)
+            try:
+                self.remembered_login.forget()
+            except CredentialStorageError:
+                raise LocalAuthError("Cannot remove the saved login. Check local credential storage.", 500) from None
             self.connected = None
+            self.remember_notice = ""
 
 
 def load_static_assets():
@@ -735,6 +776,7 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
         server.host = f"127.0.0.1:{args.port}"
         server.workbench = LocalWorkbench(args, args.work_dir.resolve())
         server.static_assets = load_static_assets()
+        server.workbench.restore_login()
         address = "http://" + server.host
         print("Workbench: " + address)
         webbrowser.open(address)
