@@ -320,7 +320,7 @@ test("destination messages distinguish sign-in, selection, permission and discov
     const {context, node} = narratorHarness();
     node("book-deliver").checked = true;
     vm.runInContext('indexAuthState = "signed_out"; destinationDiscovery = "signed_out"; controls()', context);
-    assert.match(node("book-deliver-note").textContent, /Sign in/);
+    assert.equal(node("book-deliver-note").textContent, "Connect Audiobookshelf above.");
     vm.runInContext('indexAuthState = "connected"; destinationDiscovery = "ready"; controls()', context);
     assert.match(node("book-deliver-note").textContent, /^Select a private audiobook library/);
     vm.runInContext('destinationDiscovery = "empty"; controls()', context);
