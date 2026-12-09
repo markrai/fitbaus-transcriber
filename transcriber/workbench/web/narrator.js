@@ -333,6 +333,21 @@ function statusError(message) {
     $("narrator-status-error").hidden = !message;
 }
 
+function activeProjectMatches(projectId) {
+    return Boolean(projectId && working && activeBook?.project_id === projectId &&
+        ["checking", "running", "pausing", "paused", "cancelling", "assembling"].includes(activeBook.state));
+}
+
+function viewProduction() {
+    if ($("production-editor")) $("production-editor").open = true;
+    $("book-output").scrollIntoView({block: "start"});
+}
+
+function stoppedProject() {
+    return !working && activeBook?.project_id && !activeBook.book &&
+        ["failed", "cancelled"].includes(activeBook.state) ? activeBook.project_id : null;
+}
+
 function controls() {
     const busy = working || uploading || delivering || cleanupBusy || cleanupPending || Boolean(cleanupReview);
     const storageBusy = working || uploading || delivering || indexChecking || cleanupBusy;
@@ -359,7 +374,10 @@ function controls() {
     const selectable = current ? current.sections.filter(r => r.eligible) : [];
     const chosen = bookSelection.filter(i => selectable.some(r => r.index === i));
     $("book-all").disabled = busy || !selectable.length;
-    for (const button of projectActionRoot().querySelectorAll(".restore-project")) button.disabled = busy;
+    for (const button of projectActionRoot().querySelectorAll(".restore-project")) {
+        const live = activeProjectMatches(button.dataset.projectId);
+        button.disabled = !live && busy;
+    }
     $("book-none").disabled = busy || !chosen.length;
     $("book-reviewed").disabled = busy || !chosen.length;
     $("book-license").disabled = busy || !chosen.length;
@@ -405,7 +423,7 @@ function controls() {
     $("book-finish").hidden = !finish || mastered;
     $("book-finish-help").hidden = !finish || mastered;
     $("book-mastered-note").hidden = !mastered;
-    $("book-finish").disabled = busy || !configured || destinationBlocked || !finish || mastered || !$("book-reviewed").checked || !$("book-license").checked;
+    $("book-finish").disabled = busy || !configured || destinationBlocked || !finish || mastered || Boolean(blocked) || !$("book-reviewed").checked || !$("book-license").checked;
     $("book-recovery").hidden = !saved || busy;
     if (saved && !busy) {
         const percent = Math.round(100 * saved.completed_segments / saved.segment_count);
@@ -419,8 +437,16 @@ function controls() {
     }
     const book = activeBook;
     $("selection-count").textContent = chosen.length + " of " + selectable.length + " eligible chapters selected";
-    $("book-job-actions").hidden = !book || book.state === "interrupted";
-    $("book-pause").disabled = !book || book.state !== "running";
+    const canPause = book?.state === "running";
+    const canResume = book?.state === "paused";
+    const canStop = ["checking", "running", "paused", "pausing"].includes(book?.state);
+    $("book-job-actions").hidden = !canPause && !canResume && !canStop;
+    $("book-pause").hidden = !canPause;
+    $("book-resume").hidden = !canResume;
+    $("book-cancel").hidden = !canStop;
+    $("book-pause").disabled = !canPause;
+    $("book-review-saved").hidden = !stoppedProject();
+    $("book-review-saved").disabled = busy;
     for (const input of $("book-sections").querySelectorAll("input, button")) {
         const row = current?.sections.find(s => s.index === Number(input.closest(".narrator-chapter-row").dataset.index));
         input.disabled = busy || !row?.eligible;
@@ -1067,11 +1093,16 @@ async function refreshLibrary() {
                 if (project) {
                     const open = document.createElement("button");
                     open.className = "secondary restore-project";
-                    open.textContent = version.books.length ? "Review chapter selection" :
+                    open.dataset.projectId = project.project_id;
+                    open.textContent = ["checking", "running", "pausing", "paused", "cancelling", "assembling", "delivering"].includes(stage) ?
+                        "View production" : version.books.length ? "Review chapter selection" :
                         ({narration_saved: "Resume narration", mastering_ready: "Master saved audio",
                             recovery_ready: "Continue recovery", prepared: "Prepare narration",
                             needs_attention: "Inspect project"})[stage] || "Open project";
-                    open.addEventListener("click", () => restoreProject(project));
+                    open.addEventListener("click", () => {
+                        if (activeProjectMatches(project.project_id)) viewProduction();
+                        else restoreProject(project);
+                    });
                     heading.append(open);
                     heading.append(deleteButton("version", project.project_id,
                         group.title + " · " + project.sections.length + " selected chapters",
@@ -1233,7 +1264,7 @@ async function refresh() {
         if (ready && ["transferred", "audio_only", "uncertain"].includes(status.audiobook.delivery)) {
             recentDelivery = ready;
         }
-        const lifecycleKey = JSON.stringify([status.running, status.audiobook?.state, status.audiobook?.delivery]);
+        const lifecycleKey = JSON.stringify([status.running, status.audiobook?.project_id, status.audiobook?.state, status.audiobook?.delivery]);
         if (lifecycleKey !== lastLifecycleKey || (ready && ready !== lastBookReady)) refreshLibrary();
         lastLifecycleKey = lifecycleKey;
         lastBookReady = ready;
@@ -1325,6 +1356,10 @@ async function submitBook(recoverOnly) {
         error("This selection already has a mastered audiobook. Continue from the Library.");
         return;
     }
+    if (recoveryError && restoredSelectionMatches()) {
+        error(recoveryError);
+        return;
+    }
     const finish = matchingChapterRecovery();
     if (recoverOnly && !finish) {
         error("No verified completed-chapter recovery matches this selection.");
@@ -1357,6 +1392,10 @@ async function submitBook(recoverOnly) {
         await refresh();
     }
 }
+$("book-review-saved").addEventListener("click", () => {
+    const projectId = stoppedProject();
+    if (projectId) restoreProject({project_id: projectId});
+});
 $("book-create").addEventListener("click", () => submitBook(false));
 $("book-finish").addEventListener("click", () => submitBook(true));
 $("book-pause").addEventListener("click", async () => {
