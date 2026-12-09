@@ -21,11 +21,11 @@ def library_root(config):
     return directory
 
 
-def record_for(config, job):
+def metadata_for(config, job):
     if not is_digest(job):
         raise SynthesisError("Invalid audiobook identity")
     directory = library_root(config) / job
-    if directory.is_symlink():
+    if directory.is_symlink() or getattr(directory, "is_junction", lambda: False)():
         raise SynthesisError("Invalid audiobook directory")
     record = read_object(directory / "book.json", MAX_JSON_BYTES)
     if (not isinstance(record, dict)
@@ -44,11 +44,47 @@ def record_for(config, job):
             or not isinstance(record["chapters"], list) or len(record["chapters"]) > 4096
             or seal({k: v for k, v in record.items() if k != "book_id"}, "book_id") != record):
         raise SynthesisError("Invalid audiobook record")
-    path = directory / "book.m4b"
+    return record, directory / "book.m4b"
+
+
+def record_for(config, job):
+    record, path = metadata_for(config, job)
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_size != record["m4b_bytes"]:
         raise SynthesisError("Invalid audiobook file")
     return record, path
+
+
+def release_proof(config, record):
+    directory = library_root(config) / record["job_id"]
+    marker = directory / "local-release.json"
+    if not marker.exists() and not marker.is_symlink():
+        return None
+    proof = read_object(marker, 32768)
+    receipt = read_object(directory / "api-delivery.json", 32768)
+    if (not isinstance(proof, dict) or set(proof) != {"schema", "job_id", "book_id", "receipt_id",
+                                                       "item_id", "verified_at", "release_id"}
+            or proof["schema"] != "fitbaus.narrator-local-release/v1"
+            or proof["job_id"] != record["job_id"] or proof["book_id"] != record["book_id"]
+            or not is_digest(proof["receipt_id"])
+            or not isinstance(proof["item_id"], str) or not 0 < len(proof["item_id"]) <= 256
+            or type(proof["verified_at"]) is not int or proof["verified_at"] <= 0
+            or seal({k: v for k, v in proof.items() if k != "release_id"}, "release_id") != proof
+            or not isinstance(receipt, dict) or receipt.get("schema") != "fitbaus.narrator-api-delivery/v1"
+            or receipt.get("job_id") != record["job_id"] or receipt.get("book_id") != record["book_id"]
+            or receipt.get("state") != "indexed" or receipt.get("receipt_id") != proof["receipt_id"]
+            or seal({k: v for k, v in receipt.items() if k != "receipt_id"}, "receipt_id") != receipt):
+        raise SynthesisError("Invalid local audio release proof")
+    return proof
+
+
+def retained_record(config, job):
+    record, path = metadata_for(config, job)
+    if path.exists() or path.is_symlink():
+        return record_for(config, job)[0], True
+    if release_proof(config, record) is None:
+        raise SynthesisError("Local audiobook is missing without a verified release record")
+    return record, False
 
 
 def open_verified(config, job, expected=None):
@@ -80,8 +116,9 @@ def list_books(config, exclude=None):
             if entry.name == exclude or not is_digest(entry.name):
                 continue
             try:
-                record, _ = record_for(config, entry.name)
+                record, local_audio = retained_record(config, entry.name)
                 books.append({"job_id": record["job_id"], "book_id": record["book_id"],
+                              "local_audio": local_audio,
                               "plan_sha256": record["plan_sha256"],
                               "title": record["title"], "author": record["author"],
                               "seconds": record["seconds"], "chapters": len(record["chapters"]),
