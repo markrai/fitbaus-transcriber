@@ -43,10 +43,14 @@ function narratorHarness() {
     const requests = [];
     const books = [{title: "Alice", author: "Carroll", seconds: 42, chapters: 1,
         job_id: "a".repeat(64), book_id: "b".repeat(64), delivery: "transferred"}];
+    const projects = [{project_id: "c".repeat(64), sections: [1]},
+        {project_id: "d".repeat(64), sections: [1, 2]}];
+    const groups = [{key: "source:" + "e".repeat(64), title: "Alice", author: "Carroll",
+        versions: [{project: projects[0], books}, {project: projects[1], books: []}]}];
     const context = vm.createContext({document, IndexWatch, performance,
         fetch: async (url, options) => {
             requests.push({url, options});
-            return {ok: true, json: async () => ({books, delivery_available: false})};
+            return {ok: true, json: async () => ({groups, project_count: 2, book_count: 1, delivery_available: false})};
         }});
     const source = readFileSync(new URL("../transcriber/workbench/web/narrator.js", import.meta.url), "utf8");
     const start = source.indexOf("\nrefresh();\nconst narratorPanel");
@@ -65,8 +69,13 @@ test("library renders on startup and a failed render can be retried", async () =
     assert.equal(vm.runInContext("libraryKey", context), "");
     list.replaceChildren = replace;
     await vm.runInContext("refreshLibrary()", context);
-    assert.equal(node("library-status").textContent, "1 saved audiobooks");
+    assert.equal(node("library-status").textContent, "1 book · 2 saved plans · 1 mastered audiobooks");
     assert.equal(list.children.length, 1);
+    const card = list.children[0];
+    assert.equal(card.children[0].textContent, "Alice");
+    assert.equal(card.children[2].children[0].children[0].textContent, "1 selected chapters");
+    assert.equal(card.children[3].children[0].textContent, "1 other saved version");
+    assert.equal(card.children[3].children[1].children[0].children[0].textContent, "2 selected chapters");
     assert.equal(vm.runInContext("indexRows.size", context), 1);
 });
 
@@ -79,7 +88,7 @@ test("completed-chapter action requires a recovery identity and never falls back
         recovery = {job_id: "a".repeat(64), state: "interrupted", selection: [1, 2],
             sections: [{index: 1, completed_segments: 2, segment_count: 2}, {index: 2, completed_segments: 1, segment_count: 2}]};
         refresh = async () => {};
-        refreshProjects = async () => {};
+        refreshLibrary = async () => {};
     `, context);
     node("book-deliver").checked = false;
     node("book-local").checked = true;
@@ -108,7 +117,7 @@ test("default Audiobookshelf workflow blocks missing destination and submits exp
         bookSelection = [1];
         configured = true;
         refresh = async () => {};
-        refreshProjects = async () => {};
+        refreshLibrary = async () => {};
     `, context);
     node("book-deliver").checked = true;
     node("book-reviewed").checked = true;
@@ -172,7 +181,7 @@ test("authenticated destination submits its bound identity, not the filesystem f
         configured = true;
         apiDestinations = [{key: "d".repeat(64), label: "Private books"}];
         refresh = async () => {};
-        refreshProjects = async () => {};
+        refreshLibrary = async () => {};
     `, context);
     node("abs-destination").value = "d".repeat(64);
     node("book-deliver").checked = true;
