@@ -1,6 +1,83 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import vm from "node:vm";
 import {IndexWatch} from "../transcriber/workbench/web/narrator-index.mjs";
+
+function narratorHarness() {
+    const nodes = new Map();
+    const makeNode = () => ({
+        children: [], dataset: {}, files: [], checked: false, hidden: false,
+        addEventListener() {}, querySelectorAll() { return []; },
+        append(...items) { this.children.push(...items); },
+        replaceChildren(...items) { this.children = items; },
+        setAttribute() {}, removeAttribute() {}, pause() {}, load() {}
+    });
+    const document = {
+        documentElement: {dataset: {}}, hidden: false,
+        addEventListener() {}, createElement: makeNode,
+        getElementById(id) {
+            if (!nodes.has(id)) nodes.set(id, makeNode());
+            return nodes.get(id);
+        }
+    };
+    const requests = [];
+    const books = [{title: "Alice", author: "Carroll", seconds: 42, chapters: 1,
+        job_id: "a".repeat(64), book_id: "b".repeat(64), delivery: "transferred"}];
+    const context = vm.createContext({document, IndexWatch, performance,
+        fetch: async (url, options) => {
+            requests.push({url, options});
+            return {ok: true, json: async () => ({books, delivery_available: false})};
+        }});
+    const source = readFileSync(new URL("../transcriber/workbench/web/narrator.js", import.meta.url), "utf8");
+    const start = source.indexOf("\nrefresh();\nconst narratorPanel");
+    assert.ok(start > 0);
+    vm.runInContext(source.slice(0, start).replace(/^import[^\n]+\n/, ""), context);
+    return {context, document, requests, node: id => document.getElementById(id)};
+}
+
+test("library renders on startup and a failed render can be retried", async () => {
+    const {context, node} = narratorHarness();
+    const list = node("library-books");
+    const replace = list.replaceChildren;
+    list.replaceChildren = () => { throw new Error("render failed"); };
+    await vm.runInContext("refreshLibrary()", context);
+    assert.equal(node("library-status").textContent, "render failed");
+    assert.equal(vm.runInContext("libraryKey", context), "");
+    list.replaceChildren = replace;
+    await vm.runInContext("refreshLibrary()", context);
+    assert.equal(node("library-status").textContent, "1 saved audiobooks");
+    assert.equal(list.children.length, 1);
+    assert.equal(vm.runInContext("indexRows.size", context), 1);
+});
+
+test("completed-chapter action requires a recovery identity and never falls back to create", async () => {
+    const {context, node, requests} = narratorHarness();
+    vm.runInContext(`
+        current = {manifest_sha256: "c".repeat(64), sections: [{index: 1, eligible: true}, {index: 2, eligible: true}]};
+        bookSelection = [1];
+        configured = true;
+        recovery = {job_id: "a".repeat(64), state: "interrupted", selection: [1, 2],
+            sections: [{index: 1, completed_segments: 2, segment_count: 2}, {index: 2, completed_segments: 1, segment_count: 2}]};
+        refresh = async () => {};
+        refreshProjects = async () => {};
+    `, context);
+    node("book-reviewed").checked = true;
+    node("book-license").checked = true;
+    vm.runInContext("controls()", context);
+    assert.equal(node("book-create").hidden, true);
+    assert.equal(node("book-finish").hidden, false);
+    await vm.runInContext("submitBook(false)", context);
+    assert.equal(requests.length, 0);
+    await vm.runInContext("submitBook(true)", context);
+    assert.equal(requests.length, 1);
+    assert.equal(JSON.parse(requests[0].options.body).recover_from_job, "a".repeat(64));
+    vm.runInContext("working = false; uploading = false; recovery = null;", context);
+    node("book-reviewed").checked = true;
+    node("book-license").checked = true;
+    await vm.runInContext("submitBook(true)", context);
+    assert.equal(requests.length, 1);
+});
 
 test("one immediate check and three bounded retries", () => {
     const watch = new IndexWatch();
