@@ -12,7 +12,7 @@ from transcriber.narrator_source import manifest, section
 from transcriber.narrator_synthesis import canonical, checkpoint, seal
 from transcriber.workbench.narrator import (
     NarratorUIError, NarratorWorkbench, audiobook_plan, preview_plan, recover_completed_chapters,
-    restored_progress, run_command, verified_audio,
+    restored_progress, run_command, synthesis_metrics, verified_audio,
 )
 from transcriber.workbench.server import load_static_assets
 
@@ -32,6 +32,62 @@ def request(source):
 
 
 class NarratorWorkbenchTests(unittest.TestCase):
+    def test_synthesis_eta_requires_verified_progress_and_excludes_inactive_stages(self):
+        book = {"state": "running", "plan": {"segment_count": 100}, "completed": 50,
+                "generated": 2, "active_seconds": 20, "batch_started": 100,
+                "synthesis_sample": {"segments": 2, "frames": 240000, "active_s": 20}}
+        metrics = synthesis_metrics(book, 110)
+        self.assertEqual(metrics["eta_state"], "measuring")
+        self.assertIsNone(metrics["eta_s"])
+        book["completed"] = 53
+        book["synthesis_sample"] = {"segments": 5, "frames": 1200000, "active_s": 40}
+        metrics = synthesis_metrics(book, 120)
+        self.assertEqual(metrics["eta_s"], 376)
+        self.assertEqual(metrics["segments_per_minute"], 7.5)
+        self.assertEqual(metrics["audio_realtime_factor"], 1.25)
+        self.assertEqual(metrics["synthesis_active_s"], 40)
+        self.assertEqual(synthesis_metrics(book, 150)["eta_s"], 376)
+        stale = synthesis_metrics(book, 241)
+        self.assertEqual(stale["eta_state"], "stale")
+        self.assertIsNone(stale["eta_s"])
+        self.assertIsNone(stale["segments_per_minute"])
+        book.pop("batch_started")
+        book["active_seconds"] = 40
+        for state in ("checking", "paused", "pausing", "cancelling", "assembling", "ready", "failed", "cancelled"):
+            with self.subTest(state=state):
+                book["state"] = state
+                metrics = synthesis_metrics(book, 1000)
+                self.assertEqual(metrics["synthesis_active_s"], 40)
+                self.assertEqual(metrics["eta_state"], "inactive")
+                self.assertIsNone(metrics["eta_s"])
+
+    def test_checkpoint_measurement_excludes_retained_audio_and_duplicate_events(self):
+        source = manifest(b"private source", "epub", "Throughput fixture", "Author", [
+            section(0, {"spine_index": 0, "member": "one.xhtml", "linear": True},
+                    "A complete sentence. " * 300, {}),
+        ], extraction={"engine": "fixture"})
+        _, plan = audiobook_plan(source, {"manifest_sha256": source["manifest_sha256"],
+                                        "reviewed": True, "license": True, "sections": [0]})
+        self.assertGreaterEqual(plan["segment_count"], 4)
+        narrator = NarratorWorkbench()
+        book = {"plan": plan, "config": {"model_sha256": "a" * 64, "work_dir": "."},
+                "completed": 0, "state": "running", "batch_started": 100}
+        narrator.book = book
+        event = {"plan_sha256": plan["plan_sha256"], "model_sha256": "a" * 64,
+                 "segment_count": plan["segment_count"], "job_id": "b" * 64,
+                 "adapter_sha256": "c" * 64, "completed_segments": 1,
+                 "generated_segments": 0, "audio_frames": 240000}
+        with patch("transcriber.workbench.narrator.verified_audio"), \
+                patch("transcriber.workbench.narrator.time.monotonic", return_value=105):
+            baseline = narrator.observe_progress(book, event, None, 0)
+            self.assertNotIn("synthesis_sample", book)
+        event.update(completed_segments=4, generated_segments=3, audio_frames=384000)
+        with patch("transcriber.workbench.narrator.verified_audio"), \
+                patch("transcriber.workbench.narrator.time.monotonic", return_value=130):
+            narrator.observe_progress(book, event, baseline, 0)
+            narrator.observe_progress(book, event, baseline, 0)
+        self.assertEqual(book["synthesis_sample"], {"segments": 3, "frames": 144000, "active_s": 30})
+
     def test_preview_requires_both_acknowledgements_and_exact_source(self):
         source = fixture()
         for changes in ({"reviewed": False}, {"license": False}, {"section": True},

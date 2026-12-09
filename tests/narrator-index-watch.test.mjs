@@ -355,6 +355,22 @@ test("authenticated destination submits its bound identity, not the filesystem f
     assert.equal(node("book-create").disabled, true);
 });
 
+test("narration progress distinguishes measuring, estimated and stale throughput", () => {
+    const {context, node} = narratorHarness();
+    vm.runInContext(`showBookProgress({state: "running", completed_segments: 3,
+        segment_count: 10, eta_state: "measuring"})`, context);
+    assert.match(node("book-progress-note").textContent, /3 \/ 10 verified segments.*ETA not yet available/);
+    vm.runInContext(`showBookProgress({state: "running", completed_segments: 4,
+        segment_count: 10, eta_state: "estimated", segments_per_minute: 6, audio_realtime_factor: 1.5})`, context);
+    assert.match(node("book-progress-note").textContent, /6.0 segments\/min.*1.50× real time.*ETA covers narration only/);
+    vm.runInContext(`showBookProgress({state: "running", completed_segments: 4,
+        segment_count: 10, eta_state: "stale"})`, context);
+    assert.match(node("book-progress-note").textContent, /ETA temporarily unavailable/);
+    vm.runInContext(`showBookProgress({state: "paused", completed_segments: 4,
+        segment_count: 10, eta_state: "inactive"})`, context);
+    assert.equal(node("book-progress-note").hidden, true);
+});
+
 test("mastering displays stage progress and delivery stays indeterminate", () => {
     const {context, document, node} = narratorHarness();
     node("book-mastering-stages").replaceChildren(...Array.from({length: 5}, () => document.createElement("li")));

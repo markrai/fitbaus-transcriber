@@ -580,6 +580,35 @@ def restored_progress(config, plan, source, titles):
 BOOK_STATES = ("checking", "running", "pausing", "paused", "cancelling", "assembling", "ready", "failed", "cancelled")
 
 
+def synthesis_active_seconds(book, now):
+    active = book.get("active_seconds", 0)
+    started = book.get("batch_started")
+    return active + (max(0, now - started) if started is not None else 0)
+
+
+def synthesis_metrics(book, now):
+    sample = book.get("synthesis_sample")
+    active = synthesis_active_seconds(book, now)
+    remaining = book["plan"]["segment_count"] - book["completed"]
+    output = {"eta_s": None, "synthesis_active_s": round(active, 1),
+              "segments_per_minute": None, "audio_realtime_factor": None,
+              "eta_state": "inactive"}
+    if book["state"] != "running" or remaining <= 0:
+        return output
+    output["eta_state"] = "measuring"
+    if not sample or sample["segments"] < 3 or sample["active_s"] <= 0:
+        return output
+    mean = sample["active_s"] / sample["segments"]
+    if active - sample["active_s"] > max(120, 3 * mean):
+        output["eta_state"] = "stale"
+        return output
+    output.update(eta_state="estimated",
+                  eta_s=round(mean * remaining, 1),
+                  segments_per_minute=round(60 / mean, 2),
+                  audio_realtime_factor=round(sample["frames"] / 24000 / sample["active_s"], 2))
+    return output
+
+
 class NarratorWorkbench:
     def __init__(self):
         self.lock = threading.RLock()
@@ -616,18 +645,13 @@ class NarratorWorkbench:
                      "title": self.titles.get(index, "Section %d" % (index + 1)),
                      "completed_segments": done, "segment_count": total}
                     for index, (total, done) in sorted(counts.items())]
-        elapsed = round(book.get("ended", time.monotonic()) - book["started"], 1)
-        generated = book.get("generated", 0)
-        active_seconds = book.get("active_seconds", 0)
-        if book.get("batch_started") is not None:
-            active_seconds += time.monotonic() - book["batch_started"]
-        eta = None
-        if book["state"] == "running" and generated > 0:
-            eta = round(active_seconds / generated * (plan["segment_count"] - completed), 1)
+        now = time.monotonic()
+        elapsed = round(book.get("ended", now) - book["started"], 1)
         output = {"job_id": book.get("job_id"), "state": book["state"],
                   "error": book["error"], "completed_segments": completed,
                   "segment_count": plan["segment_count"], "sections": sections,
-                  "elapsed_s": elapsed, "eta_s": eta, "audio_seconds": round(book.get("audio_frames", 0) / 24000, 1),
+                  "elapsed_s": elapsed, **synthesis_metrics(book, now),
+                  "audio_seconds": round(book.get("audio_frames", 0) / 24000, 1),
                   "book": book["assembled"], "delivery": book.get("delivery", "local"),
                   "mastering_progress": book.get("mastering_progress"),
                   "delivery_progress": book.get("delivery_progress")}
@@ -658,6 +682,8 @@ class NarratorWorkbench:
                          "assembling": "Mastering audiobook", "ready": "Audiobook ready",
                          "failed": "Audiobook failed",
                          "cancelled": "Audiobook cancelled"}[audiobook["state"]]
+                if audiobook["delivery"] == "transferring":
+                    state = "Delivering audiobook"
                 error = audiobook["error"]
             return {"source": source_summary(self.source, self.titles, self.cover is not None), "running": self.running,
                     "state": state, "error": error,
@@ -886,6 +912,14 @@ class NarratorWorkbench:
         if completed:
             verified_audio(Path(config["work_dir"]), plan, event, completed - 1)
         with self.lock:
+            new_segments = generated_before + generated - book.get("generated", 0)
+            if baseline is not None and new_segments > 0:
+                sample = book.get("synthesis_sample") or {"segments": 0, "frames": 0}
+                book["synthesis_sample"] = {
+                    "segments": sample["segments"] + new_segments,
+                    "frames": sample["frames"] + event["audio_frames"] - book.get("audio_frames", 0),
+                    "active_s": synthesis_active_seconds(book, time.monotonic()),
+                }
             book["job_id"] = event["job_id"]
             book["adapter_sha256"] = event["adapter_sha256"]
             book["completed"] = completed
@@ -986,6 +1020,8 @@ class NarratorWorkbench:
                             raise SynthesisError("Invalid final audio progress")
                         book["audio_frames"] = frames
                         book["generated"] = generated_before + generated
+                        if generated:
+                            book.pop("synthesis_sample", None)
             if finished:
                 directory = Path(config["work_dir"]) / "audiobooks" / report["job_id"]
                 if any((directory / name).exists() or (directory / name).is_symlink()
