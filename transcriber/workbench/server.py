@@ -22,6 +22,7 @@ from transcriber.enrichment.epub_delivery import DeliveryError, prepare_delivery
 from transcriber.enrichment.companions import CompanionError, choose_epub
 from .visual_review import VisualReview, ReviewError, stage_retained_delivery
 from .narrator import NarratorWorkbench, NarratorUIError, MAX_UPLOAD_BYTES
+from . import audiobook_api_delivery as api_delivery
 from .web_assets import render_local_workbench
 
 
@@ -349,6 +350,10 @@ class LocalWorkbench:
             with self.lock:
                 self.connecting = False
 
+    def narrator_api_send(self, config, job, book_id, project_id, target, progress):
+        with self.transcriber() as instance:
+            return api_delivery.deliver_api(config, instance.library, job, book_id, project_id, target, progress)
+
     def logout(self):
         with self.lock:
             if self._busy():
@@ -461,6 +466,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(narrator.status())
             elif self.path == "/api/narrator/library":
                 self.json(narrator.library())
+            elif self.path == "/api/narrator/destinations":
+                with self.server.workbench.transcriber() as instance:
+                    rows = api_delivery.destinations(instance.library)
+                    self.json({"destinations": [{"key": row["key"], "label": row["label"]} for row in rows]})
             elif self.path == "/api/narrator/projects":
                 self.json(narrator.projects())
             elif self.path.startswith("/api/narrator/section/"):
@@ -481,7 +490,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "Unknown Narrator route"}, 404)
         except NarratorUIError as error:
             self.json({"error": str(error)}, error.status)
-        except (ValueError, TypeError, OSError):
+        except SourceError:
+            self.json({"error": "Audiobookshelf destination discovery failed; check sign-in and upload permission"}, 502)
+        except (ValueError, TypeError, KeyError, OSError):
             self.json({"error": "Invalid or unavailable Narrator resource"}, 404)
 
     def send_audiobook_stream(self, stream, size):
@@ -556,10 +567,24 @@ class Handler(BaseHTTPRequestHandler):
                 narrator.start(json.loads(raw))
                 self.json({"accepted": True}, 202)
             elif self.path == "/api/narrator/create":
-                narrator.create(json.loads(raw))
+                value = json.loads(raw)
+                if isinstance(value, dict) and "api_destination" in value:
+                    key = value.pop("api_destination")
+                    with self.server.workbench.transcriber() as instance:
+                        target = api_delivery.resolve_destination(instance.library, key)
+                        narrator.create(value, api_target=target, api_sender=self.server.workbench.narrator_api_send)
+                else:
+                    narrator.create(value)
                 self.json({"accepted": True}, 202)
             elif self.path == "/api/narrator/deliver":
-                self.json(narrator.deliver(json.loads(raw)))
+                value = json.loads(raw)
+                if isinstance(value, dict) and "api_destination" in value:
+                    key = value.pop("api_destination")
+                    with self.server.workbench.transcriber() as instance:
+                        target = api_delivery.resolve_destination(instance.library, key)
+                        self.json(narrator.deliver_api(instance.library, value, target))
+                else:
+                    self.json(narrator.deliver(value))
             elif self.path == "/api/narrator/check-index":
                 with self.server.workbench.transcriber() as instance:
                     self.json(narrator.check_index(instance.library, json.loads(raw)))
@@ -576,8 +601,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"cancelled": True})
         except (NarratorUIError, LocalAuthError) as error:
             self.json({"error": str(error)}, error.status)
-        except (ValueError, TypeError, RecursionError):
-            self.json({"error": "Invalid Narrator request"}, 400)
+        except SourceError:
+            self.json({"error": "Audiobookshelf connection or permission unavailable"}, 409)
+        except (ValueError, TypeError, KeyError, RecursionError):
+            self.json({"error": "Invalid Narrator request or unavailable destination"}, 400)
         except OSError:
             self.json({"error": "Narrator local operation failed"}, 500)
 
