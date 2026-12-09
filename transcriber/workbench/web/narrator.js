@@ -159,8 +159,8 @@ $("abs-destination-refresh").addEventListener("click", refreshDestinations);
 let delivering = false;
 let libraryPlaying = "";
 let lastBookReady = "";
-let projectsLoading = false;
-let projectsKey = "";
+let collectionRefreshQueued = false;
+const expandedGroups = new Set();
 
 async function api(path, options) {
     const response = await fetch("/api/narrator/" + path, {cache: "no-store", ...options});
@@ -201,7 +201,7 @@ function controls() {
     const selectable = current ? current.sections.filter(r => r.eligible) : [];
     const chosen = bookSelection.filter(i => selectable.some(r => r.index === i));
     $("book-all").disabled = busy || !selectable.length;
-    for (const button of $("projects-list").querySelectorAll("button")) button.disabled = busy;
+    for (const button of $("library-books").querySelectorAll(".restore-project")) button.disabled = busy;
     $("book-none").disabled = busy || !chosen.length;
     $("book-reviewed").disabled = busy || !chosen.length;
     $("book-license").disabled = busy || !chosen.length;
@@ -371,7 +371,7 @@ function deliveryLabel(state) {
         transferred: "Transferred to Audiobookshelf",
         uncertain: "Upload result uncertain · check Audiobookshelf before retrying",
         audio_only: "Existing audiobook already transferred · EPUB not copied",
-        failed: "Delivery failed · local audiobook retained; retry from My Audiobooks",
+        failed: "Delivery failed · local audiobook retained; retry from Narration Projects",
         destination_changed: "Private destination changed · previous delivery not retried",
         invalid: "Delivery record unavailable · inspect local workspace"})[state] || "";
 }
@@ -718,33 +718,34 @@ document.addEventListener("workbench:abs-auth", () => {
 });
 
 async function refreshLibrary() {
-    if (libraryLoading) return;
+    if (libraryLoading) {
+        collectionRefreshQueued = true;
+        return;
+    }
     libraryLoading = true;
     $("library-refresh").disabled = true;
     try {
-        const result = await api("library");
+        const result = await api("collection");
         legacyAvailable = result.delivery_available === true;
         selectDestination();
         $("delivery-config").hidden = deliveryAvailable;
         $("delivery-config").textContent = "Select an accessible private Audiobookshelf library above to continue delivery.";
         if (!deliveryAvailable && !delivering) closeDelivery();
-        const key = JSON.stringify([result.books, deliveryAvailable, $("abs-destination").value]);
+        const key = JSON.stringify([result.groups, deliveryAvailable, $("abs-destination").value]);
         if (key !== libraryKey) {
             const nextRows = new Map();
-            const children = result.books.map(book => {
+            function outputRow(book) {
                 const row = document.createElement("div");
                 row.className = "narrator-library-row";
                 const info = document.createElement("div");
-                const title = document.createElement("strong");
-                title.textContent = book.title || "Untitled";
-                const author = document.createElement("small");
-                author.textContent = book.author || "";
                 const details = document.createElement("small");
                 details.textContent = formatTime(book.seconds) + " · " + book.chapters + " chapters · M4B" +
                     (book.mastering?.output_lufs != null ? " · " + book.mastering.output_lufs.toFixed(1) + " LUFS" : "");
-                info.append(title, author, details);
+                info.append(details);
                 const delivery = book.delivery === "local" ?
-                    "Saved locally · no automatic delivery recorded" : deliveryLabel(book.delivery);
+                    "Mastered · delivery not recorded" :
+                    book.api_delivery?.state === "indexed" ?
+                        "Previously verified in Audiobookshelf" : deliveryLabel(book.delivery);
                 if (delivery) {
                     const note = document.createElement("small");
                     note.textContent = delivery;
@@ -802,14 +803,68 @@ async function refreshLibrary() {
                     row.append(check, link);
                 }
                 return row;
+            }
+            function versionRow(version) {
+                const row = document.createElement("div");
+                row.className = "narrator-project-version";
+                const project = version.project;
+                const heading = document.createElement("div");
+                heading.className = "narrator-version-heading";
+                const title = document.createElement("strong");
+                title.textContent = project ? project.sections.length + " selected chapters" : "Standalone audiobook";
+                const description = document.createElement("small");
+                description.textContent = version.books.length ?
+                    version.books.length + (version.books.length === 1 ? " mastered output" : " mastered outputs") :
+                    "Saved narration plan · open to check progress";
+                heading.append(title, description);
+                if (project) {
+                    const open = document.createElement("button");
+                    open.className = "secondary restore-project";
+                    open.textContent = version.books.length ? "Edit chapter selection" : "Open project";
+                    open.addEventListener("click", () => restoreProject(project));
+                    heading.append(open);
+                }
+                row.append(heading);
+                for (const book of version.books) row.append(outputRow(book));
+                return row;
+            }
+            const children = result.groups.map(group => {
+                const card = document.createElement("article");
+                card.className = "narrator-project-card";
+                const title = document.createElement("h3");
+                title.textContent = group.title || "Untitled";
+                const author = document.createElement("p");
+                author.className = "narrator-project-author";
+                author.textContent = group.author || "";
+                card.append(title, author);
+                card.append(versionRow(group.versions[0]));
+                if (group.versions.length > 1) {
+                    const more = document.createElement("details");
+                    more.className = "narrator-project-versions";
+                    more.open = expandedGroups.has(group.key);
+                    const summary = document.createElement("summary");
+                    summary.textContent = (group.versions.length - 1) + " other saved " +
+                        (group.versions.length === 2 ? "version" : "versions");
+                    more.append(summary);
+                    for (const version of group.versions.slice(1)) more.append(versionRow(version));
+                    more.addEventListener("toggle", () => {
+                        if (more.open) expandedGroups.add(group.key);
+                        else expandedGroups.delete(group.key);
+                    });
+                    card.append(more);
+                }
+                return card;
             });
             $("library-books").replaceChildren(...children);
             indexRows = nextRows;
             libraryKey = key;
         }
-        $("library-status").textContent = (result.books.length ? result.books.length + " saved audiobooks" : "No completed audiobooks yet.") +
+        $("library-status").textContent = (result.groups.length ?
+            result.groups.length + (result.groups.length === 1 ? " book" : " books") +
+                " · " + result.project_count + " saved plans · " + result.book_count + " mastered audiobooks" :
+            "No narration projects yet. Import an EPUB to begin.") +
             (result.skipped ? " · " + result.skipped + " unavailable records" : "") +
-            (result.truncated ? " · Library scan limit reached" : "");
+            (result.truncated ? " · Collection scan limit reached" : "");
     } catch (failure) {
         $("library-status").textContent = failure.message;
     } finally {
@@ -817,6 +872,10 @@ async function refreshLibrary() {
         $("library-refresh").disabled = false;
         controls();
         maybeCheckRecentDelivery();
+        if (collectionRefreshQueued) {
+            collectionRefreshQueued = false;
+            refreshLibrary();
+        }
     }
 }
 
@@ -826,7 +885,7 @@ $("library-audio").addEventListener("error", () => {
 });
 
 async function restoreProject(project) {
-    if (working || uploading) return;
+    if (working || uploading || delivering) return;
     uploading = true;
     ++requestVersion;
     error("");
@@ -855,48 +914,6 @@ async function restoreProject(project) {
         controls();
     }
 }
-
-async function refreshProjects() {
-    if (projectsLoading) return;
-    projectsLoading = true;
-    $("projects-refresh").disabled = true;
-    try {
-        const result = await api("projects");
-        const key = JSON.stringify(result.projects);
-        if (key !== projectsKey) {
-            $("projects-list").replaceChildren(...result.projects.map(project => {
-                const row = document.createElement("div");
-                row.className = "narrator-library-row";
-                const info = document.createElement("div");
-                const title = document.createElement("strong");
-                title.textContent = project.title;
-                const author = document.createElement("small");
-                author.textContent = project.author;
-                const detail = document.createElement("small");
-                detail.textContent = project.sections.length + " selected chapters · Restore to continue";
-                info.append(title, author, detail);
-                const open = document.createElement("button");
-                open.className = "secondary";
-                open.textContent = "Restore";
-                open.addEventListener("click", () => restoreProject(project));
-                row.append(info, open);
-                return row;
-            }));
-            projectsKey = key;
-        }
-        $("projects-status").textContent = (result.projects.length ? result.projects.length + " saved projects" : "No saved projects yet.") +
-            (result.skipped ? " · " + result.skipped + " unavailable records" : "") +
-            (result.truncated ? " · Project scan limit reached" : "");
-    } catch (failure) {
-        $("projects-status").textContent = failure.message;
-    } finally {
-        projectsLoading = false;
-        $("projects-refresh").disabled = false;
-        controls();
-    }
-}
-
-$("projects-refresh").addEventListener("click", refreshProjects);
 
 async function refresh() {
     if (refreshing || uploading || delivering) return;
@@ -1047,7 +1064,7 @@ async function submitBook(recoverOnly) {
         })});
         $("book-reviewed").checked = false;
         $("book-license").checked = false;
-        refreshProjects();
+        refreshLibrary();
     } catch (failure) {
         error(failure.message);
     } finally {
@@ -1113,7 +1130,6 @@ const narratorPanel = $("narrator-panel");
 function loadCollections() {
     refreshDestinations();
     refreshLibrary();
-    refreshProjects();
 }
 if (narratorPanel?.hidden) narratorPanel.addEventListener("workbench:activate", loadCollections, {once: true});
 else loadCollections();
