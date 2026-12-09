@@ -1038,11 +1038,29 @@ class NarratorWorkbench:
                     if receipt is not None:
                         return deliver_project(config, request["job_id"], request["book_id"],
                                                receipt["project_id"], receipt["destination_id"])
+                    record, _ = record_for(config, request["job_id"])
+                    if record["book_id"] != request["book_id"]:
+                        raise SynthesisError("Audiobook changed; refresh the library.")
+                    projects = list_projects(config)
+                    matches = [project for project in projects["projects"]
+                               if project["plan_sha256"] == record["plan_sha256"]]
+                    if projects["truncated"] or projects["skipped"] or len(matches) > 1:
+                        raise SynthesisError("Saved project identity could not be resolved unambiguously.")
+                    if matches:
+                        destination = destination_identity()
+                        if destination is None:
+                            raise SynthesisError("Configure the private Audiobookshelf destination first.")
+                        return deliver_project(config, request["job_id"], request["book_id"],
+                                               matches[0]["project_id"], destination)
                     return publish_file(config, request["job_id"], request["book_id"])
                 except SynthesisError as error:
                     raise NarratorUIError(str(error)) from None
                 except (OSError, ValueError, TypeError, RecursionError):
                     raise NarratorUIError("Private audiobook delivery failed; check the share and permissions.") from None
+                finally:
+                    if (self.book and self.book.get("job_id") == request["job_id"]
+                            and (self.book.get("assembled") or {}).get("book_id") == request["book_id"]):
+                        self.book["delivery"] = delivery_summary(config, request["job_id"], request["book_id"])
         finally:
             self.delivery_lock.release()
 

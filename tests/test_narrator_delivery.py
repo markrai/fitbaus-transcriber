@@ -129,6 +129,35 @@ class DeliveryTests(unittest.TestCase):
                 deliver_project(self.config, self.job, self.record["book_id"], project["project_id"], previous)
             self.assertEqual(list(other.iterdir()), [])
 
+    def test_existing_local_book_with_saved_project_uses_grouped_delivery(self):
+        project, raw = self.project()
+        app = NarratorWorkbench()
+        app.book = {"job_id": self.job, "assembled": {"book_id": self.record["book_id"]},
+                    "delivery": "local"}
+        request = {"job_id": self.job, "book_id": self.record["book_id"], "private_research": True}
+        with patch("transcriber.workbench.narrator.read_config", return_value=self.config):
+            result = app.deliver(request)
+            self.assertTrue(result["bundle"])
+            self.assertEqual(app.book["delivery"], "transferred")
+            self.assertEqual(app.deliver(request)["state"], "already_delivered")
+        folder, = self.target.iterdir()
+        self.assertEqual((folder / "book.m4b").read_bytes(), self.raw)
+        self.assertEqual((folder / "source.epub").read_bytes(), raw)
+        receipt = delivery_receipt(self.config, self.job, self.record["book_id"])
+        self.assertEqual(receipt["project_id"], project["project_id"])
+
+    def test_ambiguous_matching_project_cannot_fall_back_to_flat_delivery(self):
+        project, _ = self.project()
+        app = NarratorWorkbench()
+        request = {"job_id": self.job, "book_id": self.record["book_id"], "private_research": True}
+        with patch("transcriber.workbench.narrator.read_config", return_value=self.config), \
+                patch("transcriber.workbench.narrator.list_projects", return_value={
+                    "projects": [project, {**project, "project_id": "d" * 64}],
+                    "truncated": False, "skipped": 0}):
+            with self.assertRaises(NarratorUIError):
+                app.deliver(request)
+        self.assertEqual(list(self.target.iterdir()), [])
+
     def test_explicit_approval_and_idle_required(self):
         app = NarratorWorkbench()
         request = {"job_id": self.job, "book_id": self.record["book_id"], "private_research": True}

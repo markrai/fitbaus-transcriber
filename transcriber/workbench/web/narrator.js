@@ -71,6 +71,11 @@ function error(message) {
     $("narrator-error").hidden = !message;
 }
 
+function statusError(message) {
+    $("narrator-status-error").textContent = message || "";
+    $("narrator-status-error").hidden = !message;
+}
+
 function controls() {
     const busy = working || uploading || delivering;
     $("delivery-confirm").disabled = busy || !deliveryAvailable || !deliveryBook || !$("delivery-approval").checked;
@@ -91,9 +96,16 @@ function controls() {
     $("book-none").disabled = busy || !chosen.length;
     $("book-reviewed").disabled = busy || !chosen.length;
     $("book-license").disabled = busy || !chosen.length;
-    $("book-deliver").disabled = busy || !chosen.length || !automaticDeliveryConfigured;
-    $("book-deliver-option").hidden = !automaticDeliveryConfigured;
-    $("book-deliver-note").hidden = !automaticDeliveryConfigured;
+    const sendToAbs = $("book-deliver").checked;
+    const destinationBlocked = sendToAbs && !automaticDeliveryConfigured;
+    $("book-deliver").disabled = busy;
+    $("book-local").disabled = busy;
+    $("book-delivery-rights").hidden = !sendToAbs;
+    $("book-deliver-note").textContent = destinationBlocked ?
+        "Audiobookshelf destination not configured. Configure the private library, or explicitly choose This computer only." :
+        sendToAbs ? "After mastering, the M4B and complete EPUB are transferred automatically. A local copy is retained." :
+        "The M4B is saved on this computer only.";
+    $("book-deliver-note").classList.toggle("destination-blocked", destinationBlocked);
     const saved = matchingRecovery();
     const blocked = recoveryError && restoredSelection?.join(",") === bookSelection.join(",");
     const chapterSource = completedChapterSource();
@@ -119,7 +131,7 @@ function controls() {
     $("book-create-help").hidden = Boolean(finish);
     $("book-finish").hidden = !finish;
     $("book-finish-help").hidden = !finish;
-    $("book-finish").disabled = busy || !configured || !finish || !$("book-reviewed").checked || !$("book-license").checked;
+    $("book-finish").disabled = busy || !configured || destinationBlocked || !finish || !$("book-reviewed").checked || !$("book-license").checked;
     $("book-recovery").hidden = !saved || busy;
     if (saved && !busy) {
         const percent = Math.round(100 * saved.completed_segments / saved.segment_count);
@@ -127,7 +139,7 @@ function controls() {
         $("book-recovery-progress").max = saved.segment_count;
         $("book-recovery-progress").value = saved.completed_segments;
     }
-    $("book-create").disabled = busy || !configured || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked || Boolean(blocked) || Boolean(finish);
+    $("book-create").disabled = busy || !configured || destinationBlocked || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked || Boolean(blocked) || Boolean(finish);
     if (!activeBook || activeBook.state === "interrupted") {
         if (saved !== activeBook) showBook(saved);
     }
@@ -151,7 +163,7 @@ function showSource(source, force = false) {
     bookSelection = source ? source.sections.filter(r => r.eligible).map(r => r.index) : [];
     $("book-reviewed").checked = false;
     $("book-license").checked = false;
-    $("book-deliver").checked = false;
+    $("book-deliver").checked = true;
     activeBook = null;
     recovery = restoredSelection = recoveryError = null;
     bookAudioKey = "";
@@ -244,7 +256,7 @@ function formatTime(seconds) {
 
 function deliveryLabel(state) {
     return ({pending: "Audiobookshelf delivery pending", transferring: "Transferring to Audiobookshelf…",
-        transferred: "Transferred to Audiobookshelf folder · awaiting indexing",
+        transferred: "Transferred to Audiobookshelf folder",
         audio_only: "Existing audiobook already transferred · EPUB not copied",
         failed: "Delivery failed · local audiobook retained; retry from My Audiobooks",
         destination_changed: "Private destination changed · previous delivery not retried",
@@ -282,8 +294,18 @@ function showBook(book) {
         row.append(name, status);
         return row;
     }));
-    $("book-delivery-state").textContent = deliveryLabel(book.delivery);
-    $("book-delivery-state").hidden = !deliveryLabel(book.delivery);
+    const indexEntry = book.book && indexRows.get(book.book.book_id);
+    const verifiedLink = indexEntry && !indexEntry.link.hidden && indexAuthState === "connected";
+    const indexDetail = indexEntry?.note.textContent;
+    const deliveryText = book.state === "ready" && book.delivery === "local" ?
+        "Saved locally · Audiobookshelf delivery not recorded" :
+        deliveryLabel(book.delivery) + (["transferred", "audio_only"].includes(book.delivery) ?
+            " · " + (indexDetail || "Indexing not yet confirmed") : "");
+    $("book-delivery-state").textContent = deliveryText;
+    $("book-delivery-state").hidden = !deliveryText;
+    $("book-abs-link").hidden = !verifiedLink;
+    if (verifiedLink) $("book-abs-link").href = indexEntry.link.href;
+    else $("book-abs-link").removeAttribute("href");
     $("book-finished").hidden = !book.book || working;
     if (book.book) {
         const key = book.book.book_id;
@@ -406,6 +428,10 @@ $("delivery-confirm").addEventListener("click", async () => {
     try {
         const result = await api("deliver", {method: "POST", headers: {"Content-Type": "application/json"},
             body: JSON.stringify({job_id: book.job_id, book_id: book.book_id, private_research: true})});
+        if (typeof result.bundle === "boolean") {
+            recentDelivery = book.book_id;
+            indexWatch.restart();
+        }
         $("delivery-status").textContent = result.state === "already_delivered"
             ? "Identical audiobook already in the private library folder."
             : "Audiobook transferred. Audiobookshelf will discover it on its next scan.";
@@ -618,10 +644,10 @@ async function restoreProject(project) {
         restoredSelection = restored.sections;
         recoveryError = restored.recovery_error || null;
         showBook(matchingRecovery());
-        if (recoveryError) error(recoveryError);
+        statusError(recoveryError);
         $("book-reviewed").checked = false;
         $("book-license").checked = false;
-        $("book-deliver").checked = false;
+        $("book-deliver").checked = true;
         renderBookSections(true);
         $("book").textContent += " · Saved project restored";
         $("book-title").scrollIntoView({block: "start"});
@@ -686,7 +712,6 @@ async function refresh() {
         working = status.running;
         configured = !status.configuration_error;
         automaticDeliveryConfigured = status.automatic_delivery_configured === true;
-        if (!automaticDeliveryConfigured) $("book-deliver").checked = false;
         const activity = $("narrator-activity");
         if (activity) {
             const bookState = status.audiobook?.state;
@@ -702,13 +727,12 @@ async function refresh() {
             bookSelection = status.restored_sections;
         }
         $("state").textContent = {idle: "Idle", running: "Generating · GPU", ready: "Preview ready", failed: "Failed"}[status.state] || status.state;
-        if (status.error) error(status.error);
+        statusError(status.error || (!status.running && status.audiobook?.state !== "ready" ? status.recovery_error : "") || "");
         const preview = status.preview;
         if (preview || activePreview) showPreview(preview);
         recovery = status.recovery || null;
         recoveryError = status.recovery_error || null;
         restoredSelection = status.restored_sections || null;
-        if (recoveryError) error(recoveryError);
         const displayedBook = status.audiobook || matchingRecovery();
         if (displayedBook || activeBook) showBook(displayedBook);
         const ready = !status.running && status.audiobook?.book?.book_id || "";
@@ -724,7 +748,7 @@ async function refresh() {
         configured = false;
         const activity = $("narrator-activity");
         if (activity) activity.textContent = "Unavailable";
-        error(failure.message);
+        statusError(failure.message);
     } finally {
         refreshing = false;
         controls();
@@ -781,15 +805,24 @@ $("book-use-completed").addEventListener("click", () => {
     bookSelection = candidate.complete.slice().sort((a, b) => a - b);
     $("book-reviewed").checked = false;
     $("book-license").checked = false;
-    $("book-deliver").checked = false;
     renderBookSections(true);
     controls();
 });
 $("book-reviewed").addEventListener("change", controls);
 $("book-license").addEventListener("change", controls);
+for (const id of ["book-deliver", "book-local"]) {
+    $(id).addEventListener("change", () => {
+        $("book-license").checked = false;
+        controls();
+    });
+}
 async function submitBook(recoverOnly) {
     if (!current || working || uploading || delivering || !configured || !bookSelection.length ||
             !$("book-reviewed").checked || !$("book-license").checked) return;
+    if ($("book-deliver").checked && !automaticDeliveryConfigured) {
+        error("Configure the private Audiobookshelf destination or choose This computer only.");
+        return;
+    }
     const finish = matchingChapterRecovery();
     if (recoverOnly && !finish) {
         error("No verified completed-chapter recovery matches this selection.");
@@ -813,7 +846,6 @@ async function submitBook(recoverOnly) {
         })});
         $("book-reviewed").checked = false;
         $("book-license").checked = false;
-        $("book-deliver").checked = false;
         refreshProjects();
     } catch (failure) {
         error(failure.message);
