@@ -590,6 +590,20 @@ function showBookProgress(book) {
         if (book.state === "ready") {
             percent.textContent = "100%";
             bar.setAttribute("aria-label", "Audiobook complete");
+        } else if (book.state === "running") {
+            const detail = [book.completed_segments + " / " + book.segment_count + " verified segments"];
+            if (book.eta_state === "estimated" && Number.isFinite(book.segments_per_minute) &&
+                Number.isFinite(book.audio_realtime_factor)) {
+                detail.push(book.segments_per_minute.toFixed(1) + " segments/min",
+                    book.audio_realtime_factor.toFixed(2) + "× real time",
+                    "ETA covers narration only");
+            } else if (book.eta_state === "stale") {
+                detail.push("Awaiting a new checkpoint · ETA temporarily unavailable");
+            } else {
+                detail.push("Measuring synthesis throughput · ETA not yet available");
+            }
+            note.textContent = detail.join(" · ");
+            note.hidden = false;
         }
         return;
     }
@@ -646,7 +660,8 @@ function showBook(book) {
     $("book-job-title").textContent = current?.title || "Audiobook";
     $("elapsed").textContent = formatTime(book.elapsed_s);
     $("audio-created").textContent = formatTime(book.audio_seconds);
-    $("remaining").textContent = formatTime(book.eta_s);
+    $("remaining").textContent = book.state === "running" && book.eta_state === "measuring" ?
+        "Measuring…" : formatTime(book.eta_s);
     $("completed").textContent = book.sections.filter(s => s.completed_segments === s.segment_count).length + " / " + book.sections.length;
     $("book-chapters").replaceChildren(...book.sections.map(s => {
         const row = document.createElement("div");
