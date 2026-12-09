@@ -14,7 +14,7 @@ from transcriber.narrator_synthesis import (
 )
 from .audiobook import (
     BITRATE, MASTERED_BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
-    epub_presentation, ffmetadata, file_digest, master_m4b,
+    epub_presentation, ffmetadata, file_digest, master_m4b, report_progress,
 )
 from .coordinator import require_ffmpeg
 from .audiobook_library import list_books, open_verified, record_for
@@ -144,7 +144,7 @@ def audiobook_plan(source, request):
     return review, create_plan(source, review)
 
 
-def assemble_audiobook(config, source, plan, result, epub_raw):
+def assemble_audiobook(config, source, plan, result, epub_raw, *, progress=None):
     root = Path(config["work_dir"])
     if root.is_symlink() or root.resolve().is_relative_to(ROOT):
         raise SynthesisError("Invalid private audiobook workspace")
@@ -163,7 +163,7 @@ def assemble_audiobook(config, source, plan, result, epub_raw):
     try:
         chapters, seconds = assemble_checkpoint_program(
             plan["segments"], lambda index: verified_audio(root, plan, result, index),
-            program, titles)
+            program, titles, progress=progress)
         title = source.get("title") or "Untitled"
         author = source.get("author") or ""
         atomic_bytes(directory / "chapters.ffmeta", ffmetadata(title, author, chapters))
@@ -180,7 +180,9 @@ def assemble_audiobook(config, source, plan, result, epub_raw):
         try:
             candidate = Path(temporary)
             mastering = master_m4b(require_ffmpeg(), program, directory / "chapters.ffmeta",
-                                   cover_path, title, author, candidate)
+                                   cover_path, title, author, candidate,
+                                   progress=progress, seconds=seconds)
+            report_progress(progress, "finalize")
             with candidate.open("rb") as stream:
                 digest, size = file_digest(stream)
             os.replace(candidate, m4b_path)
@@ -618,7 +620,8 @@ class NarratorWorkbench:
                   "error": book["error"], "completed_segments": completed,
                   "segment_count": plan["segment_count"], "sections": sections,
                   "elapsed_s": elapsed, "eta_s": eta, "audio_seconds": round(book.get("audio_frames", 0) / 24000, 1),
-                  "book": book["assembled"], "delivery": book.get("delivery", "local")}
+                  "book": book["assembled"], "delivery": book.get("delivery", "local"),
+                  "mastering_progress": book.get("mastering_progress")}
         return output
 
     def status(self):
@@ -869,9 +872,15 @@ class NarratorWorkbench:
         with self.lock:
             book = self.book
         config, source, review, plan = book["config"], book["source"], book["review"], book["plan"]
+        def mastering_progress(event):
+            with self.lock:
+                if self.book is book:
+                    book["mastering_progress"] = event
+
         try:
             report = None
             if book.get("recover_from_job"):
+                report_progress(mastering_progress, "recover_audio")
                 try:
                     report = recover_completed_chapters(config, source, review, plan, book["recover_from_job"])
                 except (OSError, SynthesisError, ValueError, TypeError, RecursionError):
@@ -942,7 +951,9 @@ class NarratorWorkbench:
                         book["audio_frames"] = frames
                         book["generated"] = generated_before + generated
             if finished:
-                _, assembled = assemble_audiobook(config, source, plan, report, book["epub_raw"])
+                report_progress(mastering_progress, "verify_checkpoints", 0, plan["segment_count"])
+                _, assembled = assemble_audiobook(config, source, plan, report, book["epub_raw"],
+                                                  progress=mastering_progress)
                 with self.lock:
                     book["assembled"] = {
                         "book_id": assembled["book_id"], "title": assembled["title"],
@@ -1090,11 +1101,29 @@ class NarratorWorkbench:
                     if receipt is not None:
                         return deliver_project(config, request["job_id"], request["book_id"],
                                                receipt["project_id"], receipt["destination_id"])
+                    record, _ = record_for(config, request["job_id"])
+                    if record["book_id"] != request["book_id"]:
+                        raise SynthesisError("Audiobook changed; refresh the library.")
+                    projects = list_projects(config)
+                    matches = [project for project in projects["projects"]
+                               if project["plan_sha256"] == record["plan_sha256"]]
+                    if projects["truncated"] or projects["skipped"] or len(matches) > 1:
+                        raise SynthesisError("Saved project identity could not be resolved unambiguously.")
+                    if matches:
+                        destination = destination_identity()
+                        if destination is None:
+                            raise SynthesisError("Configure the private Audiobookshelf destination first.")
+                        return deliver_project(config, request["job_id"], request["book_id"],
+                                               matches[0]["project_id"], destination)
                     return publish_file(config, request["job_id"], request["book_id"])
                 except SynthesisError as error:
                     raise NarratorUIError(str(error)) from None
                 except (OSError, ValueError, TypeError, RecursionError):
                     raise NarratorUIError("Private audiobook delivery failed; check the share and permissions.") from None
+                finally:
+                    if (self.book and self.book.get("job_id") == request["job_id"]
+                            and (self.book.get("assembled") or {}).get("book_id") == request["book_id"]):
+                        self.book["delivery"] = delivery_summary(config, request["job_id"], request["book_id"])
         finally:
             self.delivery_lock.release()
 
