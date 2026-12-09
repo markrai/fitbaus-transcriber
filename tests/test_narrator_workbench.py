@@ -280,6 +280,11 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 self.assertIn("hidden", parser.ids["narrator-status-error"])
                 self.assertEqual(parser.ids["narrator-status-error"]["role"], "status")
                 self.assertIn("library-books", parser.ids)
+                for id_ in ("cleanup-panel", "cleanup-recovery"):
+                    self.assertIn("hidden", parser.ids[id_])
+                self.assertIn("disabled", parser.ids["cleanup-confirm"])
+                self.assertIn("cleanup-cancel", parser.ids)
+                self.assertIn("cleanup-recover", parser.ids)
                 self.assertIn(b"Narration Projects", assets[route][1])
                 self.assertNotIn("saved-projects", parser.ids)
                 self.assertNotIn("projects-list", parser.ids)

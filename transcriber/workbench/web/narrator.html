@@ -70,6 +70,16 @@
 <div class="section-header"><h2>Narration Projects</h2><button class="secondary" id="library-refresh">Refresh</button></div>
 <p id="library-status" role="status">Loading narration projects…</p>
 <div id="library-books"></div>
+<div id="cleanup-recovery" hidden class="narrator-cleanup-panel">
+<p>Local storage cleanup was interrupted. Recover cleanup before continuing production.</p>
+<button id="cleanup-recover" class="secondary" type="button">Recover cleanup</button>
+</div>
+<div id="cleanup-panel" hidden class="narrator-cleanup-panel" aria-labelledby="cleanup-title">
+<h3 id="cleanup-title"></h3>
+<p id="cleanup-detail" role="status"></p>
+<div class="actions"><button id="cleanup-confirm" class="narrator-danger" type="button" disabled>Delete reviewed local files</button><button id="cleanup-cancel" class="secondary" type="button">Cancel</button></div>
+</div>
+<p id="cleanup-status" role="status"></p>
 <p id="delivery-config" class="muted" hidden></p>
 <div id="delivery-panel" hidden>
 <h3>Send to Audiobookshelf</h3>
