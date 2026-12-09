@@ -1,4 +1,12 @@
+import {IndexWatch} from "./narrator-index.mjs";
+
 const $ = id => document.getElementById(id);
+let indexRows = new Map();
+let indexChecking = false;
+let indexAuthState = document.documentElement.dataset.absAuth || "";
+let indexAuthEpoch = 0;
+let recentDelivery = "";
+const indexWatch = new IndexWatch();
 let current = null;
 let sectionReady = false;
 let working = false;
@@ -50,7 +58,11 @@ let projectsKey = "";
 async function api(path, options) {
     const response = await fetch("/api/narrator/" + path, {cache: "no-store", ...options});
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Narrator request failed");
+    if (!response.ok) {
+        const failure = new Error(data.error || "Narrator request failed");
+        failure.status = response.status;
+        throw failure;
+    }
     return data;
 }
 
@@ -92,7 +104,10 @@ function controls() {
         $("book-completed-note").textContent = chapterSource.complete.length + " of " + chapterSource.book.sections.length +
             " chapters complete. Finish using verified audio only; omitted chapters will not be narrated.";
     }
-    $("book-create").textContent = finish ? "Finish audiobook" : saved ? "Resume audiobook" : "Create audiobook";
+    $("book-create").textContent = saved ? "Resume audiobook" : "Create audiobook";
+    $("book-create").hidden = Boolean(finish);
+    $("book-finish").hidden = !finish;
+    $("book-finish").disabled = busy || !configured || !finish || !$("book-reviewed").checked || !$("book-license").checked;
     $("book-recovery").hidden = !saved || busy;
     if (saved && !busy) {
         const percent = Math.round(100 * saved.completed_segments / saved.segment_count);
@@ -100,7 +115,7 @@ function controls() {
         $("book-recovery-progress").max = saved.segment_count;
         $("book-recovery-progress").value = saved.completed_segments;
     }
-    $("book-create").disabled = busy || !configured || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked || Boolean(blocked);
+    $("book-create").disabled = busy || !configured || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked || Boolean(blocked) || Boolean(finish);
     if (!activeBook || activeBook.state === "interrupted") {
         if (saved !== activeBook) showBook(saved);
     }
@@ -481,9 +496,8 @@ async function refreshLibrary() {
         if (!deliveryAvailable && !delivering) closeDelivery();
         const key = JSON.stringify([result.books, deliveryAvailable]);
         if (key !== libraryKey) {
-            libraryKey = key;
-            indexRows = new Map();
-            $("library-books").replaceChildren(...result.books.map(book => {
+            const nextRows = new Map();
+            const children = result.books.map(book => {
                 const row = document.createElement("div");
                 row.className = "narrator-library-row";
                 const info = document.createElement("div");
@@ -542,7 +556,7 @@ async function refreshLibrary() {
                     link.rel = "noopener noreferrer";
                     link.hidden = true;
                     const entry = {book, note, link};
-                    indexRows.set(book.book_id, entry);
+                    nextRows.set(book.book_id, entry);
                     check.addEventListener("click", async () => {
                         const state = await checkBookIndex(entry);
                         if (book.book_id === recentDelivery && ["indexed", "indexed_audio_only"].includes(state)) {
@@ -553,7 +567,10 @@ async function refreshLibrary() {
                     row.append(check, link);
                 }
                 return row;
-            }));
+            });
+            $("library-books").replaceChildren(...children);
+            indexRows = nextRows;
+            libraryKey = key;
         }
         $("library-status").textContent = (result.books.length ? result.books.length + " saved audiobooks" : "No completed audiobooks yet.") +
             (result.skipped ? " · " + result.skipped + " unavailable records" : "") +
@@ -612,7 +629,6 @@ async function refreshProjects() {
         const result = await api("projects");
         const key = JSON.stringify(result.projects);
         if (key !== projectsKey) {
-            projectsKey = key;
             $("projects-list").replaceChildren(...result.projects.map(project => {
                 const row = document.createElement("div");
                 row.className = "narrator-library-row";
@@ -631,6 +647,7 @@ async function refreshProjects() {
                 row.append(info, open);
                 return row;
             }));
+            projectsKey = key;
         }
         $("projects-status").textContent = (result.projects.length ? result.projects.length + " saved projects" : "No saved projects yet.") +
             (result.skipped ? " · " + result.skipped + " unavailable records" : "") +
@@ -757,9 +774,18 @@ $("book-use-completed").addEventListener("click", () => {
 });
 $("book-reviewed").addEventListener("change", controls);
 $("book-license").addEventListener("change", controls);
-$("book-create").addEventListener("click", async () => {
-    if (!current || working || uploading || !configured || !bookSelection.length) return;
+async function submitBook(recoverOnly) {
+    if (!current || working || uploading || delivering || !configured || !bookSelection.length ||
+            !$("book-reviewed").checked || !$("book-license").checked) return;
     const finish = matchingChapterRecovery();
+    if (recoverOnly && !finish) {
+        error("No verified completed-chapter recovery matches this selection.");
+        return;
+    }
+    if (!recoverOnly && finish) {
+        error("Use Finish audiobook to reuse completed chapters without synthesis.");
+        return;
+    }
     error("");
     working = true;
     uploading = true;
@@ -770,7 +796,7 @@ $("book-create").addEventListener("click", async () => {
             manifest_sha256: current.manifest_sha256, sections: bookSelection,
             reviewed: $("book-reviewed").checked, license: $("book-license").checked,
             deliver_to_abs: $("book-deliver").checked,
-            ...(finish ? {recover_from_job: finish.book.job_id} : {})
+            ...(recoverOnly ? {recover_from_job: finish.book.job_id} : {})
         })});
         $("book-reviewed").checked = false;
         $("book-license").checked = false;
@@ -782,7 +808,9 @@ $("book-create").addEventListener("click", async () => {
         uploading = false;
         await refresh();
     }
-});
+}
+$("book-create").addEventListener("click", () => submitBook(false));
+$("book-finish").addEventListener("click", () => submitBook(true));
 $("book-pause").addEventListener("click", async () => {
     try {
         await api("pause", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
