@@ -250,6 +250,50 @@ class AudiobookWorkerTests(unittest.TestCase):
                 self.assertIsNone(app.book["error"])
                 self.assertFalse(app.running)
 
+    def test_completed_chapter_recovery_never_invokes_synthesis(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                app = NarratorWorkbench()
+                app.source = fixture()
+                app.epub_raw = b"epub"
+                total = audiobook_plan(app.source, request(app.source, [0]))[1]["segment_count"]
+                report = {"job_id": "a" * 64, "adapter_sha256": "e" * 64,
+                          "completed_segments": total, "segment_count": total,
+                          "audio_frames": 24 * total, "generated_segments": 0}
+                assembled = {"book_id": "b" * 64, "title": "T", "seconds": 1.0,
+                             "chapters": [{}], "m4b_bytes": 10, "job_id": "a" * 64}
+                with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
+                     patch("transcriber.workbench.narrator.save_project", return_value={"project_id": "c" * 64}), \
+                     patch("transcriber.workbench.narrator.destination_identity", return_value="d" * 64), \
+                     patch("transcriber.workbench.narrator.threading.Thread"), \
+                     patch("transcriber.workbench.narrator.recover_completed_chapters", return_value=report) as recover, \
+                     patch("transcriber.workbench.narrator.render_preview") as render, \
+                     patch("transcriber.workbench.narrator.assemble_audiobook", return_value=(None, assembled)) as assemble, \
+                     patch("transcriber.workbench.narrator.deliver_project", return_value={"bundle": True}) as deliver:
+                    if fail:
+                        recover.side_effect = OSError("checkpoint unavailable")
+                    app.create({**request(app.source, [0]), "recover_from_job": "f" * 64,
+                                "deliver_to_abs": True})
+                    self.assertEqual(app.book["state"], "assembling")
+                    app.run_book()
+                    render.assert_not_called()
+                    recover.assert_called_once_with({"work_dir": "w"}, app.source, app.book["review"],
+                                                    app.book["plan"], "f" * 64)
+                    if fail:
+                        assemble.assert_not_called()
+                        deliver.assert_not_called()
+                        self.assertEqual(app.book["state"], "failed")
+                    else:
+                        assemble.assert_called_once_with({"work_dir": "w"}, app.source, app.book["plan"],
+                                                         report, app.epub_raw)
+                        deliver.assert_called_once_with({"work_dir": "w"}, "a" * 64, "b" * 64,
+                                                        "c" * 64, "d" * 64)
+                        self.assertEqual(app.book["state"], "ready")
+                        self.assertEqual(app.book["completed"], total)
+                        self.assertEqual(app.book["generated"], 0)
+                        self.assertEqual(app.book["delivery"], "transferred")
+                    self.assertFalse(app.running)
+
     def test_cancel_between_invocations_keeps_checkpoints(self):
         app = NarratorWorkbench()
         source = fixture()
