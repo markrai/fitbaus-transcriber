@@ -29,7 +29,7 @@ function narratorHarness() {
                 attributes.delete(name);
                 if (name === "value") delete this.value;
             },
-            pause() {}, load() {}
+            pause() {}, load() {}, scrollIntoView() {}
         };
     };
     const document = {
@@ -77,6 +77,26 @@ test("library renders on startup and a failed render can be retried", async () =
     assert.equal(card.children[3].children[0].textContent, "1 other saved version");
     assert.equal(card.children[3].children[1].children[0].children[0].textContent, "2 selected chapters");
     assert.equal(vm.runInContext("indexRows.size", context), 1);
+});
+
+test("storage review cannot delete until explicitly confirmed", async () => {
+    const {context, node, requests} = narratorHarness();
+    vm.runInContext(`
+        storageRequest = async body => {
+            if (body.action === "review") return {kind: body.kind, identity: body.identity,
+                bytes: 1048576, project_count: 1, job_count: 1, output_count: 1, token: "c".repeat(64)};
+            throw new Error("Unexpected storage mutation");
+        };
+    `, context);
+    await vm.runInContext('reviewCleanup("version", "a".repeat(64), "Alice")', context);
+    assert.equal(node("cleanup-panel").hidden, false);
+    assert.equal(node("cleanup-confirm").disabled, false);
+    assert.match(node("cleanup-detail").textContent, /1\.0 MiB/);
+    assert.match(node("cleanup-detail").textContent, /Audiobookshelf is not modified/);
+    vm.runInContext("closeCleanup()", context);
+    assert.equal(node("cleanup-panel").hidden, true);
+    await vm.runInContext("commitCleanup()", context);
+    assert.equal(requests.length, 0);
 });
 
 test("completed-chapter action requires a recovery identity and never falls back to create", async () => {

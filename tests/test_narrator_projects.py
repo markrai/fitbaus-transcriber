@@ -8,6 +8,9 @@ from transcriber.narrator_synthesis import SynthesisError
 from transcriber.workbench.audiobook_projects import collection_groups, list_projects, read_project, save_project
 from transcriber.narrator_synthesis import canonical, seal, sha
 from transcriber.workbench.narrator import NarratorUIError, NarratorWorkbench, audiobook_plan
+from transcriber.narrator_synthesis import JOB_SCHEMA
+from transcriber.workbench import audiobook_cleanup as cleanup
+import os
 
 
 RAW = b"test source bytes"
@@ -133,6 +136,133 @@ class ProjectTests(unittest.TestCase):
                 with self.assertRaises(NarratorUIError):
                     fresh.restore_project({"project_id": record["project_id"]})
             self.assertIsNone(fresh.source)
+
+
+class StorageCleanupTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.config = {"work_dir": str(self.root)}
+        self.source = fixture()
+
+    def version(self, sections):
+        _, plan = audiobook_plan(self.source, {**selection(self.source), "sections": sections})
+        project = save_project(self.config, self.source, plan, RAW)
+        inputs = self.root / "inputs" / plan["plan_sha256"]
+        inputs.mkdir(parents=True)
+        (inputs / "plan.json").write_bytes(canonical(plan))
+        job = seal({"schema": JOB_SCHEMA, "plan_sha256": plan["plan_sha256"],
+                    "reference_profile_sha256": "a" * 64, "adapter_sha256": "b" * 64,
+                    "segment_count": plan["segment_count"], "research_only": True,
+                    "synthesis_qualified": False}, "job_id")
+        checkpoints = self.root / "narrator-research" / job["job_id"]
+        checkpoints.mkdir(parents=True)
+        (checkpoints / "job.json").write_bytes(canonical(job))
+        (checkpoints / "000000.wav").write_bytes(b"checkpoint bytes")
+        audio = b"mastered audio"
+        book = seal({"schema": "fitbaus.narrator-audiobook/v1",
+                     "job_id": job["job_id"], "plan_sha256": plan["plan_sha256"],
+                     "title": "Book", "author": "Writer", "chapters": [],
+                     "seconds": 1.0, "m4b_sha256": sha(audio), "m4b_bytes": len(audio),
+                     "peak_dbfs": -3.0, "chapter_pause_s": 1.0, "bitrate": "64k",
+                     "research_only": True, "synthesis_qualified": False}, "book_id")
+        output = self.root / "audiobooks" / job["job_id"]
+        output.mkdir(parents=True)
+        (output / "book.json").write_bytes(canonical(book))
+        (output / "book.m4b").write_bytes(audio)
+        return project, (self.root / "projects" / project["project_id"], inputs, checkpoints, output)
+
+    def test_delete_exact_version_preserves_sibling_and_reports_bytes(self):
+        project, paths = self.version([1])
+        _, sibling = self.version([0, 1])
+        before = {p: p.read_bytes() for folder in sibling for p in folder.iterdir()}
+        plan = cleanup.deletion_plan(self.config, "version", project["project_id"])
+        self.assertEqual(plan["bytes"], sum(p.stat().st_size for folder in paths for p in folder.iterdir()))
+        self.assertEqual((plan["project_count"], plan["job_count"], plan["output_count"]), (1, 1, 1))
+        self.assertTrue(all(folder.exists() for folder in paths))
+        result = cleanup.execute_deletion(self.config, "version", project["project_id"], plan["token"])
+        self.assertFalse(result["cleanup_pending"])
+        self.assertFalse(cleanup.pending_cleanup(self.config))
+        self.assertTrue(all(not folder.exists() for folder in paths))
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_source_deletion_refuses_delivery_receipts_even_when_malformed(self):
+        project, paths = self.version([1])
+        _, sibling = self.version([0, 1])
+        for name in ("delivery.json", "api-delivery.json"):
+            receipt = paths[-1] / name
+            receipt.write_bytes(b"unreadable receipt")
+            with self.assertRaisesRegex(SynthesisError, "delivery record"):
+                cleanup.deletion_plan(self.config, "source", project["source_sha256"])
+            self.assertEqual(receipt.read_bytes(), b"unreadable receipt")
+            self.assertTrue(all(folder.exists() for folder in paths + sibling))
+            receipt.unlink()
+        plan = cleanup.deletion_plan(self.config, "source", project["source_sha256"])
+        self.assertEqual(plan["project_count"], 2)
+        cleanup.execute_deletion(self.config, "source", project["source_sha256"], plan["token"])
+        self.assertTrue(all(not folder.exists() for folder in paths + sibling))
+
+    def test_stale_review_and_linked_storage_fail_closed(self):
+        project, paths = self.version([1])
+        plan = cleanup.deletion_plan(self.config, "version", project["project_id"])
+        (paths[2] / "000001.wav").write_bytes(b"new checkpoint")
+        with self.assertRaisesRegex(SynthesisError, "changed since review"):
+            cleanup.execute_deletion(self.config, "version", project["project_id"], plan["token"])
+        self.assertTrue(all(folder.exists() for folder in paths))
+        outside = self.root / "outside.txt"
+        outside.write_bytes(b"untouched")
+        os.link(outside, paths[2] / "linked.wav")
+        with self.assertRaisesRegex(SynthesisError, "Shared or linked storage"):
+            cleanup.deletion_plan(self.config, "version", project["project_id"])
+        self.assertEqual(outside.read_bytes(), b"untouched")
+
+    def test_staging_failure_rolls_back_and_committed_cleanup_can_resume(self):
+        project, paths = self.version([1])
+        plan = cleanup.deletion_plan(self.config, "version", project["project_id"])
+        original_rename = os.rename
+        calls = 0
+
+        def fail_second(source, target):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("fixture failure")
+            return original_rename(source, target)
+
+        with patch.object(cleanup.os, "rename", side_effect=fail_second):
+            with self.assertRaisesRegex(SynthesisError, "original storage restored"):
+                cleanup.execute_deletion(self.config, "version", project["project_id"], plan["token"])
+        self.assertTrue(all(folder.exists() for folder in paths))
+        self.assertFalse(cleanup.pending_cleanup(self.config))
+        plan = cleanup.deletion_plan(self.config, "version", project["project_id"])
+        with patch.object(cleanup.shutil, "rmtree", side_effect=OSError("fixture failure")):
+            result = cleanup.execute_deletion(self.config, "version", project["project_id"], plan["token"])
+        self.assertTrue(result["cleanup_pending"])
+        self.assertTrue(cleanup.pending_cleanup(self.config))
+        self.assertTrue(all(not folder.exists() for folder in paths))
+        cleanup.recover_cleanup(self.config)
+        self.assertFalse(cleanup.pending_cleanup(self.config))
+
+    def test_storage_endpoint_requires_confirmation_and_idle_workbench(self):
+        project, paths = self.version([1])
+        app = NarratorWorkbench()
+        request = {"action": "review", "kind": "version", "identity": project["project_id"]}
+        with patch("transcriber.workbench.narrator.read_config", return_value=self.config), \
+                patch("transcriber.workbench.narrator.gpu_ownership.acquire", return_value=("fixture", {})), \
+                patch("transcriber.workbench.narrator.gpu_ownership.release"):
+            plan = app.storage_cleanup(request)
+            self.assertNotIn("targets", plan)
+            delete = {**request, "action": "delete", "token": plan["token"], "confirm": True}
+            with self.assertRaises(NarratorUIError):
+                app.storage_cleanup({**delete, "confirm": False})
+            app.running = True
+            with self.assertRaises(NarratorUIError):
+                app.storage_cleanup(delete)
+            app.running = False
+            self.assertTrue(all(folder.exists() for folder in paths))
+            app.storage_cleanup(delete)
+            self.assertTrue(all(not folder.exists() for folder in paths))
 
 
 if __name__ == "__main__":
