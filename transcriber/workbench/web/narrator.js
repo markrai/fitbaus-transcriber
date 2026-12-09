@@ -18,6 +18,23 @@ let recoveryError = null;
 function matchingRecovery() {
     return recovery && bookSelection.join(",") === recovery.selection.join(",") ? recovery : null;
 }
+function completedChapterSource() {
+    const candidates = [activeBook, recovery];
+    for (const book of candidates) {
+        if (!book || !book.job_id || !["interrupted", "failed", "cancelled"].includes(book.state)) continue;
+        const complete = book.sections.filter(s => s.completed_segments === s.segment_count).map(s => s.index);
+        if (complete.length && complete.length < book.sections.length) return {book, complete};
+    }
+    return null;
+}
+
+function matchingChapterRecovery() {
+    const candidate = completedChapterSource();
+    if (!candidate || !bookSelection.length ||
+            !bookSelection.every(index => candidate.complete.includes(index))) return null;
+    return candidate;
+}
+
 let bookAudioKey = "";
 let libraryKey = "";
 let libraryLoading = false;
@@ -67,7 +84,15 @@ function controls() {
     $("book-deliver-note").hidden = !automaticDeliveryConfigured;
     const saved = matchingRecovery();
     const blocked = recoveryError && restoredSelection?.join(",") === bookSelection.join(",");
-    $("book-create").textContent = saved ? "Resume audiobook" : "Create audiobook";
+    const chapterSource = completedChapterSource();
+    const finish = matchingChapterRecovery();
+    $("book-completed-recovery").hidden = busy || !chapterSource;
+    $("book-use-completed").disabled = busy || !chapterSource;
+    if (chapterSource) {
+        $("book-completed-note").textContent = chapterSource.complete.length + " of " + chapterSource.book.sections.length +
+            " chapters complete. Finish using verified audio only; omitted chapters will not be narrated.";
+    }
+    $("book-create").textContent = finish ? "Finish audiobook" : saved ? "Resume audiobook" : "Create audiobook";
     $("book-recovery").hidden = !saved || busy;
     if (saved && !busy) {
         const percent = Math.round(100 * saved.completed_segments / saved.segment_count);
@@ -720,10 +745,21 @@ $("book-none").addEventListener("click", () => {
     renderBookSections();
     controls();
 });
+$("book-use-completed").addEventListener("click", () => {
+    const candidate = completedChapterSource();
+    if (!candidate || working || uploading || delivering) return;
+    bookSelection = candidate.complete.slice().sort((a, b) => a - b);
+    $("book-reviewed").checked = false;
+    $("book-license").checked = false;
+    $("book-deliver").checked = false;
+    renderBookSections(true);
+    controls();
+});
 $("book-reviewed").addEventListener("change", controls);
 $("book-license").addEventListener("change", controls);
 $("book-create").addEventListener("click", async () => {
     if (!current || working || uploading || !configured || !bookSelection.length) return;
+    const finish = matchingChapterRecovery();
     error("");
     working = true;
     uploading = true;
@@ -733,7 +769,8 @@ $("book-create").addEventListener("click", async () => {
         await api("create", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
             manifest_sha256: current.manifest_sha256, sections: bookSelection,
             reviewed: $("book-reviewed").checked, license: $("book-license").checked,
-            deliver_to_abs: $("book-deliver").checked
+            deliver_to_abs: $("book-deliver").checked,
+            ...(finish ? {recover_from_job: finish.book.job_id} : {})
         })});
         $("book-reviewed").checked = false;
         $("book-license").checked = false;
