@@ -25,6 +25,7 @@ from .audiobook_index import check_delivery_index
 from . import audiobook_api_delivery as api_delivery
 from . import audiobook_cleanup as cleanup
 from transcriber.audiobookshelf import SourceError
+from transcriber import gpu_ownership
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_UPLOAD_BYTES = MAX_SOURCE_BYTES
@@ -1123,11 +1124,19 @@ class NarratorWorkbench:
                 try:
                     if action == "review":
                         result = cleanup.deletion_plan(config, request["kind"], request["identity"])
-                    elif action == "delete":
-                        result = cleanup.execute_deletion(config, request["kind"], request["identity"], request["token"])
                     else:
-                        cleanup.recover_cleanup(config)
-                        result = {"cleanup_pending": False}
+                        reservation = gpu_ownership.acquire("narrator") if os.name == "nt" else None
+                        try:
+                            if action == "delete":
+                                result = cleanup.execute_deletion(config, request["kind"], request["identity"], request["token"])
+                            else:
+                                cleanup.recover_cleanup(config)
+                                result = {"cleanup_pending": False}
+                        finally:
+                            if reservation is not None:
+                                gpu_ownership.release(*reservation)
+                except gpu_ownership.GpuOwnershipError as error:
+                    raise NarratorUIError(str(error), 409) from None
                 except SynthesisError as error:
                     raise NarratorUIError(str(error), 409) from None
                 except (OSError, ValueError, TypeError, RecursionError):

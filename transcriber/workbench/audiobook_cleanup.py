@@ -8,7 +8,7 @@ from transcriber.narrator_synthesis import (
     JOB_SCHEMA, MAX_JSON_BYTES, SynthesisError, atomic_bytes, canonical, is_digest,
     job_lock, read_object, seal, sha,
 )
-from .audiobook_projects import list_projects, read_record
+from .audiobook_projects import list_projects
 from .audiobook_library import record_for
 
 KINDS = ("projects", "inputs", "narrator-research", "audiobooks")
@@ -106,6 +106,7 @@ def deletion_plan(config, kind, ident):
     root = workspace(config)
     if pending_cleanup(config):
         raise SynthesisError("Recover the interrupted storage cleanup first.")
+    inventory(root, "projects")
     projects = list_projects(config)
     if projects["skipped"] or projects["truncated"]:
         raise SynthesisError("Project inventory incomplete; deletion refused.")
@@ -207,8 +208,11 @@ def finish_transaction(root, folder):
     for kind, ident in row["targets"]:
         staged = folder / staged_name(kind, ident)
         if not exists(staged):
-            if row["state"] == "staging" and not exists(root / kind / ident):
-                raise SynthesisError("Interrupted cleanup target is missing.")
+            if row["state"] == "staging":
+                original = safe_directory(root / kind) / ident
+                if not exists(original):
+                    raise SynthesisError("Interrupted cleanup target is missing.")
+                safe_directory(original)
             continue
         safe_directory(staged)
         for entry in staged.iterdir():
@@ -220,6 +224,8 @@ def finish_transaction(root, folder):
                 raise SynthesisError("Cleanup rollback conflicts with existing storage.")
             os.rename(staged, original)
         else:
+            if any(exists(staged / name) for name in ("delivery.json", "api-delivery.json")):
+                raise SynthesisError("Protected delivery record in cleanup storage; manual recovery required.")
             shutil.rmtree(staged)
     (folder / "transaction.json").unlink()
     folder.rmdir()
@@ -267,9 +273,12 @@ def execute_deletion(config, kind, ident, token):
         transaction_record(folder, plan["targets"], "committed")
     except OSError:
         try:
+            committed = read_transaction(folder)["state"] == "committed"
             finish_transaction(root, folder)
         except (OSError, ValueError):
             raise SynthesisError("Storage cleanup interrupted; use Recover cleanup.") from None
+        if committed:
+            return {**plan, "cleanup_pending": False}
         raise SynthesisError("Deletion could not move all files; original storage restored.") from None
     try:
         finish_transaction(root, folder)

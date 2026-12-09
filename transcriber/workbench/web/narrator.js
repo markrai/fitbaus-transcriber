@@ -185,7 +185,7 @@ function closeCleanup() {
 }
 
 async function reviewCleanup(kind, identity, label) {
-    if (working || uploading || delivering || indexChecking || cleanupBusy || cleanupPending) return;
+    if (working || uploading || delivering || indexChecking || cleanupBusy || cleanupPending || cleanupReview) return;
     cleanupReview = null;
     cleanupBusy = true;
     closeDelivery();
@@ -694,7 +694,7 @@ function closeDelivery() {
 }
 
 function chooseDelivery(book) {
-    if (!canDeliverBook(book) || delivering || working || uploading) return;
+    if (!canDeliverBook(book) || delivering || working || uploading || cleanupBusy || cleanupPending || cleanupReview) return;
     deliveryBook = book;
     $("delivery-title").textContent = book.title + " · " +
         ($("abs-destination").selectedOptions?.[0]?.textContent || "Selected library");
@@ -753,7 +753,7 @@ const indexLabels = {
 };
 
 async function checkBookIndex(entry) {
-    if (indexChecking || working || uploading || delivering) return "busy";
+    if (indexChecking || working || uploading || delivering || cleanupBusy || cleanupPending || cleanupReview) return "busy";
     if (indexAuthState !== "connected") {
         entry.note.textContent = indexLabels.sign_in;
         return "sign_in";
@@ -792,7 +792,7 @@ async function maybeCheckRecentDelivery() {
     const entry = indexRows.get(recentDelivery);
     indexWatch.select(recentDelivery);
     const ready = Boolean(entry && indexAuthState === "connected" &&
-        !indexChecking && !working && !uploading && !delivering && !document.hidden);
+        !indexChecking && !working && !uploading && !delivering && !cleanupBusy && !cleanupPending && !cleanupReview && !document.hidden);
     const ticket = indexWatch.take(performance.now(), ready);
     if (!ticket) return;
     const state = await checkBookIndex(entry);
@@ -1162,7 +1162,7 @@ for (const id of ["book-deliver", "book-local"]) {
     });
 }
 async function submitBook(recoverOnly) {
-    if (!current || working || uploading || delivering || !configured || !bookSelection.length ||
+    if (!current || working || uploading || delivering || cleanupBusy || cleanupPending || cleanupReview || !configured || !bookSelection.length ||
             !$("book-reviewed").checked || !$("book-license").checked) return;
     if ($("book-deliver").checked && !automaticDeliveryConfigured) {
         error(destinationNotice());
