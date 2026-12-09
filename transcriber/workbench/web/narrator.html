@@ -5,7 +5,7 @@
 <progress id="book-progress" aria-label="Audiobook progress"></progress>
 <div class="narrator-metrics"><div><small>Elapsed</small><strong id="elapsed">—</strong></div><div><small>Remaining</small><strong id="remaining">—</strong></div><div><small>Chapters complete</small><strong id="completed">—</strong></div><div><small>Audio created</small><strong id="audio-created">—</strong></div></div>
 <div id="book-chapters" class="narrator-chapter-progress"></div>
-<div class="actions"><div class="narrator-playback"><button id="book-pause" class="secondary">Pause</button><button id="book-resume" class="secondary">Resume</button><button id="book-cancel" class="secondary">Cancel</button></div><span class="muted">Completed checkpoints are retained.</span></div>
+<div id="book-job-actions" class="actions"><div class="narrator-playback"><button id="book-pause" class="secondary">Pause</button><button id="book-resume" class="secondary">Resume</button><button id="book-cancel" class="secondary">Cancel</button></div><span class="muted">Completed checkpoints are retained.</span></div>
 <p id="book-delivery-state" role="status" hidden></p>
 <div id="book-finished" hidden><audio id="book-audio" controls preload="none"></audio><p><a class="review-link" id="book-download" href="">Download M4B</a></p></div>
 </section>
@@ -34,6 +34,7 @@
 <label class="enrichment-option"><input type="checkbox" id="book-license"> I accept the <a href="https://huggingface.co/BreezeBlue/Breeze-TTS-2" target="_blank" rel="noopener noreferrer">research/non-commercial terms</a>.</label>
 <label id="book-deliver-option" class="enrichment-option" hidden><input type="checkbox" id="book-deliver"> Automatically send this audiobook and the complete source EPUB to my configured private, non-commercial Audiobookshelf research library. I have the rights to transfer both files.</label>
 <p id="book-deliver-note" class="muted" hidden>Delivery uses the configured private folder. Audiobookshelf must index it separately.</p>
+<div id="book-recovery" hidden><p id="book-recovery-text" role="status"></p><progress id="book-recovery-progress" aria-label="Saved audiobook progress"></progress></div>
 <button id="book-create" disabled>Create audiobook</button>
 <p class="muted">One click narrates the selected chapters in reading order. Existing matching checkpoints are reused.</p>
 </section>
