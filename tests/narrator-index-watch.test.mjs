@@ -86,7 +86,7 @@ test("released outputs retain remote reconciliation but hide local playback and 
     await vm.runInContext("refreshLibrary()", context);
     const row = node("library-books").children[0].children[2].children[1];
     const labels = row.children.slice(1).map(child => child.textContent);
-    assert.ok(labels.includes("Check & open Audiobookshelf"));
+    assert.ok(labels.includes("Verify remote copy"));
     assert.ok(!labels.includes("Listen"));
     assert.ok(!labels.includes("Download"));
     assert.ok(!labels.includes("Release local audio"));

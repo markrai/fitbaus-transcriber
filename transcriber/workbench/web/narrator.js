@@ -957,7 +957,7 @@ async function refreshLibrary() {
                 if (["transferred", "audio_only", "uncertain"].includes(book.delivery)) {
                     const check = document.createElement("button");
                     check.className = "secondary check-index";
-                    check.textContent = book.local_audio === false ? "Check & open Audiobookshelf" : "Check Audiobookshelf";
+                    check.textContent = book.local_audio === false ? "Verify remote copy" : "Check Audiobookshelf";
                     const note = document.createElement("small");
                     note.setAttribute("role", "status");
                     info.append(note);
@@ -998,7 +998,7 @@ async function refreshLibrary() {
                     button.textContent = "Delivery protected";
                     button.disabled = true;
                     button.className = "secondary protected-project";
-                    button.title = "Delivery records and local files are retained to protect published or pending delivery.";
+                    button.title = "Publication records are protected. Verified API-delivered audio can be released separately.";
                 } else {
                     button.addEventListener("click", () => reviewCleanup(kind, identity, label));
                 }
