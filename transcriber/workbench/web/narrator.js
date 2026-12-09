@@ -11,6 +11,13 @@ let requestVersion = 0;
 let refreshing = false;
 let bookSelection = [];
 let activeBook = null;
+let recovery = null;
+let restoredSelection = null;
+let recoveryError = null;
+
+function matchingRecovery() {
+    return recovery && bookSelection.join(",") === recovery.selection.join(",") ? recovery : null;
+}
 let bookAudioKey = "";
 let libraryKey = "";
 let libraryLoading = false;
@@ -58,7 +65,13 @@ function controls() {
     $("book-deliver").disabled = busy || !chosen.length || !automaticDeliveryConfigured;
     $("book-deliver-option").hidden = !automaticDeliveryConfigured;
     $("book-deliver-note").hidden = !automaticDeliveryConfigured;
-    $("book-create").disabled = busy || !configured || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked;
+    const saved = matchingRecovery();
+    const blocked = recoveryError && restoredSelection?.join(",") === bookSelection.join(",");
+    $("book-create").textContent = saved ? "Resume audiobook" : "Create audiobook";
+    $("book-create").disabled = busy || !configured || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked || Boolean(blocked);
+    if (!activeBook || activeBook.state === "interrupted") {
+        if (saved !== activeBook) showBook(saved);
+    }
     const book = activeBook;
     $("selection-count").textContent = chosen.length + " of " + selectable.length + " eligible chapters selected";
     $("book-pause").disabled = !book || book.state !== "running";
@@ -80,6 +93,7 @@ function showSource(source, force = false) {
     $("book-license").checked = false;
     $("book-deliver").checked = false;
     activeBook = null;
+    recovery = restoredSelection = recoveryError = null;
     bookAudioKey = "";
     $("book-audio").pause();
     $("book-audio").removeAttribute("src");
@@ -191,7 +205,7 @@ function showBook(book) {
     $("book-output").hidden = false;
     $("book-progress").max = book.segment_count;
     $("book-progress").value = book.completed_segments;
-    const stateText = {running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
+    const stateText = {interrupted: "Saved progress · resume will recheck runtime identity", running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
     $("book-status").textContent = (book.delivery === "transferring" ? "Delivering audiobook" : stateText) + (book.error ? " · " + book.error : "");
     $("book-job-title").textContent = current?.title || "Audiobook";
     $("book-percent").textContent = Math.floor(100 * book.completed_segments / book.segment_count) + "%";
@@ -537,7 +551,11 @@ async function restoreProject(project) {
         showSource(restored.source, true);
         bookSelection = restored.sections;
         showPreview(null);
-        showBook(null);
+        recovery = restored.recovery || null;
+        restoredSelection = restored.sections;
+        recoveryError = restored.recovery_error || null;
+        showBook(matchingRecovery());
+        if (recoveryError) error(recoveryError);
         $("book-reviewed").checked = false;
         $("book-license").checked = false;
         $("book-deliver").checked = false;
@@ -620,7 +638,12 @@ async function refresh() {
         if (status.error) error(status.error);
         const preview = status.preview;
         if (preview || activePreview) showPreview(preview);
-        if (status.audiobook || activeBook) showBook(status.audiobook);
+        recovery = status.recovery || null;
+        recoveryError = status.recovery_error || null;
+        if (recovery) restoredSelection = recovery.selection;
+        if (recoveryError) error(recoveryError);
+        const displayedBook = status.audiobook || matchingRecovery();
+        if (displayedBook || activeBook) showBook(displayedBook);
         const ready = !status.running && status.audiobook?.book?.book_id || "";
         if (ready && ["transferred", "audio_only"].includes(status.audiobook.delivery)) {
             recentDelivery = ready;
