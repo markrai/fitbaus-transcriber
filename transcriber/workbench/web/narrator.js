@@ -53,6 +53,8 @@ let legacyConfigured = false;
 let legacyAvailable = false;
 let apiDestinations = [];
 let destinationEpoch = 0;
+let destinationDiscovery = "idle";
+let destinationFailure = "";
 
 function apiDestination() {
     const key = $("abs-destination").value;
@@ -85,8 +87,8 @@ function renderDestinations() {
         rows.push(option);
     }
     select.replaceChildren(...rows);
-    select.value = rows.some(row => row.value === previous) ? previous :
-        apiDestinations.length === 1 ? apiDestinations[0].key : "";
+    select.value = previous && rows.some(row => row.value === previous) ? previous :
+        !previous && apiDestinations.length === 1 ? apiDestinations[0].key : "";
     selectDestination();
     if (select.value !== previous) {
         $("book-license").checked = false;
@@ -98,28 +100,44 @@ async function refreshDestinations() {
     const epoch = ++destinationEpoch;
     apiDestinations = [];
     const note = $("abs-destination-status");
+    destinationFailure = "";
     if (indexAuthState !== "connected") {
+        destinationDiscovery = "signed_out";
         renderDestinations();
         note.textContent = "Sign in through Transcriber to discover Audiobookshelf libraries.";
         controls();
         await refreshLibrary();
         return;
     }
+    destinationDiscovery = "loading";
     note.textContent = "Checking libraries and upload permission…";
+    selectDestination();
+    controls();
     try {
         const data = await api("destinations");
         if (epoch !== destinationEpoch) return;
         apiDestinations = Array.isArray(data.destinations) ? data.destinations : [];
+        destinationDiscovery = apiDestinations.length ? "ready" : "empty";
         note.textContent = apiDestinations.length ?
             "Choose an authorized private library. Delivery uses your current login." :
             "No eligible book folders found. Check your account's upload permission and library access.";
     } catch (failure) {
         if (epoch !== destinationEpoch) return;
+        destinationDiscovery = "error";
+        destinationFailure = failure.message;
         note.textContent = failure.message;
     }
     renderDestinations();
     controls();
     await refreshLibrary();
+}
+
+function destinationNotice() {
+    if (destinationDiscovery === "loading") return "Checking Audiobookshelf libraries and upload permission…";
+    if (destinationDiscovery === "error") return "Library discovery failed: " + destinationFailure;
+    if (destinationDiscovery === "empty") return "No eligible book folders found. Check upload permission and library access.";
+    if (indexAuthState === "connected") return "Select a private audiobook library in Audiobookshelf destination.";
+    return "Sign in through Transcriber to connect Audiobookshelf.";
 }
 
 function canDeliverBook(book) {
@@ -192,10 +210,13 @@ function controls() {
     $("book-deliver").disabled = busy;
     $("book-local").disabled = busy;
     $("book-delivery-rights").hidden = !sendToAbs;
-    $("book-deliver-note").textContent = destinationBlocked ?
-        "Sign in and select an Audiobookshelf library above, or explicitly choose This computer only." :
-        sendToAbs ? "After mastering, the M4B and complete EPUB are transferred automatically. A local copy is retained." :
+    const selectedDestination = apiDestinations.find(row => row.key === apiDestination());
+    $("book-deliver-note").textContent = destinationBlocked ? destinationNotice() :
+        sendToAbs ? "After mastering, the M4B and complete EPUB are transferred automatically to " +
+            (selectedDestination?.label || "the configured private library") + ". A local copy is retained." :
         "The M4B is saved on this computer only.";
+    $("book-destination-link").hidden = !sendToAbs;
+    $("book-destination-link").textContent = destinationBlocked ? "Choose or refresh library" : "Change library";
     $("book-deliver-note").classList.toggle("destination-blocked", destinationBlocked);
     const saved = matchingRecovery();
     const blocked = recoveryError && restoredSelection?.join(",") === bookSelection.join(",");
@@ -999,7 +1020,7 @@ async function submitBook(recoverOnly) {
     if (!current || working || uploading || delivering || !configured || !bookSelection.length ||
             !$("book-reviewed").checked || !$("book-license").checked) return;
     if ($("book-deliver").checked && !automaticDeliveryConfigured) {
-        error("Configure the private Audiobookshelf destination or choose This computer only.");
+        error(destinationNotice());
         return;
     }
     const finish = matchingChapterRecovery();
