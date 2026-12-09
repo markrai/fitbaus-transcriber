@@ -68,12 +68,20 @@ function controls() {
     const saved = matchingRecovery();
     const blocked = recoveryError && restoredSelection?.join(",") === bookSelection.join(",");
     $("book-create").textContent = saved ? "Resume audiobook" : "Create audiobook";
+    $("book-recovery").hidden = !saved || busy;
+    if (saved && !busy) {
+        const percent = Math.round(100 * saved.completed_segments / saved.segment_count);
+        $("book-recovery-text").textContent = percent + "% · " + saved.completed_segments + " of " + saved.segment_count + " segments saved";
+        $("book-recovery-progress").max = saved.segment_count;
+        $("book-recovery-progress").value = saved.completed_segments;
+    }
     $("book-create").disabled = busy || !configured || !chosen.length || !$("book-reviewed").checked || !$("book-license").checked || Boolean(blocked);
     if (!activeBook || activeBook.state === "interrupted") {
         if (saved !== activeBook) showBook(saved);
     }
     const book = activeBook;
     $("selection-count").textContent = chosen.length + " of " + selectable.length + " eligible chapters selected";
+    $("book-job-actions").hidden = !book || book.state === "interrupted";
     $("book-pause").disabled = !book || book.state !== "running";
     for (const input of $("book-sections").querySelectorAll("input, button")) {
         const row = current?.sections.find(s => s.index === Number(input.closest(".narrator-chapter-row").dataset.index));
@@ -633,14 +641,18 @@ async function refresh() {
         }
         $("configuration").textContent = status.configuration_error || "";
         $("configuration").hidden = configured;
+        const sourceChanged = status.source?.manifest_sha256 !== current?.manifest_sha256;
         showSource(status.source);
+        if (sourceChanged && status.restored_sections) {
+            bookSelection = status.restored_sections;
+        }
         $("state").textContent = {idle: "Idle", running: "Generating · GPU", ready: "Preview ready", failed: "Failed"}[status.state] || status.state;
         if (status.error) error(status.error);
         const preview = status.preview;
         if (preview || activePreview) showPreview(preview);
         recovery = status.recovery || null;
         recoveryError = status.recovery_error || null;
-        if (recovery) restoredSelection = recovery.selection;
+        restoredSelection = status.restored_sections || null;
         if (recoveryError) error(recoveryError);
         const displayedBook = status.audiobook || matchingRecovery();
         if (displayedBook || activeBook) showBook(displayedBook);
