@@ -42,11 +42,11 @@ def post_json(library, path, value):
     return library.authorized(action)
 
 
-def destinations(library, *, require_upload=True):
+def library_access(library):
     user = post_json(library, "/api/authorize", {})["user"]
-    if (not isinstance(user, dict) or user.get("isActive") is False
-            or (require_upload and (user.get("permissions") or {}).get("upload") is not True)):
-        return []
+    if not isinstance(user, dict) or user.get("isActive") is False:
+        return [], False
+    upload = (user.get("permissions") or {}).get("upload") is True
     account = identifier(user["id"])
     rows = library.get_json("/api/libraries")["libraries"]
     if not isinstance(rows, list) or len(rows) > 256:
@@ -73,7 +73,12 @@ def destinations(library, *, require_upload=True):
                            "label": str(row.get("name") or ident)[:200] + (" · " + path.name if len(folders) > 1 else "")})
     if len({row["key"] for row in result}) != len(result):
         raise SynthesisError("Duplicate Audiobookshelf destination")
-    return result
+    return result, upload
+
+
+def destinations(library, *, require_upload=True):
+    rows, upload = library_access(library)
+    return rows if upload or not require_upload else []
 
 
 def resolve_destination(library, key, *, require_upload=True):
