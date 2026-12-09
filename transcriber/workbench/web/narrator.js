@@ -49,6 +49,95 @@ let libraryLoading = false;
 let deliveryBook = null;
 let deliveryAvailable = false;
 let automaticDeliveryConfigured = false;
+let legacyConfigured = false;
+let legacyAvailable = false;
+let apiDestinations = [];
+let destinationEpoch = 0;
+
+function apiDestination() {
+    const key = $("abs-destination").value;
+    return apiDestinations.some(row => row.key === key) ? key : "";
+}
+
+function selectDestination() {
+    const legacy = $("abs-destination").value === "legacy";
+    automaticDeliveryConfigured = Boolean(apiDestination()) || (legacy && legacyConfigured);
+    deliveryAvailable = Boolean(apiDestination()) || (legacy && legacyAvailable);
+}
+
+function renderDestinations() {
+    const select = $("abs-destination");
+    const previous = select.value;
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "Choose a private audiobook library";
+    const rows = [placeholder];
+    for (const row of apiDestinations) {
+        const option = document.createElement("option");
+        option.value = row.key;
+        option.textContent = row.label;
+        rows.push(option);
+    }
+    if (legacyConfigured) {
+        const option = document.createElement("option");
+        option.value = "legacy";
+        option.textContent = "Configured shared folder (legacy)";
+        rows.push(option);
+    }
+    select.replaceChildren(...rows);
+    select.value = rows.some(row => row.value === previous) ? previous :
+        apiDestinations.length === 1 ? apiDestinations[0].key : "";
+    selectDestination();
+    if (select.value !== previous) {
+        $("book-license").checked = false;
+        $("delivery-approval").checked = false;
+    }
+}
+
+async function refreshDestinations() {
+    const epoch = ++destinationEpoch;
+    apiDestinations = [];
+    const note = $("abs-destination-status");
+    if (indexAuthState !== "connected") {
+        renderDestinations();
+        note.textContent = "Sign in through Transcriber to discover Audiobookshelf libraries.";
+        controls();
+        await refreshLibrary();
+        return;
+    }
+    note.textContent = "Checking libraries and upload permission…";
+    try {
+        const data = await api("destinations");
+        if (epoch !== destinationEpoch) return;
+        apiDestinations = Array.isArray(data.destinations) ? data.destinations : [];
+        note.textContent = apiDestinations.length ?
+            "Choose an authorized private library. Delivery uses your current login." :
+            "No eligible book folders found. Check your account's upload permission and library access.";
+    } catch (failure) {
+        if (epoch !== destinationEpoch) return;
+        note.textContent = failure.message;
+    }
+    renderDestinations();
+    controls();
+    await refreshLibrary();
+}
+
+function canDeliverBook(book) {
+    if (!book || !deliveryAvailable) return false;
+    const key = apiDestination();
+    if (book.api_delivery) return Boolean(key && key === book.api_delivery.key);
+    if (key) return book.delivery === "local";
+    return true;
+}
+
+$("abs-destination").addEventListener("change", () => {
+    selectDestination();
+    $("book-license").checked = false;
+    $("delivery-approval").checked = false;
+    closeDelivery();
+    refreshLibrary();
+});
+$("abs-destination-refresh").addEventListener("click", refreshDestinations);
 let delivering = false;
 let libraryPlaying = "";
 let lastBookReady = "";
@@ -78,7 +167,9 @@ function statusError(message) {
 
 function controls() {
     const busy = working || uploading || delivering;
-    $("delivery-confirm").disabled = busy || !deliveryAvailable || !deliveryBook || !$("delivery-approval").checked;
+    $("delivery-confirm").disabled = busy || !canDeliverBook(deliveryBook) || !$("delivery-approval").checked;
+    $("abs-destination").disabled = busy;
+    $("abs-destination-refresh").disabled = busy;
     $("delivery-cancel").disabled = delivering;
     for (const button of $("library-books").querySelectorAll(".deliver-book")) button.disabled = busy || indexChecking;
     for (const button of $("library-books").querySelectorAll(".check-index")) button.disabled = busy || indexChecking;
@@ -102,7 +193,7 @@ function controls() {
     $("book-local").disabled = busy;
     $("book-delivery-rights").hidden = !sendToAbs;
     $("book-deliver-note").textContent = destinationBlocked ?
-        "Audiobookshelf destination not configured. Configure the private library, or explicitly choose This computer only." :
+        "Sign in and select an Audiobookshelf library above, or explicitly choose This computer only." :
         sendToAbs ? "After mastering, the M4B and complete EPUB are transferred automatically. A local copy is retained." :
         "The M4B is saved on this computer only.";
     $("book-deliver-note").classList.toggle("destination-blocked", destinationBlocked);
@@ -256,7 +347,8 @@ function formatTime(seconds) {
 
 function deliveryLabel(state) {
     return ({pending: "Audiobookshelf delivery pending", transferring: "Transferring to Audiobookshelf…",
-        transferred: "Transferred to Audiobookshelf folder",
+        transferred: "Transferred to Audiobookshelf",
+        uncertain: "Upload result uncertain · check Audiobookshelf before retrying",
         audio_only: "Existing audiobook already transferred · EPUB not copied",
         failed: "Delivery failed · local audiobook retained; retry from My Audiobooks",
         destination_changed: "Private destination changed · previous delivery not retried",
@@ -289,7 +381,15 @@ function showBookProgress(book) {
         percent.textContent = "Delivery";
         bar.removeAttribute("value");
         bar.setAttribute("aria-label", "Audiobookshelf delivery in progress");
-        note.textContent = "Narration and mastering complete · transferring files";
+        const progress = book.delivery_progress;
+        const measured = progress && Number.isFinite(progress.sent) && Number.isFinite(progress.total) && progress.total > 0;
+        if (measured) {
+            bar.max = progress.total;
+            bar.value = Math.min(progress.sent, progress.total);
+            note.textContent = progress.sent >= progress.total ?
+                "Upload bytes sent · awaiting server confirmation" :
+                "Uploading verified files · " + Math.floor(100 * progress.sent / progress.total) + "% sent";
+        } else note.textContent = "Narration and mastering complete · transferring files";
         note.hidden = false;
         return;
     }
@@ -476,9 +576,10 @@ function closeDelivery() {
 }
 
 function chooseDelivery(book) {
-    if (!deliveryAvailable || delivering || working || uploading) return;
+    if (!canDeliverBook(book) || delivering || working || uploading) return;
     deliveryBook = book;
-    $("delivery-title").textContent = book.title;
+    $("delivery-title").textContent = book.title + " · " +
+        ($("abs-destination").selectedOptions?.[0]?.textContent || "Selected library");
     $("delivery-panel").hidden = false;
     $("delivery-approval").checked = false;
     $("delivery-status").textContent = "";
@@ -489,7 +590,7 @@ function chooseDelivery(book) {
 $("delivery-approval").addEventListener("change", controls);
 $("delivery-cancel").addEventListener("click", closeDelivery);
 $("delivery-confirm").addEventListener("click", async () => {
-    if (!deliveryBook || delivering || working || uploading || !deliveryAvailable || !$("delivery-approval").checked) return;
+    if (!canDeliverBook(deliveryBook) || delivering || working || uploading || !$("delivery-approval").checked) return;
     const book = deliveryBook;
     delivering = true;
     ++requestVersion;
@@ -497,14 +598,16 @@ $("delivery-confirm").addEventListener("click", async () => {
     $("delivery-status").textContent = "Verifying and transferring audiobook…";
     try {
         const result = await api("deliver", {method: "POST", headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({job_id: book.job_id, book_id: book.book_id, private_research: true})});
+            body: JSON.stringify({job_id: book.job_id, book_id: book.book_id, private_research: true,
+                ...(apiDestination() ? {api_destination: apiDestination()} : {})})});
         if (typeof result.bundle === "boolean") {
             recentDelivery = book.book_id;
             indexWatch.restart();
         }
-        $("delivery-status").textContent = result.state === "already_delivered"
-            ? "Identical audiobook already in the private library folder."
-            : "Audiobook transferred. Audiobookshelf will discover it on its next scan.";
+        $("delivery-status").textContent = result.state === "indexed" ? "Audiobook and EPUB verified in Audiobookshelf." :
+            ["transferred", "delivered", "already_delivered"].includes(result.state) ?
+                "Audiobook transferred · checking Audiobookshelf index." :
+                (indexLabels[result.state] || "Delivery not confirmed; recheck Audiobookshelf. Saved audio retained.");
         closeDelivery();
     } catch (failure) {
         $("delivery-status").textContent = failure.message;
@@ -589,6 +692,7 @@ document.addEventListener("workbench:abs-auth", () => {
         entry.link.removeAttribute("href");
         entry.note.textContent = state === "connected" ? "" : indexLabels.sign_in;
     }
+    refreshDestinations();
     maybeCheckRecentDelivery();
 });
 
@@ -598,11 +702,12 @@ async function refreshLibrary() {
     $("library-refresh").disabled = true;
     try {
         const result = await api("library");
-        deliveryAvailable = result.delivery_available === true;
+        legacyAvailable = result.delivery_available === true;
+        selectDestination();
         $("delivery-config").hidden = deliveryAvailable;
-        $("delivery-config").textContent = "Configure a dedicated private Audiobookshelf library folder to enable direct transfer.";
+        $("delivery-config").textContent = "Select an accessible private Audiobookshelf library above to continue delivery.";
         if (!deliveryAvailable && !delivering) closeDelivery();
-        const key = JSON.stringify([result.books, deliveryAvailable]);
+        const key = JSON.stringify([result.books, deliveryAvailable, $("abs-destination").value]);
         if (key !== libraryKey) {
             const nextRows = new Map();
             const children = result.books.map(book => {
@@ -644,14 +749,14 @@ async function refreshLibrary() {
                 download.href = "/api/narrator/audiobook/" + book.job_id;
                 download.download = libraryFilename(book);
                 row.append(info, play, download);
-                if (deliveryAvailable) {
+                if (canDeliverBook(book) && !["transferred", "audio_only", "uncertain"].includes(book.delivery)) {
                     const send = document.createElement("button");
                     send.className = "secondary deliver-book";
-                    send.textContent = ["failed", "pending"].includes(book.delivery) ? "Retry delivery" : "Send to Audiobookshelf";
+                    send.textContent = "Continue delivery";
                     send.addEventListener("click", () => chooseDelivery(book));
                     row.append(send);
                 }
-                if (["transferred", "audio_only"].includes(book.delivery)) {
+                if (["transferred", "audio_only", "uncertain"].includes(book.delivery)) {
                     const check = document.createElement("button");
                     check.className = "secondary check-index";
                     check.textContent = "Check Audiobookshelf";
@@ -781,7 +886,11 @@ async function refresh() {
         if (version !== requestVersion) return;
         working = status.running;
         configured = !status.configuration_error;
-        automaticDeliveryConfigured = status.automatic_delivery_configured === true;
+        const legacy = status.automatic_delivery_configured === true;
+        if (legacy !== legacyConfigured) {
+            legacyConfigured = legacy;
+            renderDestinations();
+        }
         const activity = $("narrator-activity");
         if (activity) {
             const bookState = status.audiobook?.state;
@@ -806,7 +915,7 @@ async function refresh() {
         const displayedBook = status.audiobook || matchingRecovery();
         if (displayedBook || activeBook) showBook(displayedBook);
         const ready = !status.running && status.audiobook?.book?.book_id || "";
-        if (ready && ["transferred", "audio_only"].includes(status.audiobook.delivery)) {
+        if (ready && ["transferred", "audio_only", "uncertain"].includes(status.audiobook.delivery)) {
             recentDelivery = ready;
         }
         if (ready && ready !== lastBookReady) refreshLibrary();
@@ -912,6 +1021,7 @@ async function submitBook(recoverOnly) {
             manifest_sha256: current.manifest_sha256, sections: bookSelection,
             reviewed: $("book-reviewed").checked, license: $("book-license").checked,
             deliver_to_abs: $("book-deliver").checked,
+            ...($("book-deliver").checked && apiDestination() ? {api_destination: apiDestination()} : {}),
             ...(recoverOnly ? {recover_from_job: finish.book.job_id} : {})
         })});
         $("book-reviewed").checked = false;
@@ -980,6 +1090,7 @@ $("generate").addEventListener("click", async () => {
 refresh();
 const narratorPanel = $("narrator-panel");
 function loadCollections() {
+    refreshDestinations();
     refreshLibrary();
     refreshProjects();
 }

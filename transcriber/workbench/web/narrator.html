@@ -1,4 +1,10 @@
 <p id="configuration" role="status" hidden></p><p id="narrator-error" role="alert" hidden></p><p id="narrator-status-error" role="status" hidden></p>
+<section class="narrator-destination-picker">
+<div class="section-header"><h2>Audiobookshelf destination</h2><button id="abs-destination-refresh" class="secondary" type="button">Refresh libraries</button></div>
+<label for="abs-destination">Private audiobook library</label>
+<select id="abs-destination"><option value="">Choose a private audiobook library</option></select>
+<p id="abs-destination-status" role="status" class="muted">Sign in through Transcriber to discover libraries.</p>
+</section>
 <section id="book-output" hidden class="narrator-job">
 <div class="section-header"><h2 id="book-job-title">Creating audiobook</h2><span id="state" role="status">Idle</span></div>
 <div class="narrator-job-heading"><strong id="book-percent">0%</strong><span id="book-status" role="status"></span></div>
@@ -78,4 +84,4 @@
 <p id="delivery-status" role="status"></p>
 <div id="library-player" hidden><p id="library-playing"></p><audio id="library-audio" controls preload="none"></audio><p><a class="review-link" id="library-download" href="">Download M4B</a></p></div>
 </section>
-<footer>Private local research · No publication or cloud upload</footer>
+<footer>Private local research · Delivery only to the explicitly approved private library</footer>

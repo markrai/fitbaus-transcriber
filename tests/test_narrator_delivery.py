@@ -1,4 +1,10 @@
 import os
+import io
+import json
+import threading
+from email.parser import BytesParser
+from email.policy import default
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +15,8 @@ from transcriber.workbench.audiobook_delivery import (DESTINATION_ENV, delivery_
     deliver_project, delivery_receipt, delivery_summary, destination_identity)
 from transcriber.workbench.audiobook_projects import save_project
 from transcriber.workbench.narrator import NarratorWorkbench, NarratorUIError
+from transcriber.workbench.coordinator import Library
+from transcriber.workbench import audiobook_api_delivery as api_delivery
 
 
 class DeliveryTests(unittest.TestCase):
@@ -157,6 +165,161 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaises(NarratorUIError):
                 app.deliver(request)
         self.assertEqual(list(self.target.iterdir()), [])
+
+    def api_server(self):
+        state = {"files": {}, "uploads": 0, "permission": True, "drop": False, "indexed": False}
+        directory = api_delivery.directory_name(self.record)
+        item_path = "/private-books/" + directory
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def send_value(self, value, status=200):
+                raw = json.dumps(value).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def authorized(self):
+                return self.headers.get("Authorization") == "Bearer fixture-token"
+
+            def do_POST(self):
+                if not self.authorized():
+                    return self.send_value({}, 401)
+                raw = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path == "/api/authorize":
+                    return self.send_value({"user": {"id": "fixture-user", "isActive": True,
+                                                     "permissions": {"upload": state["permission"]}}})
+                if self.path == "/api/filesystem/pathexists":
+                    data = json.loads(raw)
+                    state["path_probe"] = data
+                    return self.send_value({"exists": bool(state["files"])})
+                if self.path == "/api/upload":
+                    state["uploads"] += 1
+                    mime = BytesParser(policy=default).parsebytes(
+                        b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + raw)
+                    state["fields"] = {}
+                    for part in mime.iter_parts():
+                        name = part.get_filename()
+                        payload = part.get_payload(decode=True)
+                        if name:
+                            state["files"][name] = payload
+                        else:
+                            state["fields"][part.get_param("name", header="content-disposition")] = payload.decode()
+                    if state["drop"]:
+                        self.close_connection = True
+                        return
+                    return self.send_value({})
+                return self.send_value({}, 404)
+
+            def do_GET(self):
+                if not self.authorized():
+                    return self.send_value({}, 401)
+                if self.path == "/api/libraries":
+                    return self.send_value({"libraries": [
+                        {"id": "books", "name": "Private books", "mediaType": "book",
+                         "folders": [{"id": "folder", "fullPath": "/private-books"}]},
+                        {"id": "podcasts", "name": "Podcasts", "mediaType": "podcast", "folders": []}]})
+                if self.path.startswith("/api/libraries/books/items?"):
+                    return self.send_value({"total": int(state["indexed"]),
+                                            "results": [{"id": "item", "path": item_path}] if state["indexed"] else []})
+                if self.path == "/api/items/item?expanded=1":
+                    def file(name, ino):
+                        return {"ino": ino, "metadata": {"path": item_path + "/" + name,
+                                                        "size": len(state["files"][name])}}
+                    return self.send_value({"id": "item", "libraryId": "books", "path": item_path,
+                                            "isMissing": False, "isInvalid": False,
+                                            "media": {"audioFiles": [file("book.m4b", "audio")],
+                                                      "ebookFile": file("source.epub", "ebook")}})
+                names = {"/api/items/item/file/audio": "book.m4b", "/api/items/item/file/ebook": "source.epub"}
+                if self.path in names:
+                    raw = state["files"][names[self.path]]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                return self.send_value({}, 404)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 5)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        library = Library("http://127.0.0.1:" + str(server.server_port), "fixture", "fixture-token")
+        return library, state
+
+    def test_api_lifecycle_upload_existing_mastered_book_and_verify_remote_bytes(self):
+        project, raw = self.project()
+        library, state = self.api_server()
+        rows = api_delivery.destinations(library)
+        self.assertEqual([row["label"] for row in rows], ["Private books"])
+        target = api_delivery.resolve_destination(library, rows[0]["key"])
+        app = NarratorWorkbench()
+        request = {"job_id": self.job, "book_id": self.record["book_id"], "private_research": True}
+        with patch("transcriber.workbench.narrator.read_config", return_value=self.config):
+            result = app.deliver_api(library, request, target)
+            self.assertEqual(result["state"], "transferred")
+            self.assertEqual(state["uploads"], 1)
+            self.assertEqual(state["files"]["book.m4b"], self.raw)
+            self.assertEqual(state["files"]["source.epub"], raw)
+            self.assertEqual(state["fields"]["overwrite"], "false")
+            self.assertEqual(state["fields"]["folder"], "folder")
+            self.assertEqual(state["path_probe"]["directory"], state["fields"]["title"])
+            self.assertEqual(app.check_index(library, {k: v for k, v in request.items()
+                                                        if k != "private_research"})["state"], "not_indexed")
+            state["indexed"] = True
+            check = app.check_index(library, {"job_id": self.job, "book_id": self.record["book_id"]})
+            self.assertEqual(check["state"], "indexed")
+            self.assertEqual(app.deliver_api(library, request, target)["state"], "indexed")
+            self.assertEqual(state["uploads"], 1)
+            state["files"]["book.m4b"] = b"x" * len(self.raw)
+            self.assertEqual(app.check_index(library, {"job_id": self.job, "book_id": self.record["book_id"]})["state"],
+                             "conflict")
+        self.assertEqual(api_delivery.api_receipt(self.config, self.job, self.record["book_id"])["project_id"],
+                         project["project_id"])
+
+    def test_api_ambiguous_response_reconciles_without_second_upload(self):
+        project, _ = self.project()
+        library, state = self.api_server()
+        target = api_delivery.destinations(library)[0]["target"]
+        args = (self.config, library, self.job, self.record["book_id"], project["project_id"], target)
+        state["drop"] = True
+        with self.assertRaises(SynthesisError):
+            api_delivery.deliver_api(*args)
+        self.assertEqual(api_delivery.api_summary(self.config, self.job, self.record["book_id"])["state"], "uncertain")
+        self.assertEqual(api_delivery.deliver_api(*args)["state"], "not_indexed")
+        state["indexed"] = True
+        self.assertEqual(api_delivery.deliver_api(*args)["state"], "indexed")
+        self.assertEqual(state["uploads"], 1)
+        with self.assertRaises(SynthesisError):
+            api_delivery.deliver_api(*args[:-1], {**target, "account": "different-user"})
+        self.assertEqual(state["uploads"], 1)
+
+    def test_api_discovery_requires_upload_permission(self):
+        library, state = self.api_server()
+        state["permission"] = False
+        self.assertEqual(api_delivery.destinations(library), [])
+        self.assertEqual(state["uploads"], 0)
+
+    def test_multipart_reports_exact_length_and_rejects_changed_bytes(self):
+        progress = []
+        raw = b"a" * 150000
+        body = api_delivery.Multipart({"title": "Title"}, [
+            ("book.m4b", "audio/mp4", io.BytesIO(raw), len(raw), sha(raw))],
+            lambda sent, total: progress.append((sent, total)))
+        chunks = list(body)
+        self.assertEqual(sum(map(len, chunks)), body.length)
+        self.assertLessEqual(max(map(len, chunks)), api_delivery.CHUNK)
+        self.assertEqual(progress[-1], (body.length, body.length))
+        corrupt = api_delivery.Multipart({}, [("book.m4b", "audio/mp4", io.BytesIO(b"bad"), 3, sha(b"yes"))])
+        with self.assertRaises(SynthesisError):
+            list(corrupt)
 
     def test_explicit_approval_and_idle_required(self):
         app = NarratorWorkbench()

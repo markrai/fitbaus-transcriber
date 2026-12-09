@@ -126,6 +126,30 @@ test("default Audiobookshelf workflow blocks missing destination and submits exp
     assert.equal(JSON.parse(requests[0].options.body).deliver_to_abs, true);
 });
 
+test("authenticated destination submits its bound identity, not the filesystem fallback", async () => {
+    const {context, node, requests} = narratorHarness();
+    vm.runInContext(`
+        current = {manifest_sha256: "c".repeat(64), sections: [{index: 1, eligible: true}]};
+        bookSelection = [1];
+        configured = true;
+        apiDestinations = [{key: "d".repeat(64), label: "Private books"}];
+        refresh = async () => {};
+        refreshProjects = async () => {};
+    `, context);
+    node("abs-destination").value = "d".repeat(64);
+    node("book-deliver").checked = true;
+    node("book-reviewed").checked = true;
+    node("book-license").checked = true;
+    vm.runInContext("selectDestination(); controls()", context);
+    assert.equal(node("book-create").disabled, false);
+    await vm.runInContext("submitBook(false)", context);
+    const request = JSON.parse(requests[0].options.body);
+    assert.equal(request.deliver_to_abs, true);
+    assert.equal(request.api_destination, "d".repeat(64));
+    vm.runInContext("working = false; uploading = false; apiDestinations = []; selectDestination(); controls()", context);
+    assert.equal(node("book-create").disabled, true);
+});
+
 test("mastering displays stage progress and delivery stays indeterminate", () => {
     const {context, document, node} = narratorHarness();
     node("book-mastering-stages").replaceChildren(...Array.from({length: 5}, () => document.createElement("li")));
