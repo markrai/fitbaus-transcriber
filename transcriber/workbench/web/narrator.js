@@ -32,9 +32,9 @@ function restoredSelectionMatches() {
 }
 
 function selectionAlreadyMastered() {
-    return (restoredMastered && restoredSelectionMatches()) ||
+    return Boolean((restoredMastered && restoredSelectionMatches()) ||
         (activeBook?.state === "ready" && activeBook.book &&
-            activeBook.sections.map(section => section.index).join(",") === bookSelection.join(","));
+            activeBook.sections.map(section => section.index).join(",") === bookSelection.join(",")));
 }
 
 function restoreDestination(intent) {
@@ -399,7 +399,7 @@ function controls() {
         input.disabled = busy || !row?.eligible;
     }
     $("book-resume").disabled = !book || book.state !== "paused";
-    $("book-cancel").disabled = !book || !["running", "paused", "pausing"].includes(book.state);
+    $("book-cancel").disabled = !book || !["checking", "running", "paused", "pausing"].includes(book.state);
 }
 
 function showSource(source, force = false) {
@@ -534,6 +534,14 @@ function showBookProgress(book) {
     bar.max = book.segment_count;
     bar.value = book.completed_segments;
     percent.textContent = Math.floor(100 * book.completed_segments / book.segment_count) + "%";
+    if (book.state === "checking") {
+        percent.textContent = "Checking";
+        bar.removeAttribute("value");
+        bar.setAttribute("aria-label", "Checking saved audio");
+        note.textContent = "Verifying retained narration before choosing the next production stage.";
+        note.hidden = false;
+        return;
+    }
     if (deliveringBook) {
         percent.textContent = "Delivery";
         bar.removeAttribute("value");
@@ -605,7 +613,7 @@ function showBook(book) {
     activeBook = book;
     $("book-output").hidden = false;
     showBookProgress(book);
-    const stateText = {interrupted: "Saved progress · resume will recheck runtime identity", running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
+    const stateText = {interrupted: "Saved progress · verify before continuing", checking: "Checking saved audio", running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
     $("book-status").textContent = (book.delivery === "transferring" ? "Delivering audiobook" : stateText) + (book.error ? " · " + book.error : "");
     $("book-job-title").textContent = current?.title || "Audiobook";
     $("elapsed").textContent = formatTime(book.elapsed_s);
@@ -975,7 +983,7 @@ async function refreshLibrary() {
                     mastered: "Mastered · local audio ready", delivery_pending: "Mastered · delivery pending",
                     index_pending: "Transferred · indexing not confirmed", indexed: "Previously verified in Audiobookshelf",
                     reconcile: "Upload result uncertain · check before retry", needs_attention: "Saved production needs attention",
-                    running: "Narrating", pausing: "Pausing", paused: "Paused", cancelling: "Stopping",
+                    checking: "Checking saved audio", running: "Narrating", pausing: "Pausing", paused: "Paused", cancelling: "Stopping",
                     assembling: "Mastering", delivering: "Delivering"};
                 description.textContent = (stages[stage] || (version.books.length ?
                     "Mastered output available" : "Saved narration plan · open to check progress")) +
@@ -1114,7 +1122,7 @@ async function refresh() {
         const activity = $("narrator-activity");
         if (activity) {
             const bookState = status.audiobook?.state;
-            activity.textContent = ({running: "Narrating", pausing: "Pausing", paused: "Paused",
+            activity.textContent = ({checking: "Checking", running: "Narrating", pausing: "Pausing", paused: "Paused",
                 cancelling: "Stopping", assembling: "Mastering", ready: "Ready", failed: "Failed",
                 cancelled: "Stopped"})[bookState] || (working ? "Working" : configured ? "Idle" : "Not configured");
         }

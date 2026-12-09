@@ -140,8 +140,6 @@ def output_stage(book):
         return "reconcile"
     if delivery in ("pending", "failed"):
         return "delivery_pending"
-    if delivery in ("invalid", "destination_changed"):
-        return "needs_attention"
     return "mastered"
 
 

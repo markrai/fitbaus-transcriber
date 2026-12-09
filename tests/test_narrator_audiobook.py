@@ -229,6 +229,55 @@ class AssemblyTests(unittest.TestCase):
 
 
 class AudiobookWorkerTests(unittest.TestCase):
+    def test_restart_after_all_checkpoints_masters_without_breeze(self):
+        from transcriber.narrator_synthesis import JOB_SCHEMA, checkpoint
+        from transcriber.workbench.audiobook_projects import save_project
+        from transcriber.workbench.audiobook_lifecycle import save_intent, read_intent
+        source = fixture()
+        _, plan = audiobook_plan(source, request(source, [0]))
+        job = seal({"schema": JOB_SCHEMA, "plan_sha256": plan["plan_sha256"],
+                    "segment_count": plan["segment_count"], "adapter_sha256": "a" * 64,
+                    "reference_profile_sha256": "b" * 64,
+                    "research_only": True, "synthesis_qualified": False}, "job_id")
+        raw = wav_bytes(tone(24))
+        with tempfile.TemporaryDirectory() as temporary:
+            config = {"work_dir": temporary}
+            project = save_project(config, source, plan, b"private source")
+            target = {"server": "http://example.test", "account": "account",
+                      "library": "library", "folder": "folder", "root": "/books"}
+            saved = save_intent(config, project, None, target, None)
+            folder = Path(temporary) / "narrator-research" / job["job_id"]
+            folder.mkdir(parents=True)
+            (folder / "job.json").write_bytes(canonical(job))
+            for segment in plan["segments"]:
+                stem = "%06d" % segment["index"]
+                (folder / (stem + ".wav")).write_bytes(raw)
+                (folder / (stem + ".json")).write_bytes(canonical(checkpoint(job["job_id"], segment, raw)))
+            app = NarratorWorkbench()
+            assembled = {"book_id": "c" * 64, "title": "T", "seconds": 1.0,
+                         "chapters": [{}], "m4b_bytes": 10, "job_id": job["job_id"]}
+            with patch("transcriber.workbench.narrator.read_config", return_value=config), \
+                    patch("transcriber.workbench.narrator.prepare_epub", return_value=source), \
+                    patch("transcriber.workbench.narrator.threading.Thread"), \
+                    patch("transcriber.workbench.narrator.render_preview") as render, \
+                    patch("transcriber.workbench.narrator.assemble_audiobook", return_value=(None, assembled)) as assemble, \
+                    patch("transcriber.workbench.narrator.api_delivery.prepare_delivery"), \
+                    patch("transcriber.workbench.narrator.api_delivery.api_summary", return_value={"state": "transferred"}):
+                restored = app.restore_project({"project_id": project["project_id"]})
+                self.assertEqual(restored["intent"]["destination_key"], saved["destination_key"])
+                self.assertEqual(restored["recovery"]["completed_segments"], plan["segment_count"])
+                sender_calls = []
+                app.create({**request(source, [0]), "deliver_to_abs": True},
+                           api_target=target, api_sender=lambda *args: sender_calls.append(args))
+                app.run_book()
+                render.assert_not_called()
+                self.assertEqual(assemble.call_count, 1)
+                self.assertEqual(len(sender_calls), 1)
+                self.assertEqual(app.book["generated"], 0)
+                self.assertEqual(app.book["state"], "ready")
+                self.assertEqual(app.book["delivery"], "transferred")
+                self.assertEqual(read_intent(config, project), saved)
+
     def test_create_pause_resume_cancel_transitions(self):
         app = NarratorWorkbench()
         app.source = fixture()
@@ -243,6 +292,7 @@ class AudiobookWorkerTests(unittest.TestCase):
                                             "m4b_bytes": 10, "job_id": "a" * 64})
             with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
                  patch("transcriber.workbench.narrator.save_project"), \
+                 patch("transcriber.workbench.narrator.lifecycle.save_intent", side_effect=lambda c, p, d, a, recovery: {"recovery_job": recovery}), \
              patch("transcriber.workbench.narrator.threading.Thread"):
                 app.create(request(app.source, [0, 1]))
             app.run_book()
@@ -265,6 +315,7 @@ class AudiobookWorkerTests(unittest.TestCase):
                              "chapters": [{"t": 1}], "m4b_bytes": 10, "job_id": "a" * 64}
                 with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
                      patch("transcriber.workbench.narrator.save_project", return_value={"project_id": "c" * 64}), \
+                     patch("transcriber.workbench.narrator.lifecycle.save_intent", side_effect=lambda c, p, d, a, recovery: {"recovery_job": recovery}), \
                      patch("transcriber.workbench.narrator.destination_identity", return_value="d" * 64), \
                      patch("transcriber.workbench.narrator.threading.Thread"), \
                      patch("transcriber.workbench.narrator.render_preview", return_value=(None, report)), \
@@ -296,6 +347,7 @@ class AudiobookWorkerTests(unittest.TestCase):
                              "chapters": [{}], "m4b_bytes": 10, "job_id": "a" * 64}
                 with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
                      patch("transcriber.workbench.narrator.save_project", return_value={"project_id": "c" * 64}), \
+                     patch("transcriber.workbench.narrator.lifecycle.save_intent", side_effect=lambda c, p, d, a, recovery: {"recovery_job": recovery}), \
                      patch("transcriber.workbench.narrator.destination_identity", return_value="d" * 64), \
                      patch("transcriber.workbench.narrator.threading.Thread"), \
                      patch("transcriber.workbench.narrator.recover_completed_chapters", return_value=report) as recover, \
@@ -344,6 +396,7 @@ class AudiobookWorkerTests(unittest.TestCase):
         with patch("transcriber.workbench.narrator.render_preview", side_effect=fake_render), \
              patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
              patch("transcriber.workbench.narrator.save_project"), \
+             patch("transcriber.workbench.narrator.lifecycle.save_intent", side_effect=lambda c, p, d, a, recovery: {"recovery_job": recovery}), \
              patch("transcriber.workbench.narrator.threading.Thread"), \
              patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
             app.create(request(source, [0, 1]))
@@ -384,6 +437,7 @@ class AudiobookWorkerTests(unittest.TestCase):
             with patch("transcriber.workbench.narrator.render_preview", side_effect=fake_render), \
                  patch("transcriber.workbench.narrator.read_config", return_value=config), \
                  patch("transcriber.workbench.narrator.save_project"), \
+                 patch("transcriber.workbench.narrator.lifecycle.save_intent", side_effect=lambda c, p, d, a, recovery: {"recovery_job": recovery}), \
                  patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
                 assemble.return_value = (None, {"book_id": "b" * 64, "title": "T", "seconds": 1.0,
                                                 "chapters": [{}], "m4b_bytes": 10, "job_id": "a" * 64})
@@ -420,6 +474,7 @@ class AudiobookWorkerTests(unittest.TestCase):
         with patch("transcriber.workbench.narrator.render_preview", side_effect=stalled), \
              patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
              patch("transcriber.workbench.narrator.save_project"), \
+             patch("transcriber.workbench.narrator.lifecycle.save_intent", side_effect=lambda c, p, d, a, recovery: {"recovery_job": recovery}), \
              patch("transcriber.workbench.narrator.threading.Thread"), \
              patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:
             app.create(request(source, [0, 1]))
@@ -439,6 +494,7 @@ class AudiobookWorkerTests(unittest.TestCase):
                           "segment_count": plan["segment_count"]}
         with patch("transcriber.workbench.narrator.read_config", return_value={"work_dir": "w"}), \
              patch("transcriber.workbench.narrator.save_project"), \
+             patch("transcriber.workbench.narrator.lifecycle.save_intent", side_effect=lambda c, p, d, a, recovery: {"recovery_job": recovery}), \
              patch("transcriber.workbench.narrator.threading.Thread"), \
              patch("transcriber.workbench.narrator.render_preview", side_effect=render), \
              patch("transcriber.workbench.narrator.assemble_audiobook") as assemble:

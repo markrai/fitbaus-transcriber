@@ -10,7 +10,7 @@ import time
 from transcriber.narrator_source import MAX_SOURCE_BYTES, SourcePreparationError, prepare_epub
 from transcriber.narrator_synthesis import (
     JOB_SCHEMA, MAX_JOB_AUDIO_BYTES, MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
-    checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal,
+    checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal, sha,
 )
 from .audiobook import (
     BITRATE, MASTERED_BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
@@ -577,7 +577,7 @@ def restored_progress(config, plan, source, titles):
     return candidates[0] if candidates else None
 
 
-BOOK_STATES = ("running", "pausing", "paused", "cancelling", "assembling", "ready", "failed", "cancelled")
+BOOK_STATES = ("checking", "running", "pausing", "paused", "cancelling", "assembling", "ready", "failed", "cancelled")
 
 
 class NarratorWorkbench:
@@ -653,7 +653,7 @@ class NarratorWorkbench:
             audiobook = self.book_status()
             state, error = self.state, self.error
             if audiobook is not None:
-                state = {"running": "Creating audiobook · GPU", "paused": "Audiobook paused",
+                state = {"checking": "Checking saved audio", "running": "Creating audiobook · GPU", "paused": "Audiobook paused",
                          "pausing": "Pausing after current segment", "cancelling": "Cancelling after current segment",
                          "assembling": "Mastering audiobook", "ready": "Audiobook ready",
                          "failed": "Audiobook failed",
@@ -788,7 +788,10 @@ class NarratorWorkbench:
                     config = {**config, "expected_job_id": self.recovery["job_id"]}
             source, epub_raw = self.source, self.epub_raw
             try:
-                if any(row["plan_sha256"] == plan["plan_sha256"] for row in list_books(config)["books"]):
+                outputs = list_books(config)
+                if outputs["truncated"]:
+                    raise NarratorUIError("Audiobook inventory is incomplete; creation refused.", 409)
+                if any(row["plan_sha256"] == plan["plan_sha256"] for row in outputs["books"]):
                     raise NarratorUIError("This selection already has a mastered audiobook. Continue from Narration Projects.", 409)
                 project = save_project(config, source, plan, epub_raw)
                 intent = lifecycle.save_intent(config, project, destination, api_target, recovery_job)
@@ -802,7 +805,7 @@ class NarratorWorkbench:
             self.error = None
             self.book = {"config": config, "source": source, "epub_raw": epub_raw,
                          "review": review, "plan": plan, "job_id": None, "completed": 0,
-                         "state": "assembling" if recovery_job else "running", "error": None, "started": time.monotonic(),
+                         "state": "assembling" if recovery_job else "checking", "error": None, "started": time.monotonic(),
                          "assembled": None, "paused": False, "cancelled": False,
                          "wake": threading.Event(), "delivery": "pending" if automatic else "local",
                          "delivery_destination": destination, "api_target": api_target, "api_sender": api_sender,
@@ -845,7 +848,7 @@ class NarratorWorkbench:
 
     def cancel(self):
         with self.lock:
-            if self.book is None or self.book["state"] not in ("running", "paused", "pausing"):
+            if self.book is None or self.book["state"] not in ("checking", "running", "paused", "pausing"):
                 raise NarratorUIError("No active audiobook to cancel.", 409)
             self.book["cancelled"] = True
             self.book["state"] = "cancelling"
@@ -901,6 +904,8 @@ class NarratorWorkbench:
 
         try:
             report = None
+            if book.get("recover_from_job"):
+                report_progress(mastering_progress, "recover_audio")
             saved = restored_progress(config, plan, source, self.titles)
             if saved and config.get("expected_job_id", saved["job_id"]) != saved["job_id"]:
                 raise SynthesisError("Saved narration identity changed")
@@ -1046,9 +1051,12 @@ class NarratorWorkbench:
                 if self.book is book:
                     if book.get("recover_from_job") and book["state"] == "ready":
                         self.recovery = self.recovery_error = self.restored_plan_sha256 = self.restored_sections = None
+                        self.restored_intent = None
+                        self.restored_mastered = False
                     elif plan["plan_sha256"] == self.restored_plan_sha256:
                         if book["state"] == "ready":
                             self.recovery = self.recovery_error = None
+                            self.restored_mastered = True
                         else:
                             try:
                                 self.recovery = restored_progress(config, plan, source, self.titles)
@@ -1258,7 +1266,7 @@ class NarratorWorkbench:
             project_id = existing["project_id"] if existing else api_delivery.matching_project(config, record)
             if not existing:
                 lifecycle.require_destination(config, {"project_id": project_id, "plan_sha256": record["plan_sha256"]},
-                                              "api", lifecycle.sha(lifecycle.canonical(target)))
+                                              "api", sha(canonical(target)))
             return api_delivery.deliver_api(config, library, job, book_id, project_id, target)
         except NarratorUIError:
             raise

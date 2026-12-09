@@ -280,6 +280,7 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 self.assertIn("hidden", parser.ids["narrator-status-error"])
                 self.assertEqual(parser.ids["narrator-status-error"]["role"], "status")
                 self.assertIn("library-books", parser.ids)
+                self.assertIn("hidden", parser.ids["book-mastered-note"])
                 for id_ in ("cleanup-panel", "cleanup-recovery"):
                     self.assertIn("hidden", parser.ids[id_])
                 self.assertIn("disabled", parser.ids["cleanup-confirm"])
