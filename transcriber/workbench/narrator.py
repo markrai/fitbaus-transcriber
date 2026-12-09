@@ -248,7 +248,57 @@ def command_for(config, directory, max_new=1, progress=False):
 PROGRESS_PREFIX = b"FITBAUS_NARRATOR_PROGRESS "
 
 
-def run_command(command, progress=None):
+def write_failure_tail(path, tail, returncode):
+    if path is None:
+        return False
+    try:
+        path = Path(path)
+        if (path.parent.is_symlink() or path.is_symlink()
+                or (path.exists() and not path.is_file())):
+            return False
+        header = f"Breeze process exit code: {returncode}\n".encode("ascii")
+        atomic_bytes(path, header + tail[-MAX_OUTPUT_TAIL:])
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def breeze_failure(tail, returncode):
+    if b"Saved narration job identity changed; resume refused" in tail:
+        return NarratorUIError("Saved narration job identity changed; restore the original model, reference and runtime to resume.", 409)
+    if b"GPU is reserved by" in tail or b"Narration job is already owned by another runner" in tail:
+        return NarratorUIError("GPU or narration job is reserved by another workload. Wait for it to finish.", 409)
+    causes = (
+        ((b"Breeze reached a generation limit; segment not committed",
+          b"Breeze generation ended at an unsupported token limit",
+          b"B1 reference and text exhaust the generation context"),
+         "Breeze reached its generation limit on a segment. Existing checkpoints are retained."),
+        ((b"Completed audio checkpoint is corrupt", b"Live progress requires contiguous retained checkpoints"),
+         "Saved narration checkpoints failed integrity or continuity verification. Existing files were retained."),
+        ((b"B1 reference verification failed",),
+         "B1 reference verification failed. Restore the original reference files."),
+        ((b"Local checkpoint does not match operator-bound model identity",),
+         "The local Breeze model no longer matches its configured identity."),
+        ((b"Job audio storage limit reached", b"Retained job audio exceeds storage limit"),
+         "Narration checkpoint storage limit reached. Existing audio is retained."),
+        ((b"Segment audio duration outside bounds", b"Segment audio is truncated or silent",
+          b"Invalid Breeze audio chunk", b"Invalid or oversized segment audio",
+          b"Expected 24 kHz mono PCM16 WAV", b"Invalid segment WAV"),
+         "Breeze produced invalid or out-of-bounds segment audio. That segment was not committed."),
+        ((b"CUDA out of memory", b"torch.OutOfMemoryError"),
+         "CUDA ran out of memory. Existing narration checkpoints are retained."),
+        ((b"No space left on device", b"Disk quota exceeded"),
+         "The local narration storage is full or its quota has been exceeded."),
+        ((b"CUDA eager inference is required",),
+         "Breeze requires a working CUDA runtime in WSL."),
+    )
+    for markers, message in causes:
+        if any(marker in tail for marker in markers):
+            return NarratorUIError(message)
+    return NarratorUIError(f"Breeze exited with code {returncode}. Existing checkpoints were not removed. Check the private runtime diagnostic.")
+
+
+def run_command(command, progress=None, *, failure_log=None):
     tail = b""
     line = b""
     overflow = False
@@ -280,13 +330,14 @@ def run_command(command, progress=None):
                 overflow = False
         result = process.wait()
     if observer_error is not None:
+        write_failure_tail(failure_log, tail, result)
         raise SynthesisError("Invalid Narrator progress report") from observer_error
     if result:
-        if b"Saved narration job identity changed; resume refused" in tail:
-            raise NarratorUIError("Saved narration job identity changed; restore the original model, reference and runtime to resume.", 409)
-        if b"GPU is reserved by" in tail:
-            raise NarratorUIError("GPU is reserved by another workload. Wait for it to finish.", 409)
-        raise NarratorUIError("Breeze did not complete. Check the local WSL runtime, model, B1 reference and GPU reservation.")
+        logged = write_failure_tail(failure_log, tail, result)
+        error = breeze_failure(tail, result)
+        hint = (" Private diagnostic saved as inputs/<plan identity>/breeze-last-failure.log in the Narrator workspace."
+                if logged else " Private diagnostic could not be saved.")
+        raise NarratorUIError(str(error) + hint, error.status)
     for line in reversed(tail.splitlines()):
         try:
             value = json.loads(line)
@@ -334,7 +385,8 @@ def render_preview(config, source, review, plan, max_new=1, progress=None):
     directory.mkdir(parents=True, exist_ok=True)
     for name, value in (("source", source), ("review", review), ("plan", plan)):
         persist(directory / (name + ".json"), canonical(value))
-    result = run_command(command_for(config, directory, max_new, progress is not None), progress)
+    result = run_command(command_for(config, directory, max_new, progress is not None), progress,
+                         failure_log=directory / "breeze-last-failure.log")
     completed = result.get("completed_segments")
     if (result.get("research_only") is not True or result.get("synthesis_qualified") is not False
             or result.get("model_sha256") != config["model_sha256"]
@@ -1049,11 +1101,29 @@ class NarratorWorkbench:
                     if receipt is not None:
                         return deliver_project(config, request["job_id"], request["book_id"],
                                                receipt["project_id"], receipt["destination_id"])
+                    record, _ = record_for(config, request["job_id"])
+                    if record["book_id"] != request["book_id"]:
+                        raise SynthesisError("Audiobook changed; refresh the library.")
+                    projects = list_projects(config)
+                    matches = [project for project in projects["projects"]
+                               if project["plan_sha256"] == record["plan_sha256"]]
+                    if projects["truncated"] or projects["skipped"] or len(matches) > 1:
+                        raise SynthesisError("Saved project identity could not be resolved unambiguously.")
+                    if matches:
+                        destination = destination_identity()
+                        if destination is None:
+                            raise SynthesisError("Configure the private Audiobookshelf destination first.")
+                        return deliver_project(config, request["job_id"], request["book_id"],
+                                               matches[0]["project_id"], destination)
                     return publish_file(config, request["job_id"], request["book_id"])
                 except SynthesisError as error:
                     raise NarratorUIError(str(error)) from None
                 except (OSError, ValueError, TypeError, RecursionError):
                     raise NarratorUIError("Private audiobook delivery failed; check the share and permissions.") from None
+                finally:
+                    if (self.book and self.book.get("job_id") == request["job_id"]
+                            and (self.book.get("assembled") or {}).get("book_id") == request["book_id"]):
+                        self.book["delivery"] = delivery_summary(config, request["job_id"], request["book_id"])
         finally:
             self.delivery_lock.release()
 

@@ -27,4 +27,8 @@
 
 .local-auth form{max-width:480px;margin-top:16px}.local-auth input:not([type=checkbox]){display:block;width:100%;background:#101112;color:#eee;border:1px solid #444;border-radius:7px;padding:12px;margin-top:6px;font:inherit;font-size:15px}.local-auth select{width:100%}.local-auth .enrichment-option{align-items:flex-start;margin:16px 0;color:#ffce1b}.local-auth button[type=submit]{margin-top:12px}#local-auth-error{color:#ff8989}#local-auth-error:empty{display:none}
 
+#narrator-status-error{color:#ff8989}
+
+.narrator-destination{border:0;padding:0;margin:18px 0 0;min-width:0}.narrator-destination legend{font-weight:650;padding:0}.narrator-destination .enrichment-option{margin-top:9px}.destination-blocked{color:#ffb17a}
+
 .narrator-mastering-stages{list-style:none;padding:0;margin:12px 0 18px;display:grid;gap:6px;font-size:13px;color:#aaa}.narrator-mastering-stages li{display:flex;gap:9px;align-items:baseline}.narrator-mastering-stages li::before{content:"○";font-weight:700;width:14px;text-align:center;flex:none}.narrator-mastering-stages li[data-status=done]::before{content:"✓";color:#86cfa6}.narrator-mastering-stages li[data-status=active]{color:#ffce1b;font-weight:650}.narrator-mastering-stages li[data-status=active]::before{content:"◉"}.narrator-mastering-stages li[data-status=failed]{color:#ff8989}.narrator-mastering-stages li[data-status=failed]::before{content:"×"}

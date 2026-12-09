@@ -196,6 +196,28 @@ class NarratorWorkbenchTests(unittest.TestCase):
         self.assertEqual(run_command([sys.executable, "-c", code], seen.append), report)
         self.assertEqual(seen, [event])
 
+    def test_breeze_failure_retains_bounded_private_output_and_safe_message(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "breeze-last-failure.log"
+            code = ("import sys; print('x' * 100000); print('PRIVATE_BOOK_TEXT'); "
+                    "print('Breeze reached a generation limit; segment not committed'); sys.exit(1)")
+            with self.assertRaises(NarratorUIError) as failure:
+                run_command([sys.executable, "-c", code], failure_log=path)
+            self.assertIn("generation limit", str(failure.exception))
+            self.assertIn("Private diagnostic saved", str(failure.exception))
+            self.assertNotIn("PRIVATE_BOOK_TEXT", str(failure.exception))
+            raw = path.read_bytes()
+            self.assertLess(len(raw), 65600)
+            self.assertIn(b"PRIVATE_BOOK_TEXT", raw)
+            self.assertIn(b"exit code: 1", raw)
+
+    def test_unknown_breeze_failure_reports_exit_code_without_private_output(self):
+        code = "import sys; print('PRIVATE_PATH'); sys.exit(7)"
+        with self.assertRaises(NarratorUIError) as failure:
+            run_command([sys.executable, "-c", code])
+        self.assertIn("code 7", str(failure.exception))
+        self.assertNotIn("PRIVATE_PATH", str(failure.exception))
+
     def test_progress_observer_failure_waits_for_worker_exit(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "finished"
@@ -232,7 +254,7 @@ class NarratorWorkbenchTests(unittest.TestCase):
             with self.subTest(route=route):
                 parser = Document()
                 parser.feed(assets[route][1].decode("utf-8"))
-                for id_ in ("books", "start", "ebook", "book-create", "book-recovery", "book-recovery-progress", "book-use-completed", "book-finish", "book-progress-note", "book-mastering-stages", "error", "narrator-error",
+                for id_ in ("books", "start", "ebook", "book-create", "book-recovery", "book-recovery-progress", "book-use-completed", "book-finish", "book-progress-note", "book-mastering-stages", "error", "narrator-error", "narrator-status-error",
                             "transcriber-panel", "narrator-panel"):
                     self.assertIn(id_, parser.ids)
                 for button_id, description_ids in (
@@ -247,6 +269,15 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 self.assertIn("book-create-help", parser.ids)
                 self.assertIn(b"Skip unfinished chapters", assets[route][1])
                 self.assertIn(b"Create M4B from saved audio", assets[route][1])
+                self.assertEqual(parser.ids["book-deliver"]["type"], "radio")
+                self.assertIn("checked", parser.ids["book-deliver"])
+                self.assertEqual(parser.ids["book-local"]["name"], parser.ids["book-deliver"]["name"])
+                self.assertNotIn("checked", parser.ids["book-local"])
+                self.assertNotIn("checked", parser.ids["book-license"])
+                self.assertIn("book-delivery-rights", parser.ids)
+                self.assertIn("hidden", parser.ids["book-abs-link"])
+                self.assertIn("hidden", parser.ids["narrator-status-error"])
+                self.assertEqual(parser.ids["narrator-status-error"]["role"], "status")
                 self.assertNotIn("hidden", parser.ids[active + "-panel"])
                 self.assertIn("hidden", parser.ids[inactive + "-panel"])
                 self.assertEqual(parser.ids[active + "-mode"]["aria-current"], "page")
