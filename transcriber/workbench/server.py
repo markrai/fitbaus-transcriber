@@ -311,7 +311,7 @@ class LocalWorkbench:
     def transcriber(self):
         with self.lock:
             if self._state() != "connected":
-                raise LocalAuthError("Sign in to Audiobookshelf in Transcriber first.", 401)
+                raise LocalAuthError("Connect Audiobookshelf first.", 401)
             instance = self.connected
             self.requests += 1
         try:
@@ -511,8 +511,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(narrator.collection())
             elif self.path == "/api/narrator/destinations":
                 with self.server.workbench.transcriber() as instance:
-                    rows = api_delivery.destinations(instance.library)
-                    self.json({"destinations": [{"key": row["key"], "label": row["label"]} for row in rows]})
+                    rows, upload = api_delivery.library_access(instance.library)
+                    self.json({"destinations": [{"key": row["key"], "label": row["label"]} for row in rows] if upload else [],
+                               "readable_keys": [row["key"] for row in rows]})
             elif self.path == "/api/narrator/projects":
                 self.json(narrator.projects())
             elif self.path.startswith("/api/narrator/section/"):

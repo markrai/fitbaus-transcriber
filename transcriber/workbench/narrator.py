@@ -792,7 +792,7 @@ class NarratorWorkbench:
                 if outputs["truncated"]:
                     raise NarratorUIError("Audiobook inventory is incomplete; creation refused.", 409)
                 if any(row["plan_sha256"] == plan["plan_sha256"] for row in outputs["books"]):
-                    raise NarratorUIError("This selection already has a mastered audiobook. Continue from Narration Projects.", 409)
+                    raise NarratorUIError("This selection already has a mastered audiobook. Continue from the Library.", 409)
                 project = save_project(config, source, plan, epub_raw)
                 intent = lifecycle.save_intent(config, project, destination, api_target, recovery_job)
                 recovery_job = intent["recovery_job"]

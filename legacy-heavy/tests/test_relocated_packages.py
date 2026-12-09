@@ -38,15 +38,30 @@ class RelocatedPackageTests(unittest.TestCase):
                 self.assertEqual(assets[route][1], (root / name).read_bytes())
 
         template = (root / "workbench.html").read_text(encoding="utf-8")
-        template = template.replace("{{transcriber_panel}}",
-                                    (root / "transcriber-panel.html").read_text(encoding="utf-8"))
-        template = template.replace("{{narrator_panel}}",
-                                    (root / "narrator.html").read_text(encoding="utf-8"))
-        for route, active, inactive in (("/", "transcriber", "narrator"),
-                                        ("/narrator", "narrator", "transcriber")):
+        transcriber = (root / "transcriber-panel.html").read_text(encoding="utf-8")
+        narrator = (root / "narrator.html").read_text(encoding="utf-8")
+
+        library_start = transcriber.index('<section>\n<div class="section-header"><h2>Audiobook library</h2>')
+        actions_start = transcriber.index('<div id="hosted-execution"', library_start)
+        library_end = transcriber.rindex("</section>")
+        project_start = narrator.index('<section id="library">')
+        project_marker = '<div id="library-books"></div>'
+        management_start = narrator.index(project_marker, project_start) + len(project_marker)
+        project_end = narrator.rindex("</section>")
+        fragments = {
+            "transcriber_activity": transcriber[:library_start] + transcriber[library_end + len("</section>"):],
+            "transcriber_actions": transcriber[actions_start:library_end],
+            "narrator_editor": narrator[:project_start] + narrator[project_end + len("</section>"):],
+            "narrator_actions": narrator[management_start:project_end] +
+                '<button id="library-refresh" class="secondary" hidden>Refresh projects</button>',
+        }
+        for key, fragment in fragments.items():
+            placeholder = "{{" + key + "}}"
+            self.assertEqual(template.count(placeholder), 1)
+            self.assertTrue(fragment.strip())
+            template = template.replace(placeholder, fragment, 1)
+        self.assertNotIn("{{", template)
+        expected = template.encode("utf-8")
+        for route in ("/", "/narrator"):
             with self.subTest(route=route):
-                expected = template.replace("{{" + active + '_current}}', ' aria-current="page"')
-                expected = expected.replace("{{" + inactive + "_current}}", "")
-                expected = expected.replace("{{" + active + "_hidden}}", "")
-                expected = expected.replace("{{" + inactive + "_hidden}}", " hidden")
-                self.assertEqual(assets[route][1], expected.encode("utf-8"))
+                self.assertEqual(assets[route][1], expected)

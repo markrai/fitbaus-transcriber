@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FitBaus Workbench</title>
 <link rel="stylesheet" href="/style.css">
+<script defer src="/workbench.js"></script>
 <script type="module" src="/app.js"></script>
 <script type="module" src="/narrator.js"></script>
-<script defer src="/workbench.js"></script>
 </head>
 <body>
 <main class="workbench-shell">
@@ -15,14 +15,12 @@
 <div class="brand">FITBAUS / GPU WORKBENCH</div>
 <h1>Workbench</h1>
 <p>Create audiobooks from ebooks or transcribe existing audiobooks on your local GPU.</p>
-<nav class="workbench-modes" aria-label="Workbench modes">
-<a id="transcriber-mode" class="workbench-mode" href="/" aria-controls="transcriber-panel"{{transcriber_current}}>Transcriber <span id="transcriber-activity" class="workbench-activity">Checking…</span></a>
-<a id="narrator-mode" class="workbench-mode" href="/narrator" aria-controls="narrator-panel"{{narrator_current}}>Narrator <span id="narrator-activity" class="workbench-activity">Checking…</span></a>
-</nav>
+<div class="workbench-activities" aria-label="Production activity">
+<span>Transcription <strong id="transcriber-activity">Checking…</strong></span>
+<span>Narration <strong id="narrator-activity">Checking…</strong></span>
+<a id="review-link" class="review-link" href="/review" hidden>Visual review</a>
+</div>
 </header>
-<div id="transcriber-panel" role="region" aria-labelledby="transcriber-mode"{{transcriber_hidden}}>
-<div class="section-header workbench-view-heading"><h2>Audio to text</h2><a id="review-link" class="review-link" href="/review" hidden>Visual review</a></div>
-<p class="workbench-view-description">Prepare selected audiobooks and publish their transcripts to your transcriber server.</p>
 <section id="local-auth" class="local-auth">
 <div class="section-header"><h2>Connect Audiobookshelf</h2><button id="local-signout" type="button" class="secondary" hidden disabled>Sign out</button></div>
 <p id="local-auth-status" role="status">Checking connection…</p>
@@ -45,15 +43,33 @@
 <p id="local-auth-error" role="alert"></p>
 <p id="local-remember-status" role="status"></p>
 </section>
+<details id="production-editor" class="workbench-operation">
+<summary>Audiobook production</summary>
+<div id="narrator-panel" class="narrator-main narrator-workspace" role="region" aria-label="Audiobook production">
+{{narrator_editor}}
+</div>
+</details>
+<details id="transcription-details" class="workbench-operation">
+<summary>Transcription activity</summary>
+<div id="transcription-activity" role="region" aria-label="Transcription activity">
+{{transcriber_activity}}
+</div>
+</details>
+<section class="workbench-library" id="unified-library" aria-labelledby="library-heading">
+<div class="section-header"><h2 id="library-heading">Library</h2><div class="actions"><button id="new-ebook" type="button">Import EPUB</button><button id="refresh" class="secondary">Refresh library</button></div></div>
+<label class="search"><span>Find a book</span><input id="search" type="search" placeholder="Search title or author"></label>
+<p id="unified-catalog-status" role="status" class="muted">Connect Audiobookshelf to load your library. Local projects remain available.</p>
+<div id="books" aria-live="polite"></div>
+<div id="library-books" aria-live="polite"></div>
+<p id="library-status" role="status" class="muted">Loading local projects…</p>
+<p id="unified-empty" class="muted" hidden>No books match your search.</p>
+<div id="transcriber-panel" role="region" aria-label="Transcription">
 <div id="local-transcriber-content" hidden>
-{{transcriber_panel}}
+{{transcriber_actions}}
 </div>
 </div>
-<div id="narrator-panel" class="narrator-main narrator-workspace" role="region" aria-labelledby="narrator-mode"{{narrator_hidden}}>
-<div class="section-header workbench-view-heading"><h2>Text to audio</h2></div>
-<p class="workbench-view-description">Turn an EPUB into a chaptered audiobook, privately on this computer.</p>
-{{narrator_panel}}
-</div>
+{{narrator_actions}}
+</section>
 </main>
 </body>
 </html>

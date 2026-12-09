@@ -6,6 +6,7 @@ let localAuth = null;
 let authBusy = false;
 let authEpoch = 0;
 let catalogLoading = false;
+let catalogRefreshQueued = false;
 let catalogReady = false;
 let bookIndex = new Map();
 let selected = new Set();
@@ -143,6 +144,10 @@ function updateActions() {
     $("count").textContent = selected.size + " selected";
     $("start").disabled = hosted || localAuth?.state !== "connected" || authBusy || running || companionBusy || !selected.size || selected.size > 32;
     $("include-ebook").disabled = running;
+    if (!hosted) {
+        for (const button of $("books").querySelectorAll(".select-transcription"))
+            button.disabled = running || authBusy || companionBusy || localAuth?.state !== "connected";
+    }
 }
 
 function clearCompanions() {
@@ -154,9 +159,13 @@ function clearCompanions() {
     $("companion-diagnostics").open = false;
 }
 
+function signalCatalog(name) {
+    if (!hosted) document.dispatchEvent(new Event(name));
+}
+
 function renderBooks() {
     const query = $("search").value.toLowerCase();
-    const rows = books.filter(book => (book.title + " " + book.author).toLowerCase().includes(query));
+    const rows = hosted ? books.filter(book => (book.title + " " + book.author).toLowerCase().includes(query)) : books;
     const fragment = document.createDocumentFragment();
     renderedHints = new Map();
     renderedCovers = new Map();
@@ -197,19 +206,50 @@ function renderBooks() {
         updateHint(book.id);
         row.append(box, cover, meta);
         if (book.previously_imported) row.append(element("span", "Previously imported", "imported"));
-        fragment.append(row);
+        if (hosted) fragment.append(row);
+        else {
+            const card = element("article", undefined, "workbench-remote-book");
+            card.dataset.bookId = book.id;
+            card.dataset.searchText = (book.title + " " + book.author).toLowerCase();
+            const actions = element("div", undefined, "workbench-remote-actions");
+            const transcribe = element("button", "Transcribe", "secondary select-transcription");
+            transcribe.type = "button";
+            transcribe.title = "Select this audiobook for transcription and review the batch settings.";
+            transcribe.addEventListener("click", () => {
+                if (running || authBusy || localAuth?.state !== "connected" || companionBusy) return;
+                if (!selected.has(book.id)) {
+                    box.checked = true;
+                    box.dispatchEvent(new Event("change"));
+                }
+                $("execution-actions").scrollIntoView({block: "center"});
+                $("start").focus();
+            });
+            actions.append(transcribe);
+            card.append(row, actions);
+            fragment.append(card);
+        }
     }
+    signalCatalog("workbench:before-catalog");
     $("books").replaceChildren(fragment);
+    if (!hosted) {
+        $("unified-catalog-status").textContent = rows.length + (rows.length === 1 ? " audiobook" : " audiobooks") + " in Audiobookshelf";
+        signalCatalog("workbench:catalog-rendered");
+    }
     observeBooks(observed);
-    if (!rows.length) $("books").append(element("p", "No matching audiobooks."));
+    if (hosted && !rows.length) $("books").append(element("p", "No matching audiobooks."));
     updateActions();
 }
 
 async function refresh() {
-    if (catalogLoading || (!hosted && (authBusy || localAuth?.state !== "connected"))) return;
+    if (!hosted && (authBusy || localAuth?.state !== "connected")) return;
+    if (catalogLoading) {
+        if (!hosted) catalogRefreshQueued = true;
+        return;
+    }
     catalogLoading = true;
     const epoch = authEpoch;
     $("refresh").disabled = true;
+    if (!hosted) $("unified-catalog-status").textContent = "Refreshing Audiobookshelf library…";
     try {
         const result = await api("/api/books");
         if (epoch !== authEpoch) return;
@@ -225,11 +265,17 @@ async function refresh() {
         if (hosted) refreshJobs();
         $("error").textContent = "";
     } catch (error) {
-        if (epoch === authEpoch) $("error").textContent = error.message;
+        if (epoch === authEpoch) {
+            $("error").textContent = error.message;
+            if (!hosted) $("unified-catalog-status").textContent = "Audiobookshelf refresh failed: " + error.message;
+        }
     } finally {
         catalogLoading = false;
         $("refresh").disabled = false;
-        if (epoch !== authEpoch && localAuth?.state === "connected" && !$("transcriber-panel").hidden) refresh();
+        if (!hosted && localAuth?.state === "connected" && (catalogRefreshQueued || epoch !== authEpoch)) {
+            catalogRefreshQueued = false;
+            refresh();
+        }
     }
 }
 
@@ -238,6 +284,7 @@ async function status() {
         const data = await api("/api/status");
         const wasRunning = running;
         running = data.running;
+        if (!hosted && running && !wasRunning) $("transcription-details").open = true;
         if (!authBusy) showLocalAuth(data.auth);
         $("batch-state").textContent = running ? "Running" : "Idle";
         const activity = $("transcriber-activity");
@@ -296,7 +343,7 @@ async function status() {
     }
 }
 
-$("search").addEventListener("input", renderBooks);
+if (hosted) $("search").addEventListener("input", renderBooks);
 $("refresh").addEventListener("click", refresh);
 async function discoverSelected() {
     if (running || companionBusy || selected.size !== 1 || (!hosted && localAuth?.state !== "connected")) return;
@@ -559,6 +606,7 @@ async function refreshJobs(poll = false) {
 function resetCatalog() {
     ++authEpoch;
     catalogReady = false;
+    catalogRefreshQueued = false;
     books = [];
     bookIndex = new Map();
     selected.clear();
@@ -568,8 +616,12 @@ function resetCatalog() {
     visibleBooks.clear();
     renderedHints.clear();
     renderedCovers.clear();
+    signalCatalog("workbench:before-catalog");
     $("books").replaceChildren();
-    $("search").value = "";
+    if (!hosted) {
+        $("unified-catalog-status").textContent = "Connect Audiobookshelf to load your library. Local projects remain available.";
+        signalCatalog("workbench:catalog-rendered");
+    } else $("search").value = "";
     $("error").textContent = "";
     updateActions();
 }
@@ -703,8 +755,8 @@ if (hosted) {
 if (hosted) refresh();
 else {
     initLocalAuth();
-    $("transcriber-panel").addEventListener("workbench:activate", () => {
-        if (!catalogReady) refresh();
+    document.addEventListener("workbench:remote-indexed", event => {
+        if (localAuth?.state === "connected" && !bookIndex.has(event.detail)) refresh();
     });
     status();
 }

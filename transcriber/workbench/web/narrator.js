@@ -81,6 +81,20 @@ let legacyConfigured = false;
 let legacyAvailable = false;
 let apiDestinations = [];
 let destinationEpoch = 0;
+
+function signalProjects(name) {
+    if (typeof Event === "function" && typeof document.dispatchEvent === "function")
+        document.dispatchEvent(new Event(name));
+}
+
+function setReadableKeys(keys) {
+    document.documentElement.dataset.workbenchReadableKeys = JSON.stringify(keys);
+    signalProjects("workbench:scope-changed");
+}
+
+function projectActionRoot() {
+    return $("unified-library") || $("library-books");
+}
 let destinationDiscovery = "idle";
 let destinationFailure = "";
 
@@ -128,12 +142,13 @@ function renderDestinations() {
 async function refreshDestinations() {
     const epoch = ++destinationEpoch;
     apiDestinations = [];
+    setReadableKeys([]);
     const note = $("abs-destination-status");
     destinationFailure = "";
     if (indexAuthState !== "connected") {
         destinationDiscovery = "signed_out";
         renderDestinations();
-        note.textContent = "Sign in through Transcriber to discover Audiobookshelf libraries.";
+        note.textContent = "Connect Audiobookshelf above to discover libraries.";
         controls();
         await refreshLibrary();
         return;
@@ -146,6 +161,7 @@ async function refreshDestinations() {
         const data = await api("destinations");
         if (epoch !== destinationEpoch) return;
         apiDestinations = Array.isArray(data.destinations) ? data.destinations : [];
+        setReadableKeys(Array.isArray(data.readable_keys) ? data.readable_keys : []);
         destinationDiscovery = apiDestinations.length ? "ready" : "empty";
         note.textContent = apiDestinations.length ?
             "Choose an authorized private library. Delivery uses your current login." :
@@ -166,7 +182,7 @@ function destinationNotice() {
     if (destinationDiscovery === "error") return "Library discovery failed: " + destinationFailure;
     if (destinationDiscovery === "empty") return "No eligible book folders found. Check upload permission and library access.";
     if (indexAuthState === "connected") return "Select a private audiobook library in Audiobookshelf destination.";
-    return "Sign in through Transcriber to connect Audiobookshelf.";
+    return "Connect Audiobookshelf above.";
 }
 
 function canDeliverBook(book) {
@@ -324,15 +340,16 @@ function controls() {
         (cleanupReview.kind === "release" && indexAuthState !== "connected");
     $("cleanup-cancel").disabled = cleanupBusy;
     $("cleanup-recover").disabled = storageBusy || !cleanupPending;
-    for (const button of $("library-books").querySelectorAll(".delete-project")) button.disabled = busy || indexChecking;
-    for (const button of $("library-books").querySelectorAll(".release-audio")) button.disabled = busy || indexChecking || indexAuthState !== "connected";
+    for (const button of projectActionRoot().querySelectorAll(".delete-project")) button.disabled = busy || indexChecking;
+    for (const button of projectActionRoot().querySelectorAll(".release-audio")) button.disabled = busy || indexChecking || indexAuthState !== "connected";
     $("delivery-confirm").disabled = busy || !canDeliverBook(deliveryBook) || !$("delivery-approval").checked;
     $("abs-destination").disabled = busy;
     $("abs-destination-refresh").disabled = busy;
     $("delivery-cancel").disabled = delivering;
-    for (const button of $("library-books").querySelectorAll(".deliver-book")) button.disabled = busy || indexChecking;
-    for (const button of $("library-books").querySelectorAll(".check-index")) button.disabled = busy || indexChecking;
+    for (const button of projectActionRoot().querySelectorAll(".deliver-book")) button.disabled = busy || indexChecking;
+    for (const button of projectActionRoot().querySelectorAll(".check-index")) button.disabled = busy || indexChecking;
     $("ebook").disabled = busy;
+    if ($("new-ebook")) $("new-ebook").disabled = busy;
     $("prepare").disabled = busy || !$("ebook").files.length;
     $("sections").disabled = busy;
     $("budget").disabled = busy;
@@ -342,7 +359,7 @@ function controls() {
     const selectable = current ? current.sections.filter(r => r.eligible) : [];
     const chosen = bookSelection.filter(i => selectable.some(r => r.index === i));
     $("book-all").disabled = busy || !selectable.length;
-    for (const button of $("library-books").querySelectorAll(".restore-project")) button.disabled = busy;
+    for (const button of projectActionRoot().querySelectorAll(".restore-project")) button.disabled = busy;
     $("book-none").disabled = busy || !chosen.length;
     $("book-reviewed").disabled = busy || !chosen.length;
     $("book-license").disabled = busy || !chosen.length;
@@ -415,6 +432,7 @@ function controls() {
 function showSource(source, force = false) {
     if (!force && source?.manifest_sha256 === current?.manifest_sha256) return;
     current = source;
+    if (source && $("production-editor")) $("production-editor").open = true;
     ++sectionVersion;
     sectionReady = false;
     bookSelection = source ? source.sections.filter(r => r.eligible).map(r => r.index) : [];
@@ -517,7 +535,7 @@ function deliveryLabel(state) {
         transferred: "Transferred to Audiobookshelf",
         uncertain: "Upload result uncertain · check Audiobookshelf before retrying",
         audio_only: "Existing audiobook already transferred · EPUB not copied",
-        failed: "Delivery failed · local audiobook retained; retry from Narration Projects",
+        failed: "Delivery failed · local audiobook retained; retry from Library",
         destination_changed: "Private destination changed · previous delivery not retried",
         invalid: "Delivery record unavailable · inspect local workspace"})[state] || "";
 }
@@ -803,7 +821,7 @@ const indexLabels = {
     conflict: "Index identity conflict · inspect Audiobookshelf",
     configuration_mismatch: "Configured library folder does not match",
     not_configured: "Configure the Audiobookshelf library ID and container path",
-    sign_in: "Sign in to Audiobookshelf in Transcriber first",
+    sign_in: "Connect Audiobookshelf above first",
     unavailable: "Audiobookshelf unavailable or library access denied",
     inconclusive: "Index check inconclusive · retry",
     busy: "Workbench busy · retry"
@@ -832,6 +850,8 @@ async function checkBookIndex(entry) {
         if (["indexed", "indexed_audio_only"].includes(result.state) && result.url) {
             link.href = result.url;
             link.hidden = false;
+            if (typeof CustomEvent === "function" && typeof document.dispatchEvent === "function" && result.item_id)
+                document.dispatchEvent(new CustomEvent("workbench:remote-indexed", {detail: result.item_id}));
         }
         if (book.api_delivery && ["indexed", "not_indexed", "incomplete", "conflict", "inconclusive"].includes(result.state))
             await refreshLibrary();
@@ -1052,6 +1072,14 @@ async function refreshLibrary() {
             const children = result.groups.map(group => {
                 const card = document.createElement("article");
                 card.className = "narrator-project-card";
+                card.dataset.searchText = (group.title + " " + group.author).toLowerCase();
+                card.dataset.publications = JSON.stringify(group.versions.flatMap(version =>
+                    version.books.filter(book => book.api_delivery?.state === "indexed" &&
+                        book.api_delivery.observation?.state === "indexed" &&
+                        book.api_delivery.observation.item_id).map(book => ({
+                            key: book.api_delivery.key,
+                            item: book.api_delivery.observation.item_id
+                        }))));
                 const title = document.createElement("h3");
                 title.textContent = group.title || "Untitled";
                 const author = document.createElement("p");
@@ -1080,9 +1108,11 @@ async function refreshLibrary() {
                 }
                 return card;
             });
+            signalProjects("workbench:before-projects");
             $("library-books").replaceChildren(...children);
             indexRows = nextRows;
             libraryKey = key;
+            signalProjects("workbench:projects-rendered");
         }
         $("library-status").textContent = (result.groups.length ?
             result.groups.length + (result.groups.length === 1 ? " book" : " books") +
@@ -1223,6 +1253,8 @@ async function uploadEbook() {
     error("");
     controls();
     $("book").textContent = "Extracting ebook…";
+    if ($("production-editor")) $("production-editor").open = true;
+    $("book-title").scrollIntoView({block: "start"});
     $("state").textContent = "Extracting EPUB";
     try {
         showSource(await api("upload", {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file}));
@@ -1275,7 +1307,7 @@ async function submitBook(recoverOnly) {
         return;
     }
     if (selectionAlreadyMastered()) {
-        error("This selection already has a mastered audiobook. Continue from Narration Projects.");
+        error("This selection already has a mastered audiobook. Continue from the Library.");
         return;
     }
     const finish = matchingChapterRecovery();
@@ -1364,11 +1396,9 @@ $("generate").addEventListener("click", async () => {
     }
 });
 refresh();
-const narratorPanel = $("narrator-panel");
 function loadCollections() {
     refreshDestinations();
     refreshLibrary();
 }
-if (narratorPanel?.hidden) narratorPanel.addEventListener("workbench:activate", loadCollections, {once: true});
-else loadCollections();
+loadCollections();
 setInterval(refresh, 1500);

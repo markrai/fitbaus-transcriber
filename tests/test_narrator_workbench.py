@@ -231,7 +231,7 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 run_command([sys.executable, "-c", code], reject)
             self.assertEqual(path.read_text(), "finished")
 
-    def test_native_assets_include_both_workspaces(self):
+    def test_native_assets_include_unified_library(self):
         class Document(HTMLParser):
             def __init__(self):
                 super().__init__()
@@ -249,8 +249,8 @@ class NarratorWorkbenchTests(unittest.TestCase):
 
         assets = load_static_assets()
         self.assertIn("/workbench.js", assets)
-        for route, active, inactive in (("/", "transcriber", "narrator"),
-                                        ("/narrator", "narrator", "transcriber")):
+        self.assertEqual(assets["/"][1], assets["/narrator"][1])
+        for route in ("/", "/narrator"):
             with self.subTest(route=route):
                 parser = Document()
                 parser.feed(assets[route][1].decode("utf-8"))
@@ -286,15 +286,19 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 self.assertIn("disabled", parser.ids["cleanup-confirm"])
                 self.assertIn("cleanup-cancel", parser.ids)
                 self.assertIn("cleanup-recover", parser.ids)
-                self.assertIn(b"Narration Projects", assets[route][1])
+                self.assertIn(b'<h2 id="library-heading">Library</h2>', assets[route][1])
+                for id_ in ("unified-library", "unified-catalog-status", "unified-empty", "new-ebook",
+                            "production-editor", "transcription-details", "local-auth", "search", "refresh"):
+                    self.assertIn(id_, parser.ids)
+                self.assertNotIn("transcriber-mode", parser.ids)
+                self.assertNotIn("narrator-mode", parser.ids)
+                self.assertNotIn(b"Workbench modes", assets[route][1])
                 self.assertNotIn("saved-projects", parser.ids)
                 self.assertNotIn("projects-list", parser.ids)
                 self.assertNotIn(b"My Audiobooks", assets[route][1])
-                self.assertNotIn("hidden", parser.ids[active + "-panel"])
-                self.assertIn("hidden", parser.ids[inactive + "-panel"])
-                self.assertEqual(parser.ids[active + "-mode"]["aria-current"], "page")
-                self.assertNotIn("aria-current", parser.ids[inactive + "-mode"])
-                self.assertEqual(parser.ids["narrator-mode"]["href"], "/narrator")
+                self.assertNotIn("hidden", parser.ids["transcriber-panel"])
+                self.assertNotIn("hidden", parser.ids["narrator-panel"])
+                self.assertIn("hidden", parser.ids["local-transcriber-content"])
                 for src in ("/app.js", "/narrator.js"):
                     self.assertIn({"type": "module", "src": src}, parser.scripts)
                 self.assertIn({"defer": None, "src": "/workbench.js"}, parser.scripts)
