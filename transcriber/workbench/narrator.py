@@ -1149,7 +1149,7 @@ class NarratorWorkbench:
         if pending:
             raise NarratorUIError("Recover interrupted storage cleanup before continuing.", 409)
 
-    def storage_cleanup(self, request):
+    def storage_cleanup(self, request, *, library=None):
         if not isinstance(request, dict):
             raise NarratorUIError("Invalid storage request.", 400)
         action = request.get("action")
@@ -1157,7 +1157,7 @@ class NarratorWorkbench:
         if action == "delete":
             keys |= {"token", "confirm"}
         if (action not in ("review", "delete", "recover") or set(request) != keys
-                or (action != "recover" and (request["kind"] not in ("version", "source", "output")
+                or (action != "recover" and (request["kind"] not in ("version", "source", "output", "release")
                                              or not is_digest(request["identity"])))
                 or (action == "delete" and (request["confirm"] is not True or not is_digest(request["token"])))):
             raise NarratorUIError("Explicit deletion scope and confirmation are required.", 400)
@@ -1170,11 +1170,17 @@ class NarratorWorkbench:
                 config = read_config()
                 try:
                     if action == "review":
-                        result = cleanup.deletion_plan(config, request["kind"], request["identity"])
+                        result = (cleanup.release_plan(config, request["identity"])
+                                  if request["kind"] == "release" else
+                                  cleanup.deletion_plan(config, request["kind"], request["identity"]))
                     else:
                         reservation = gpu_ownership.acquire("narrator") if os.name == "nt" else None
                         try:
-                            if action == "delete":
+                            if action == "delete" and request["kind"] == "release":
+                                if library is None:
+                                    raise NarratorUIError("Sign in to Audiobookshelf to verify the remote files before release.", 409)
+                                result = cleanup.release_local(config, library, request["identity"], request["token"])
+                            elif action == "delete":
                                 result = cleanup.execute_deletion(config, request["kind"], request["identity"], request["token"])
                             else:
                                 cleanup.recover_cleanup(config)
@@ -1182,6 +1188,8 @@ class NarratorWorkbench:
                         finally:
                             if reservation is not None:
                                 gpu_ownership.release(*reservation)
+                except SourceError:
+                    raise NarratorUIError("Audiobookshelf verification unavailable; local files retained.", 409) from None
                 except gpu_ownership.GpuOwnershipError as error:
                     raise NarratorUIError(str(error), 409) from None
                 except SynthesisError as error:

@@ -131,8 +131,12 @@ def checkpoint_inventory(config, projects):
 def output_stage(book):
     if book.get("delivery") in ("invalid", "destination_changed"):
         return "needs_attention"
-    if (book.get("api_delivery") or {}).get("state") == "indexed":
-        return "indexed"
+    api = book.get("api_delivery") or {}
+    observed = (api.get("observation") or {}).get("state")
+    if observed in ("not_indexed", "incomplete", "conflict", "inconclusive") and api.get("state") == "indexed":
+        return "needs_attention"
+    if api.get("state") == "indexed":
+        return "remote_only" if book.get("local_audio") is False else "indexed"
     delivery = book.get("delivery")
     if delivery in ("transferred", "audio_only"):
         return "index_pending"
@@ -175,7 +179,7 @@ def annotate_collection(config, groups, projects, active=None):
                 stage = active["stage"]
             elif stages:
                 stage = next(name for name in ("needs_attention", "reconcile", "delivery_pending",
-                                               "index_pending", "indexed", "mastered") if name in stages)
+                                               "index_pending", "remote_only", "indexed", "mastered") if name in stages)
             elif inventory_error:
                 stage = "needs_attention"
             elif project:

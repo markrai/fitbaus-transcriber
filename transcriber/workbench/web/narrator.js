@@ -170,7 +170,7 @@ function destinationNotice() {
 }
 
 function canDeliverBook(book) {
-    if (!book || !deliveryAvailable) return false;
+    if (!book || book.local_audio === false || !deliveryAvailable) return false;
     const key = apiDestination();
     if (["invalid", "destination_changed"].includes(book.delivery)) return false;
     if (book.api_delivery) return Boolean(key && key === book.api_delivery.key);
@@ -232,7 +232,12 @@ async function reviewCleanup(kind, identity, label) {
     try {
         const result = await storageRequest({action: "review", kind, identity});
         cleanupReview = result;
-        $("cleanup-detail").textContent = storageSize(result.bytes) + " of local files · " +
+        $("cleanup-confirm").textContent = kind === "release" ? "Verify remote files and release local audio" : "Delete reviewed local files";
+        $("cleanup-detail").textContent = kind === "release" ?
+            storageSize(result.bytes) + " of local audio and " + result.job_count + " checkpoint jobs. " +
+            "Audiobookshelf will be checked again before removing these local files. Your source EPUB, project, and publication records stay here. " +
+            "Audiobookshelf is not modified. Local playback and download will no longer be available." :
+            storageSize(result.bytes) + " of local files · " +
             result.project_count + " saved plans · " + result.job_count + " checkpoint jobs · " +
             result.output_count + " mastered audiobooks. This permanently removes the reviewed local files. " +
             "Audiobookshelf is not modified. The editor will close; other saved versions remain available.";
@@ -262,7 +267,8 @@ async function commitCleanup(recoverOnly = false) {
     ++requestVersion;
     stopLocalPlayback();
     controls();
-    $("cleanup-status").textContent = recoverOnly ? "Recovering local storage…" : "Removing reviewed local files…";
+    $("cleanup-status").textContent = recoverOnly ? "Recovering local storage…" :
+        review.kind === "release" ? "Verifying remote M4B and EPUB before releasing local audio…" : "Removing reviewed local files…";
     try {
         const result = await storageRequest(recoverOnly ? {action: "recover"} :
             {action: "delete", kind: review.kind, identity: review.identity, token: review.token, confirm: true});
@@ -271,8 +277,10 @@ async function commitCleanup(recoverOnly = false) {
         showSource(null, true);
         showBook(null);
         $("cleanup-status").textContent = cleanupPending ?
-            "Removed from collection; disk cleanup still pending. Choose Recover cleanup." :
-            recoverOnly ? "Storage cleanup recovered." : "Local files deleted (" + storageSize(result.bytes) + ").";
+            "Local storage cleanup pending. Choose Recover cleanup." :
+            recoverOnly ? "Storage cleanup recovered." : review.kind === "release" ?
+                "Local audio released (" + storageSize(result.bytes) + "). Publication history retained." :
+                "Local files deleted (" + storageSize(result.bytes) + ").";
     } catch (failure) {
         closeCleanup();
         $("cleanup-status").textContent = failure.message;
@@ -312,10 +320,12 @@ function statusError(message) {
 function controls() {
     const busy = working || uploading || delivering || cleanupBusy || cleanupPending || Boolean(cleanupReview);
     const storageBusy = working || uploading || delivering || indexChecking || cleanupBusy;
-    $("cleanup-confirm").disabled = storageBusy || cleanupPending || !cleanupReview;
+    $("cleanup-confirm").disabled = storageBusy || cleanupPending || !cleanupReview ||
+        (cleanupReview.kind === "release" && indexAuthState !== "connected");
     $("cleanup-cancel").disabled = cleanupBusy;
     $("cleanup-recover").disabled = storageBusy || !cleanupPending;
     for (const button of $("library-books").querySelectorAll(".delete-project")) button.disabled = busy || indexChecking;
+    for (const button of $("library-books").querySelectorAll(".release-audio")) button.disabled = busy || indexChecking || indexAuthState !== "connected";
     $("delivery-confirm").disabled = busy || !canDeliverBook(deliveryBook) || !$("delivery-approval").checked;
     $("abs-destination").disabled = busy;
     $("abs-destination-refresh").disabled = busy;
@@ -888,10 +898,13 @@ async function refreshLibrary() {
                 details.textContent = formatTime(book.seconds) + " · " + book.chapters + " chapters · M4B" +
                     (book.mastering?.output_lufs != null ? " · " + book.mastering.output_lufs.toFixed(1) + " LUFS" : "");
                 info.append(details);
+                const observation = book.api_delivery?.observation;
                 const delivery = book.delivery === "local" ?
                     "Mastered · delivery not recorded" :
                     book.api_delivery?.state === "indexed" ?
-                        "Previously verified in Audiobookshelf" : deliveryLabel(book.delivery);
+                        (observation && observation.state !== "indexed" ?
+                            "Previously published · last check: " + (indexLabels[observation.state] || "unconfirmed") :
+                            "Previously verified in Audiobookshelf") : deliveryLabel(book.delivery);
                 if (delivery) {
                     const note = document.createElement("small");
                     note.textContent = delivery;
@@ -916,7 +929,22 @@ async function refreshLibrary() {
                 download.textContent = "Download";
                 download.href = "/api/narrator/audiobook/" + book.job_id;
                 download.download = libraryFilename(book);
-                row.append(info, play, download);
+                row.append(info);
+                if (book.local_audio !== false) {
+                    row.append(play, download);
+                } else {
+                    const released = document.createElement("small");
+                    released.textContent = "Local audio released · use Audiobookshelf to listen";
+                    info.append(released);
+                }
+                if (book.local_audio !== false && ["transferred", "indexed"].includes(book.api_delivery?.state)) {
+                    const release = document.createElement("button");
+                    release.className = "secondary release-audio";
+                    release.textContent = "Release local audio";
+                    release.title = "Verify the remote audiobook and EPUB before removing local audio and its unshared checkpoints.";
+                    release.addEventListener("click", () => reviewCleanup("release", book.job_id, book.title));
+                    row.append(release);
+                }
                 if (canDeliverBook(book) && !["transferred", "audio_only", "uncertain"].includes(book.delivery)) {
                     const send = document.createElement("button");
                     send.className = "secondary deliver-book";
@@ -981,7 +1009,7 @@ async function refreshLibrary() {
                 const stages = {prepared: "Ready to narrate", narration_saved: "Narration saved · verify to resume",
                     mastering_ready: "All segment files saved · verify to master", recovery_ready: "Completed-chapter recovery saved",
                     mastered: "Mastered · local audio ready", delivery_pending: "Mastered · delivery pending",
-                    index_pending: "Transferred · indexing not confirmed", indexed: "Previously verified in Audiobookshelf",
+                    index_pending: "Transferred · indexing not confirmed", indexed: "Previously verified in Audiobookshelf", remote_only: "Published · local audio released",
                     reconcile: "Upload result uncertain · check before retry", needs_attention: "Saved production needs attention",
                     checking: "Checking saved audio", running: "Narrating", pausing: "Pausing", paused: "Paused", cancelling: "Stopping",
                     assembling: "Mastering", delivering: "Delivering"};
