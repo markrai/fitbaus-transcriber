@@ -3,7 +3,7 @@
 <div class="section-header"><h2>Audiobookshelf destination</h2><button id="abs-destination-refresh" class="secondary" type="button">Refresh libraries</button></div>
 <label for="abs-destination">Private audiobook library</label>
 <select id="abs-destination"><option value="">Choose a private audiobook library</option></select>
-<p id="abs-destination-status" role="status" class="muted">Sign in through Transcriber to discover libraries.</p>
+<p id="abs-destination-status" role="status" class="muted">Connect Audiobookshelf above to discover libraries.</p>
 </section>
 <section id="book-output" hidden class="narrator-job">
 <div class="section-header"><h2 id="book-job-title">Creating audiobook</h2><span id="state" role="status">Idle</span></div>
@@ -60,7 +60,7 @@
 <button id="book-use-completed" class="secondary" type="button" aria-describedby="book-completed-note book-skip-help" title="Select every fully narrated chapter and deselect unfinished chapters. Review the selection, then create the M4B from saved audio. No audio is deleted and clicking this button does not start a job.">Skip unfinished chapters</button>
 <p id="book-skip-help" class="muted">Changes the chapter selection only. You can review it before creating the M4B. Saved audio is kept.</p>
 </div>
-<p id="book-mastered-note" class="muted" hidden>This selection is already mastered. Listen, download or continue delivery in <a class="review-link" href="#library">Narration Projects</a>. Change the selected chapters only if you want a different version.</p>
+<p id="book-mastered-note" class="muted" hidden>This selection is already mastered. Listen, download or continue delivery in <a class="review-link" href="#unified-library">Library</a>. Change the selected chapters only if you want a different version.</p>
 <button id="book-create" aria-describedby="book-create-help" disabled>Create audiobook</button>
 <p id="book-create-help" class="muted">Narrates the selected chapters in reading order, reusing matching saved audio.</p>
 <button id="book-finish" aria-describedby="book-finish-help" title="Assemble the selected completed chapters into a chaptered M4B from verified saved audio. Unselected chapters are omitted. No new narration or GPU synthesis is needed." hidden disabled>Create M4B from saved audio</button>
