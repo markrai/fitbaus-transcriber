@@ -136,7 +136,7 @@ class LocalAuthTests(unittest.TestCase):
                         patch("transcriber.workbench.server.TranscriberServer") as destination, \
                         patch("transcriber.workbench.server.LocalLibrary.login") as login:
                     destination.return_value.configuration.return_value = {"source_id": "home", "profile": "fixture:auto"}
-                    library = LocalLibrary("http://example.test", "home", "fixture-token")
+                    library = LocalLibrary("http://example.test", "local", "fixture-token")
                     login.return_value = library
                     with patch.object(library.source, "check_access"), patch.object(library, "books", return_value=[]):
                         self.assertEqual(request("/api/status")[1]["auth"]["state"], "signed_out")
@@ -151,8 +151,12 @@ class LocalAuthTests(unittest.TestCase):
                         login.assert_not_called()
 
                         self.assertEqual(request("/api/auth/login", credentials())[0], 200)
-                        login.assert_called_once_with("http://example.test", "home", "reader", "fixture-password")
-                        self.assertEqual(request("/api/status")[1]["auth"]["state"], "connected")
+                        login.assert_called_once_with("http://example.test", "local", "reader", "fixture-password")
+                        auth = request("/api/status")[1]["auth"]
+                        self.assertEqual(auth["state"], "connected")
+                        self.assertTrue(auth["transcription_ready"])
+                        self.assertIsNone(auth["transcription_error"])
+                        self.assertEqual(library.source.config.source_id, "home")
                         self.assertEqual(request("/api/books"), (200, []))
                         narrator = local.narrator
                         with local.transcriber():
