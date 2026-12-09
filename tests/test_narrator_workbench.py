@@ -232,7 +232,7 @@ class NarratorWorkbenchTests(unittest.TestCase):
             with self.subTest(route=route):
                 parser = Document()
                 parser.feed(assets[route][1].decode("utf-8"))
-                for id_ in ("books", "start", "ebook", "book-create", "book-recovery", "book-recovery-progress", "book-use-completed", "book-finish", "error", "narrator-error",
+                for id_ in ("books", "start", "ebook", "book-create", "book-recovery", "book-recovery-progress", "book-use-completed", "book-finish", "book-progress-note", "book-mastering-stages", "error", "narrator-error",
                             "transcriber-panel", "narrator-panel"):
                     self.assertIn(id_, parser.ids)
                 for button_id, description_ids in (

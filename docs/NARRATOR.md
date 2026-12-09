@@ -253,3 +253,7 @@ After a newly completed automatic delivery, the open native Workbench checks the
 ### Deployment preflight
 
 See [Deploy Narrator to a private Audiobookshelf library](deployment/NARRATOR-ABS.md) for the operator runbook. Run `heavy.bat --check-delivery` before the first actual delivery. The command tests a disposable staging/promotion cycle without launching the application, contacting the publication server, or loading the GPU model. `LOCAL_PREFLIGHT_PASS` is not a claim of remote indexing or physical playback qualification.
+
+### Live mastering progress
+
+Narration completion is distinct from audiobook readiness. The local Workbench shows recovery of saved audio, then five mastering stages: checkpoint verification and chapter assembly (measured segment counts), loudness analysis, gain/encoding, and verification/finalization (FFmpeg's processed audio timestamps relative to the assembled duration). FFmpeg stage progress is capped below completion until the process exits; final sealing and delivery use indeterminate progress rather than a guessed percentage. A true-peak correction re-enters encoding with attempt 2 shown explicitly. The same FFmpeg audio parameters, timeout, output validation, checkpoint identities and cleanup rules apply; progress is transient and does not change the sealed audiobook schema or require GPU inference.

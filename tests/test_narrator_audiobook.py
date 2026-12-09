@@ -8,7 +8,7 @@ import unittest
 import wave
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from transcriber.narrator_source import manifest, section
 from transcriber.narrator_synthesis import canonical, seal, sha
@@ -174,7 +174,14 @@ class AssemblyTests(unittest.TestCase):
             out = root / "book.m4b"
             wav.write_bytes(raw)
             meta.write_bytes(ffmetadata("Title", "Author", chapters))
-            result = master_m4b(shutil.which("ffmpeg"), wav, meta, None, "Title", "Author", out)
+            events = []
+            result = master_m4b(shutil.which("ffmpeg"), wav, meta, None, "Title", "Author", out,
+                                progress=events.append, seconds=3.0)
+            self.assertEqual(list(dict.fromkeys(event["stage"] for event in events)),
+                             ["analyze_loudness", "encode_m4b", "verify_output"])
+            self.assertTrue(any(event["completed"] > 0 for event in events))
+            self.assertTrue(all(0 <= event["completed"] < 100 and event["total"] == 100
+                                for event in events))
             self.assertTrue(valid_mastering(result))
             self.assertGreater(result["gain_db"], 0)
             self.assertAlmostEqual(result["output_lufs"], -19.0, delta=0.8)
@@ -182,6 +189,31 @@ class AssemblyTests(unittest.TestCase):
             self.assertEqual(wav.read_bytes(), raw)
             self.assertEqual(measure_loudness(shutil.which("ffmpeg"), out),
                              (result["output_lufs"], result["output_true_peak_dbtp"]))
+
+    def test_checkpoint_assembly_reports_both_measured_passes(self):
+        segments = [{"index": 0, "section_index": 0}, {"index": 1, "section_index": 1}]
+        raw = wav_bytes(tone(2400))
+        events = []
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "program.wav"
+            assemble_checkpoint_program(segments, lambda index: raw, destination, {}, progress=events.append)
+            self.assertTrue(destination.is_file())
+        self.assertEqual([(event["stage"], event["completed"], event["total"]) for event in events],
+                         [(stage, count, 2) for stage in ("verify_checkpoints", "assemble_chapters")
+                          for count in range(3)])
+
+    def test_mastering_retry_reports_a_new_attempt_without_claiming_completion(self):
+        events = []
+        with patch("transcriber.workbench.audiobook.measure_loudness",
+                   side_effect=[(-25.0, -8.0), (-19.0, -2.0), (-20.5, -4.0)]), \
+                patch("transcriber.workbench.audiobook.mux_m4b") as mux:
+            result = master_m4b("ffmpeg", None, None, None, "T", "A", None,
+                                progress=events.append, seconds=10)
+        self.assertEqual([(event["stage"], event["attempt"]) for event in events],
+                         [("analyze_loudness", 1), ("encode_m4b", 1), ("verify_output", 1),
+                          ("encode_m4b", 2), ("verify_output", 2)])
+        self.assertEqual(mux.call_count, 2)
+        self.assertTrue(valid_mastering(result))
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required for mux test")
     def test_mux_m4b_with_chapters(self):
@@ -285,7 +317,7 @@ class AudiobookWorkerTests(unittest.TestCase):
                         self.assertEqual(app.book["state"], "failed")
                     else:
                         assemble.assert_called_once_with({"work_dir": "w"}, app.source, app.book["plan"],
-                                                         report, app.epub_raw)
+                                                         report, app.epub_raw, progress=ANY)
                         deliver.assert_called_once_with({"work_dir": "w"}, "a" * 64, "b" * 64,
                                                         "c" * 64, "d" * 64)
                         self.assertEqual(app.book["state"], "ready")
@@ -493,12 +525,12 @@ class AudiobookWorkerTests(unittest.TestCase):
         result = {"job_id": "a" * 64, "completed_segments": plan["segment_count"]}
         seen = []
 
-        def fake_master(ffmpeg, wav, meta, cover, title, author, out):
+        def fake_master(ffmpeg, wav, meta, cover, title, author, out, *, progress=None, seconds=None):
             seen.append(wav.stat().st_size)
             out.write_bytes(b"m4b")
             return {"gain_db": 0.0}
 
-        def failing_master(ffmpeg, wav, meta, cover, title, author, out):
+        def failing_master(ffmpeg, wav, meta, cover, title, author, out, *, progress=None, seconds=None):
             self.assertTrue(wav.is_file())
             raise narrator.SynthesisError("Mastered audiobook exceeded the true-peak ceiling")
 

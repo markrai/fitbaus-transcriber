@@ -251,6 +251,78 @@ function deliveryLabel(state) {
         invalid: "Delivery record unavailable · inspect local workspace"})[state] || "";
 }
 
+const masteringStages = [
+    ["verify_checkpoints", "Verifying saved audio"],
+    ["assemble_chapters", "Assembling chapters"],
+    ["analyze_loudness", "Analyzing loudness"],
+    ["encode_m4b", "Normalizing volume and encoding M4B"],
+    ["verify_output", "Verifying finished audio"]
+];
+
+function showBookProgress(book) {
+    const bar = $("book-progress");
+    const note = $("book-progress-note");
+    const stages = $("book-mastering-stages");
+    const percent = $("book-percent");
+    const event = book.mastering_progress;
+    const deliveringBook = book.delivery === "transferring";
+    const mastering = book.state === "assembling" || (book.state === "failed" && event);
+    note.hidden = true;
+    stages.hidden = true;
+    bar.setAttribute("aria-label", "Narration progress");
+    bar.max = book.segment_count;
+    bar.value = book.completed_segments;
+    percent.textContent = Math.floor(100 * book.completed_segments / book.segment_count) + "%";
+    if (deliveringBook) {
+        percent.textContent = "Delivery";
+        bar.removeAttribute("value");
+        bar.setAttribute("aria-label", "Audiobookshelf delivery in progress");
+        note.textContent = "Narration and mastering complete · transferring files";
+        note.hidden = false;
+        return;
+    }
+    if (!mastering) {
+        if (book.state === "ready") {
+            percent.textContent = "100%";
+            bar.setAttribute("aria-label", "Audiobook complete");
+        }
+        return;
+    }
+    const stage = event?.stage;
+    const stageIndex = stage === "finalize" ? masteringStages.length - 1 :
+        masteringStages.findIndex(item => item[0] === stage);
+    const label = stage === "recover_audio" ? "Recovering saved audio" :
+        stage === "finalize" ? "Finalizing M4B and verifying file integrity" :
+        stageIndex >= 0 ? masteringStages[stageIndex][1] : "Preparing mastering";
+    percent.textContent = book.state === "failed" ? "Failed" :
+        stageIndex >= 0 ? "Stage " + (stageIndex + 1) + " of 5" : "Preparing";
+    bar.setAttribute("aria-label", label);
+    bar.max = 100;
+    const measured = event && Number.isFinite(event.completed) && Number.isFinite(event.total) &&
+        event.total > 0 && event.completed >= 0 && event.completed <= event.total;
+    let detail = label;
+    if (event?.attempt === 2 && ["encode_m4b", "verify_output"].includes(stage)) detail += " · peak correction, attempt 2";
+    if (measured) {
+        const progress = Math.floor(100 * event.completed / event.total);
+        bar.value = progress;
+        detail += " · " + progress + "% of this stage";
+    } else {
+        bar.removeAttribute("value");
+    }
+    note.textContent = (book.completed_segments === book.segment_count ?
+        "Narration complete · " : "") + detail;
+    note.hidden = false;
+    if (stageIndex >= 0) {
+        stages.hidden = false;
+        Array.from(stages.children).forEach((row, index) => {
+            row.dataset.status = index < stageIndex ? "done" :
+                index === stageIndex ? (book.state === "failed" ? "failed" : "active") : "pending";
+            if (index === stageIndex) row.setAttribute("aria-current", "step");
+            else row.removeAttribute("aria-current");
+        });
+    }
+}
+
 function showBook(book) {
     if (!book) {
         activeBook = null;
@@ -263,12 +335,10 @@ function showBook(book) {
     }
     activeBook = book;
     $("book-output").hidden = false;
-    $("book-progress").max = book.segment_count;
-    $("book-progress").value = book.completed_segments;
+    showBookProgress(book);
     const stateText = {interrupted: "Saved progress · resume will recheck runtime identity", running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
     $("book-status").textContent = (book.delivery === "transferring" ? "Delivering audiobook" : stateText) + (book.error ? " · " + book.error : "");
     $("book-job-title").textContent = current?.title || "Audiobook";
-    $("book-percent").textContent = Math.floor(100 * book.completed_segments / book.segment_count) + "%";
     $("elapsed").textContent = formatTime(book.elapsed_s);
     $("audio-created").textContent = formatTime(book.audio_seconds);
     $("remaining").textContent = formatTime(book.eta_s);

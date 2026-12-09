@@ -16,6 +16,7 @@ from pathlib import Path
 import tempfile
 import struct
 import subprocess
+import time
 import wave
 import zipfile
 import xml.etree.ElementTree as XML
@@ -114,14 +115,21 @@ def file_digest(stream):
     return digest.hexdigest(), size
 
 
-def assemble_checkpoint_program(segments, load, destination, titles):
+def report_progress(progress, stage, completed=None, total=None, attempt=1):
+    if progress is not None:
+        progress({"stage": stage, "completed": completed, "total": total, "attempt": attempt})
+
+
+def assemble_checkpoint_program(segments, load, destination, titles, *, progress=None):
     peak, total_frames = 0, 0
-    for segment in segments:
+    report_progress(progress, "verify_checkpoints", 0, len(segments))
+    for position, segment in enumerate(segments, 1):
         frames = read_wav(load(segment["index"]))
         if not frames:
             raise SynthesisError("Empty checkpoint audio")
         peak = max(peak, max(abs(sample) for sample in frames))
         total_frames += len(frames)
+        report_progress(progress, "verify_checkpoints", position, len(segments))
     count = sum(a == 0 or segments[a - 1]["section_index"] != row["section_index"]
                 for a, row in enumerate(segments))
     pause_frames = int(CHAPTER_PAUSE_S * SAMPLE_RATE)
@@ -132,11 +140,12 @@ def assemble_checkpoint_program(segments, load, destination, titles):
     fd, name = tempfile.mkstemp(dir=destination.parent, suffix=".wav")
     os.close(fd)
     try:
+        report_progress(progress, "assemble_chapters", 0, len(segments))
         with wave.open(name, "wb") as audio:
             audio.setnchannels(1)
             audio.setsampwidth(2)
             audio.setframerate(SAMPLE_RATE)
-            for segment in segments:
+            for position, segment in enumerate(segments, 1):
                 index = segment["section_index"]
                 if prior != index:
                     if chapters:
@@ -151,6 +160,7 @@ def assemble_checkpoint_program(segments, load, destination, titles):
                     frames = [round(sample * gain) for sample in frames]
                 audio.writeframesraw(struct.pack("<%dh" % len(frames), *frames))
                 cursor += len(frames)
+                report_progress(progress, "assemble_chapters", position, len(segments))
             chapters[-1]["end_s"] = round(cursor / SAMPLE_RATE, 3)
         os.replace(name, destination)
     finally:
@@ -238,14 +248,71 @@ def sanitize_ascii(value, limit):
     return text.strip()[:limit] or "Untitled"
 
 
-def measure_loudness(ffmpeg, path):
+def run_ffmpeg(command, *, progress=None, seconds=None):
+    if progress is None:
+        return subprocess.run(command, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              timeout=FFMPEG_TIMEOUT_S, check=False)
+    if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
+        raise SynthesisError("Invalid mastering progress duration")
+    duration_us = max(1, round(seconds * 1_000_000))
+    last = 0
+    command = [command[0], "-progress", "pipe:1", "-stats_period", "0.5", *command[1:]]
+    with tempfile.TemporaryDirectory(prefix="fitbaus-master-progress-") as directory:
+        progress_path = Path(directory) / "progress.txt"
+        with progress_path.open("wb") as writer, progress_path.open("rb") as reader, \
+                tempfile.TemporaryFile() as errors:
+            with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=writer, stderr=errors) as process:
+                deadline = time.monotonic() + FFMPEG_TIMEOUT_S
+
+                def read_progress():
+                    nonlocal last
+                    while True:
+                        offset = reader.tell()
+                        line = reader.readline(1024)
+                        if not line:
+                            return
+                        if not line.endswith(b"\n"):
+                            if len(line) < 1024:
+                                reader.seek(offset)
+                                return
+                            continue
+                        if not line.startswith(b"out_time_us="):
+                            continue
+                        value = line.removeprefix(b"out_time_us=").strip()
+                        if not value.isdigit() or len(value) > 16:
+                            continue
+                        percent = min(99, int(value) * 100 // duration_us)
+                        if percent > last:
+                            last = percent
+                            progress(percent)
+
+                try:
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise subprocess.TimeoutExpired(command, FFMPEG_TIMEOUT_S)
+                        try:
+                            process.wait(timeout=min(0.25, remaining))
+                        except subprocess.TimeoutExpired:
+                            read_progress()
+                            continue
+                        read_progress()
+                        break
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+                errors.seek(0)
+                return subprocess.CompletedProcess(command, process.returncode, stderr=errors.read())
+
+
+def measure_loudness(ffmpeg, path, *, progress=None, seconds=None):
     command = [ffmpeg, "-nostdin", "-hide_banner", "-nostats", "-loglevel", "info",
                "-i", str(path), "-map", "0:a:0", "-vn", "-sn", "-dn",
                "-af", "loudnorm=I=-19:TP=-3:LRA=11:print_format=json", "-f", "null", "-"]
     try:
-        completed = subprocess.run(command, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                   timeout=FFMPEG_TIMEOUT_S, check=False)
+        completed = run_ffmpeg(command, progress=progress, seconds=seconds)
         if completed.returncode:
             raise SynthesisError("Audiobook loudness measurement failed")
         matches = re.findall(rb'\{\s*"input_i"\s*:[^{}]{1,4096}\}', completed.stderr)
@@ -271,7 +338,8 @@ def mastering_gain(integrated, peak):
     return round(min(desired, TRUE_PEAK_LIMIT - ENCODER_HEADROOM - peak), 2)
 
 
-def mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, *, gain_db=0.0):
+def mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, *,
+            gain_db=0.0, progress=None, seconds=None):
     """Mux one AAC M4B with chapters, title/author, and optional cover art."""
     command = [ffmpeg, "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
                "-i", str(wav_path), "-i", str(meta_path)]
@@ -288,9 +356,7 @@ def mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, *,
                 "-metadata", "title=" + title, "-metadata", "artist=" + author,
                 str(m4b_path)]
     try:
-        completed = subprocess.run(command, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   timeout=FFMPEG_TIMEOUT_S, check=False)
+        completed = run_ffmpeg(command, progress=progress, seconds=seconds)
     except (OSError, subprocess.SubprocessError):
         raise SynthesisError("Audiobook muxing failed to launch") from None
     if completed.returncode or not m4b_path.is_file() or not m4b_path.stat().st_size:
@@ -300,12 +366,22 @@ def mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, *,
     return m4b_path
 
 
-def master_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path):
-    integrated, peak = measure_loudness(ffmpeg, wav_path)
+def master_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, *,
+               progress=None, seconds=None):
+    def stage(name, attempt=1):
+        report_progress(progress, name, 0, 100, attempt)
+        if progress is None:
+            return None
+        return lambda percent: report_progress(progress, name, percent, 100, attempt)
+
+    integrated, peak = measure_loudness(ffmpeg, wav_path, progress=stage("analyze_loudness"),
+                                        seconds=seconds)
     gain = mastering_gain(integrated, peak)
-    for attempt in range(2):
-        mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, gain_db=gain)
-        output_i, output_peak = measure_loudness(ffmpeg, m4b_path)
+    for attempt in (1, 2):
+        mux_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, gain_db=gain,
+                progress=stage("encode_m4b", attempt), seconds=seconds)
+        output_i, output_peak = measure_loudness(ffmpeg, m4b_path,
+                                                progress=stage("verify_output", attempt), seconds=seconds)
         if output_peak <= TRUE_PEAK_LIMIT:
             return {"policy": MASTERING_POLICY, "target_lufs": LOUDNESS_TARGET,
                     "true_peak_limit_dbtp": TRUE_PEAK_LIMIT,

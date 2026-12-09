@@ -2,7 +2,15 @@
 <section id="book-output" hidden class="narrator-job">
 <div class="section-header"><h2 id="book-job-title">Creating audiobook</h2><span id="state" role="status">Idle</span></div>
 <div class="narrator-job-heading"><strong id="book-percent">0%</strong><span id="book-status" role="status"></span></div>
-<progress id="book-progress" aria-label="Audiobook progress"></progress>
+<progress id="book-progress" aria-label="Narration progress"></progress>
+<p id="book-progress-note" class="muted" hidden></p>
+<ol id="book-mastering-stages" class="narrator-mastering-stages" aria-label="Mastering stages" hidden>
+<li data-stage="verify_checkpoints">Verify saved audio</li>
+<li data-stage="assemble_chapters">Assemble chapters</li>
+<li data-stage="analyze_loudness">Analyze loudness</li>
+<li data-stage="encode_m4b">Normalize volume and encode M4B</li>
+<li data-stage="verify_output">Verify and finalize audiobook</li>
+</ol>
 <div class="narrator-metrics"><div><small>Elapsed</small><strong id="elapsed">—</strong></div><div><small>Remaining</small><strong id="remaining">—</strong></div><div><small>Chapters complete</small><strong id="completed">—</strong></div><div><small>Audio created</small><strong id="audio-created">—</strong></div></div>
 <div id="book-chapters" class="narrator-chapter-progress"></div>
 <div id="book-job-actions" class="actions"><div class="narrator-playback"><button id="book-pause" class="secondary">Pause</button><button id="book-resume" class="secondary">Resume</button><button id="book-cancel" class="secondary">Cancel</button></div><span class="muted">Completed checkpoints are retained.</span></div>
