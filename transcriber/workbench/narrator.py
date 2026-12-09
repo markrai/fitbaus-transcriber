@@ -647,7 +647,7 @@ class NarratorWorkbench:
                     for index, (total, done) in sorted(counts.items())]
         now = time.monotonic()
         elapsed = round(book.get("ended", now) - book["started"], 1)
-        output = {"job_id": book.get("job_id"), "state": book["state"],
+        output = {"job_id": book.get("job_id"), "project_id": book.get("project_id"), "state": book["state"],
                   "error": book["error"], "completed_segments": completed,
                   "segment_count": plan["segment_count"], "sections": sections,
                   "elapsed_s": elapsed, **synthesis_metrics(book, now),
@@ -830,7 +830,7 @@ class NarratorWorkbench:
             self.state = "running"
             self.error = None
             self.book = {"config": config, "source": source, "epub_raw": epub_raw,
-                         "review": review, "plan": plan, "job_id": None, "completed": 0,
+                         "review": review, "plan": plan, "project_id": project["project_id"], "job_id": None, "completed": 0,
                          "state": "assembling" if recovery_job else "checking", "error": None, "started": time.monotonic(),
                          "assembled": None, "paused": False, "cancelled": False,
                          "wake": threading.Event(), "delivery": "pending" if automatic else "local",
