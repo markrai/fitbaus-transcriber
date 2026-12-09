@@ -69,11 +69,11 @@ test("library renders on startup and a failed render can be retried", async () =
     assert.equal(vm.runInContext("libraryKey", context), "");
     list.replaceChildren = replace;
     await vm.runInContext("refreshLibrary()", context);
-    assert.equal(node("library-status").textContent, "1 book · 2 saved plans · 1 mastered audiobooks");
+    assert.equal(node("library-status").textContent, "1 book · 2 saved plans · 1 mastered audiobook");
     assert.equal(list.children.length, 1);
     const card = list.children[0];
     assert.equal(card.children[0].textContent, "Alice");
-    assert.equal(card.children[2].children[0].children[0].textContent, "1 selected chapters");
+    assert.equal(card.children[2].children[0].children[0].textContent, "1 selected chapter");
     assert.equal(card.children[3].children[0].textContent, "1 other saved version");
     assert.equal(card.children[3].children[1].children[0].children[0].textContent, "2 selected chapters");
     assert.equal(vm.runInContext("indexRows.size", context), 1);

@@ -811,7 +811,10 @@ async function refreshLibrary() {
                 const heading = document.createElement("div");
                 heading.className = "narrator-version-heading";
                 const title = document.createElement("strong");
-                title.textContent = project ? project.sections.length + " selected chapters" : "Standalone audiobook";
+                title.textContent = project ? project.sections.length +
+                    (project.sections.length === 1 ? " selected chapter" : " selected chapters") : "Standalone audiobook";
+                if (project) title.title = "Selected source sections: " +
+                    project.sections.map(index => index + 1).join(", ");
                 const description = document.createElement("small");
                 description.textContent = version.books.length ?
                     version.books.length + (version.books.length === 1 ? " mastered output" : " mastered outputs") :
@@ -861,7 +864,8 @@ async function refreshLibrary() {
         }
         $("library-status").textContent = (result.groups.length ?
             result.groups.length + (result.groups.length === 1 ? " book" : " books") +
-                " · " + result.project_count + " saved plans · " + result.book_count + " mastered audiobooks" :
+                " · " + result.project_count + (result.project_count === 1 ? " saved plan" : " saved plans") +
+                " · " + result.book_count + (result.book_count === 1 ? " mastered audiobook" : " mastered audiobooks") :
             "No narration projects yet. Import an EPUB to begin.") +
             (result.skipped ? " · " + result.skipped + " unavailable records" : "") +
             (result.truncated ? " · Collection scan limit reached" : "");
