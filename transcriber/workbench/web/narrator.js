@@ -161,6 +161,98 @@ let libraryPlaying = "";
 let lastBookReady = "";
 let collectionRefreshQueued = false;
 const expandedGroups = new Set();
+let cleanupReview = null;
+let cleanupBusy = false;
+let cleanupPending = false;
+
+function storageSize(bytes) {
+    if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + " GiB";
+    if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MiB";
+    if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KiB";
+    return bytes + " B";
+}
+
+function storageRequest(body) {
+    return api("storage", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body)});
+}
+
+function closeCleanup() {
+    cleanupReview = null;
+    $("cleanup-panel").hidden = true;
+    $("cleanup-confirm").disabled = true;
+    controls();
+}
+
+async function reviewCleanup(kind, identity, label) {
+    if (working || uploading || delivering || indexChecking || cleanupBusy || cleanupPending) return;
+    cleanupReview = null;
+    cleanupBusy = true;
+    closeDelivery();
+    $("cleanup-panel").hidden = false;
+    $("cleanup-title").textContent = label;
+    $("cleanup-detail").textContent = "Checking storage ownership and calculating size…";
+    $("cleanup-status").textContent = "";
+    controls();
+    $("cleanup-panel").scrollIntoView({block: "nearest"});
+    try {
+        const result = await storageRequest({action: "review", kind, identity});
+        cleanupReview = result;
+        $("cleanup-detail").textContent = storageSize(result.bytes) + " of local files · " +
+            result.project_count + " saved plans · " + result.job_count + " checkpoint jobs · " +
+            result.output_count + " mastered audiobooks. This permanently removes the reviewed local files. " +
+            "Audiobookshelf is not modified. The editor will close; other saved versions remain available.";
+    } catch (failure) {
+        $("cleanup-detail").textContent = failure.message;
+    } finally {
+        cleanupBusy = false;
+        controls();
+    }
+}
+
+function stopLocalPlayback() {
+    libraryPlaying = "";
+    for (const id of ["library-audio", "book-audio", "audio"]) {
+        $(id).pause();
+        $(id).removeAttribute("src");
+        $(id).load();
+    }
+    $("library-player").hidden = true;
+    $("library-download").removeAttribute("href");
+}
+
+async function commitCleanup(recoverOnly = false) {
+    if (working || uploading || delivering || indexChecking || cleanupBusy || (!recoverOnly && !cleanupReview)) return;
+    const review = cleanupReview;
+    cleanupBusy = true;
+    ++requestVersion;
+    stopLocalPlayback();
+    controls();
+    $("cleanup-status").textContent = recoverOnly ? "Recovering local storage…" : "Removing reviewed local files…";
+    try {
+        const result = await storageRequest(recoverOnly ? {action: "recover"} :
+            {action: "delete", kind: review.kind, identity: review.identity, token: review.token, confirm: true});
+        cleanupPending = result.cleanup_pending === true;
+        closeCleanup();
+        showSource(null, true);
+        showBook(null);
+        $("cleanup-status").textContent = cleanupPending ?
+            "Removed from collection; disk cleanup still pending. Choose Recover cleanup." :
+            recoverOnly ? "Storage cleanup recovered." : "Local files deleted (" + storageSize(result.bytes) + ").";
+    } catch (failure) {
+        closeCleanup();
+        $("cleanup-status").textContent = failure.message;
+    } finally {
+        cleanupBusy = false;
+        controls();
+        await refresh();
+        await refreshLibrary();
+    }
+}
+
+$("cleanup-confirm").addEventListener("click", () => commitCleanup());
+$("cleanup-cancel").addEventListener("click", closeCleanup);
+$("cleanup-recover").addEventListener("click", () => commitCleanup(true));
 
 async function api(path, options) {
     const response = await fetch("/api/narrator/" + path, {cache: "no-store", ...options});
@@ -184,7 +276,12 @@ function statusError(message) {
 }
 
 function controls() {
-    const busy = working || uploading || delivering;
+    const busy = working || uploading || delivering || cleanupBusy || cleanupPending || Boolean(cleanupReview);
+    const storageBusy = working || uploading || delivering || indexChecking || cleanupBusy;
+    $("cleanup-confirm").disabled = storageBusy || cleanupPending || !cleanupReview;
+    $("cleanup-cancel").disabled = cleanupBusy;
+    $("cleanup-recover").disabled = storageBusy || !cleanupPending;
+    for (const button of $("library-books").querySelectorAll(".delete-project")) button.disabled = busy || indexChecking;
     $("delivery-confirm").disabled = busy || !canDeliverBook(deliveryBook) || !$("delivery-approval").checked;
     $("abs-destination").disabled = busy;
     $("abs-destination-refresh").disabled = busy;
@@ -726,6 +823,8 @@ async function refreshLibrary() {
     $("library-refresh").disabled = true;
     try {
         const result = await api("collection");
+        cleanupPending = result.cleanup_pending === true;
+        $("cleanup-recovery").hidden = !cleanupPending;
         legacyAvailable = result.delivery_available === true;
         selectDestination();
         $("delivery-config").hidden = deliveryAvailable;
@@ -804,7 +903,22 @@ async function refreshLibrary() {
                 }
                 return row;
             }
-            function versionRow(version) {
+            function deleteButton(kind, identity, label, protectedOutput) {
+                const button = document.createElement("button");
+                button.className = "secondary delete-project";
+                button.textContent = kind === "source" ? "Delete local project" :
+                    kind === "version" ? "Delete version" : "Delete local audiobook";
+                if (protectedOutput) {
+                    button.textContent = "Delivery protected";
+                    button.disabled = true;
+                    button.className = "secondary protected-project";
+                    button.title = "Delivery records and local files are retained to protect published or pending delivery.";
+                } else {
+                    button.addEventListener("click", () => reviewCleanup(kind, identity, label));
+                }
+                return button;
+            }
+            function versionRow(version, group) {
                 const row = document.createElement("div");
                 row.className = "narrator-project-version";
                 const project = version.project;
@@ -826,6 +940,12 @@ async function refreshLibrary() {
                     open.textContent = version.books.length ? "Edit chapter selection" : "Open project";
                     open.addEventListener("click", () => restoreProject(project));
                     heading.append(open);
+                    heading.append(deleteButton("version", project.project_id,
+                        group.title + " · " + project.sections.length + " selected chapters",
+                        version.books.some(book => book.delivery !== "local")));
+                } else {
+                    const book = version.books[0];
+                    heading.append(deleteButton("output", book.job_id, group.title, book.delivery !== "local"));
                 }
                 row.append(heading);
                 for (const book of version.books) row.append(outputRow(book));
@@ -840,7 +960,7 @@ async function refreshLibrary() {
                 author.className = "narrator-project-author";
                 author.textContent = group.author || "";
                 card.append(title, author);
-                card.append(versionRow(group.versions[0]));
+                card.append(versionRow(group.versions[0], group));
                 if (group.versions.length > 1) {
                     const more = document.createElement("details");
                     more.className = "narrator-project-versions";
@@ -849,12 +969,16 @@ async function refreshLibrary() {
                     summary.textContent = (group.versions.length - 1) + " other saved " +
                         (group.versions.length === 2 ? "version" : "versions");
                     more.append(summary);
-                    for (const version of group.versions.slice(1)) more.append(versionRow(version));
+                    for (const version of group.versions.slice(1)) more.append(versionRow(version, group));
                     more.addEventListener("toggle", () => {
                         if (more.open) expandedGroups.add(group.key);
                         else expandedGroups.delete(group.key);
                     });
                     card.append(more);
+                }
+                if (group.key.startsWith("source:") && group.versions.length > 1) {
+                    card.append(deleteButton("source", group.key.slice(7), group.title + " · all saved versions",
+                        group.versions.some(version => version.books.some(book => book.delivery !== "local"))));
                 }
                 return card;
             });
@@ -889,7 +1013,7 @@ $("library-audio").addEventListener("error", () => {
 });
 
 async function restoreProject(project) {
-    if (working || uploading || delivering) return;
+    if (working || uploading || delivering || cleanupBusy || cleanupPending || cleanupReview) return;
     uploading = true;
     ++requestVersion;
     error("");
@@ -920,7 +1044,7 @@ async function restoreProject(project) {
 }
 
 async function refresh() {
-    if (refreshing || uploading || delivering) return;
+    if (refreshing || uploading || delivering || cleanupBusy) return;
     refreshing = true;
     const version = requestVersion;
     try {
