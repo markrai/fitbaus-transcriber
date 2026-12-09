@@ -303,3 +303,39 @@ Release local audio is an explicit reviewed action for API-transferred or indexe
 The native `/` and legacy `/narrator` URLs render the same Workbench, with one shared connection, activity summaries, Library search and refresh, EPUB import, and expandable audiobook production/transcription activity. Remote books retain the existing checkbox batch selection and get a Transcribe action that selects the exact catalog item and exposes the existing explicit batch confirmation; it does not start a GPU job merely by selecting a book. Local production cards retain all version, recovery, playback, publication and storage actions. Search includes both local and remote titles/authors. Signed-out users can still see and operate on local-only projects.
 
 A published local card is nested under the remote book only when its sealed indexed observation identifies a unique catalog item and its destination key is present in the current authenticated account's readable library-folder scope. No title-based merge, no collapsing distinct remote publications, no implicit transfer or transcript creation. Multiple local sources claiming one item or a source with multiple published item identities stay separate. A lost connection, missing catalog entry or failed discovery leaves the local project visible; successful index verification requests a catalog refresh. Association is historical identity evidence plus catalog membership, not a new remote byte verification; the existing Verify remote copy action remains authoritative. Read access discovery is independent of upload permission. Hosted Workbench remains unchanged. Existing job engines, GPU ownership, checkpoint and receipt formats are unchanged. The shared login still depends on Transcriber initialization; decoupling that backend initialization and physical browser qualification remain follow-up work.
+
+## Experimental native Apple Silicon Narrator
+
+The macOS Workbench uses the existing `heavy.sh` launcher with a separate native MLX research adapter. Local CUDA transcription is not enabled on macOS; Audiobookshelf authentication and Narrator delivery remain available. The Apple backend has a distinct content-bound adapter identity, so CUDA synthesis checkpoints are not reused as MLX checkpoints. Keep one Workbench instance per private workspace. The same source review, B1 profile verification, GPU reservation, eight-segment worker budget, stop marker, durable checkpoint validation, mastering and delivery approval flow apply. This backend is experimental until physical qualification with the real B1 assets and a complete ebook.
+
+On an Apple Silicon Mac with Homebrew Python 3.12, FFmpeg, and an isolated MLX-Audio environment:
+
+```sh
+brew install ffmpeg
+source ~/.venvs/breeze/bin/activate
+python -m pip check
+```
+
+Copy the **actual verified** B1 WAV, matching transcript and sealed profile from the existing private Titan deployment into a private directory. Do not reconstruct the transcript from an audition prompt, and do not commit any of these files. Download the BF16 `mlx-community/Breeze-TTS-2-mlx` model outside the repository if not already present. A model directory and its file inventory must remain unchanged after configuration.
+
+From the repository root, run once (substitute the real private paths):
+
+```sh
+python -m transcriber.narrator_mlx configure \
+  --model "$HOME/breeze-bench/Breeze-TTS-2-mlx" \
+  --profile "$HOME/fitbaus-private/B1-profile.json" \
+  --reference-audio "$HOME/fitbaus-private/B1_mature_british_male.wav" \
+  --reference-text "$HOME/fitbaus-private/B1-reference.txt" \
+  --work-dir "$HOME/fitbaus-private/work"
+```
+
+The command verifies the B1 binding, hashes the local model, and writes a new private configuration at `~/Library/Application Support/FitBaus/narrator.json` (refuses overwrite). It performs no synthesis. An alternative configuration path is supported through `--config` and `FITBAUS_NARRATOR_CONFIG`. Use the same Python interpreter for the Workbench launch:
+
+```sh
+export FITBAUS_HEAVY_PYTHON="$HOME/.venvs/breeze/bin/python"
+caffeinate -i bash heavy.sh --no-browser
+```
+
+For remote access, create an SSH tunnel from the browser machine, e.g. `ssh -N -L 8780:127.0.0.1:8780 bobby@bobby`, and visit `http://127.0.0.1:8780/narrator`. Do not expose the loopback Workbench directly to the network. Upload a rights-cleared EPUB, review the selection and accept the research terms. Choose **This computer only** initially or explicitly configure and approve the existing private Audiobookshelf destination. Create audiobook and monitor the real job.
+
+MLX inference uses the local BF16 conversion, plain reference conditioning, seed 7, CFG 1, fixed per-segment sampling settings, one exact source span per generation, non-streaming decoding, and a bounded audio-token budget. It refuses empty or limit-exhausted generation and commits only validated 24 kHz mono PCM16 audio. The native adapter uses the documented Breeze MLX model.generate interface and checks its explicit parameters at load; incompatible installed MLX-Audio releases fail closed. Pin the tested environment after physical acceptance. This is not a claim of CUDA/MLX numerical parity or B1 audio continuity. Keep the existing CUDA deployment unchanged. Benchmark the complete real book, including mastering, and verify pause/resume, memory pressure, B1 voice continuity and playback on Bobby.
