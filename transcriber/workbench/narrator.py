@@ -23,6 +23,7 @@ from .audiobook_delivery import (delivery_root, publish_file, destination_identi
 from .audiobook_projects import collection_groups, list_projects, read_project, save_project
 from .audiobook_index import check_delivery_index
 from . import audiobook_api_delivery as api_delivery
+from . import audiobook_cleanup as cleanup
 from transcriber.audiobookshelf import SourceError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -578,7 +579,7 @@ BOOK_STATES = ("running", "pausing", "paused", "cancelling", "assembling", "read
 
 class NarratorWorkbench:
     def __init__(self):
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.delivery_lock = threading.Lock()
         self.source = None
         self.epub_raw = None
@@ -703,6 +704,7 @@ class NarratorWorkbench:
             except SynthesisError:
                 raise NarratorUIError("The selected source could not form a valid preview plan.") from None
             config = read_config()
+            self.require_clean_storage(config)
             source = self.source
             self.running = True
             self.state = "running"
@@ -770,6 +772,7 @@ class NarratorWorkbench:
             except SynthesisError:
                 raise NarratorUIError("The selected sections could not form a valid audiobook plan.") from None
             config = read_config()
+            self.require_clean_storage(config)
             if recovery_job is None and plan["plan_sha256"] == self.restored_plan_sha256:
                 if self.recovery_error:
                     raise NarratorUIError(self.recovery_error, 409)
@@ -1044,6 +1047,7 @@ class NarratorWorkbench:
             if self.running:
                 raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
             config = read_config()
+            self.require_clean_storage(config)
             try:
                 record, raw = read_project(config, request["project_id"])
                 source = prepare_epub(raw)
@@ -1075,13 +1079,69 @@ class NarratorWorkbench:
                     "recovery_error": self.recovery_error}
 
     def collection(self):
-        projects = self.projects()
-        library = self.library()
-        return {"groups": collection_groups(projects["projects"], library["books"]),
-                "project_count": len(projects["projects"]), "book_count": len(library["books"]),
-                "skipped": projects["skipped"] + library["skipped"],
-                "truncated": projects["truncated"] or library["truncated"],
-                "delivery_available": library["delivery_available"]}
+        with self.lock:
+            projects = self.projects()
+            library = self.library()
+            try:
+                pending = cleanup.pending_cleanup(read_config())
+            except (OSError, ValueError):
+                pending = True
+            return {"groups": collection_groups(projects["projects"], library["books"]),
+                    "project_count": len(projects["projects"]), "book_count": len(library["books"]),
+                    "skipped": projects["skipped"] + library["skipped"],
+                    "truncated": projects["truncated"] or library["truncated"],
+                    "delivery_available": library["delivery_available"],
+                    "cleanup_pending": pending}
+
+    def require_clean_storage(self, config):
+        try:
+            pending = cleanup.pending_cleanup(config)
+        except (OSError, ValueError):
+            raise NarratorUIError("Local storage cleanup needs attention.", 409) from None
+        if pending:
+            raise NarratorUIError("Recover interrupted storage cleanup before continuing.", 409)
+
+    def storage_cleanup(self, request):
+        if not isinstance(request, dict):
+            raise NarratorUIError("Invalid storage request.", 400)
+        action = request.get("action")
+        keys = {"action"} if action == "recover" else {"action", "kind", "identity"}
+        if action == "delete":
+            keys |= {"token", "confirm"}
+        if (action not in ("review", "delete", "recover") or set(request) != keys
+                or (action != "recover" and (request["kind"] not in ("version", "source", "output")
+                                             or not is_digest(request["identity"])))
+                or (action == "delete" and (request["confirm"] is not True or not is_digest(request["token"])))):
+            raise NarratorUIError("Explicit deletion scope and confirmation are required.", 400)
+        if not self.delivery_lock.acquire(blocking=False):
+            raise NarratorUIError("Wait for audiobook delivery or verification to finish.", 409)
+        try:
+            with self.lock:
+                if self.running:
+                    raise NarratorUIError("Wait for the active Narrator job to finish.", 409)
+                config = read_config()
+                try:
+                    if action == "review":
+                        result = cleanup.deletion_plan(config, request["kind"], request["identity"])
+                    elif action == "delete":
+                        result = cleanup.execute_deletion(config, request["kind"], request["identity"], request["token"])
+                    else:
+                        cleanup.recover_cleanup(config)
+                        result = {"cleanup_pending": False}
+                except SynthesisError as error:
+                    raise NarratorUIError(str(error), 409) from None
+                except (OSError, ValueError, TypeError, RecursionError):
+                    raise NarratorUIError("Local storage could not be verified or cleaned. Refresh and recover cleanup if needed.", 409) from None
+                if action != "review":
+                    self.source = self.epub_raw = self.cover = None
+                    self.titles = {}
+                    self.result = self.book = self.error = None
+                    self.recovery = self.recovery_error = None
+                    self.restored_plan_sha256 = self.restored_sections = None
+                    self.state = "idle"
+                return {k: v for k, v in result.items() if k != "targets"}
+        finally:
+            self.delivery_lock.release()
 
     def library(self):
         with self.lock:
@@ -1139,6 +1199,7 @@ class NarratorWorkbench:
                 if self.running:
                     raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
                 config = read_config()
+                self.require_clean_storage(config)
                 self.running = started = True
             record, _ = record_for(config, job)
             if record["book_id"] != book_id:
@@ -1177,6 +1238,7 @@ class NarratorWorkbench:
                 if self.running:
                     raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
                 config = read_config()
+                self.require_clean_storage(config)
                 try:
                     if api_delivery.api_receipt(config, request["job_id"], request["book_id"]) is not None:
                         raise SynthesisError("Use the original authenticated API delivery destination.")
