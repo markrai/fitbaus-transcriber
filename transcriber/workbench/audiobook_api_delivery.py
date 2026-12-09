@@ -12,7 +12,7 @@ from uuid import uuid4
 from transcriber.audiobookshelf import SourceError, identifier, valid_bearer
 from transcriber.narrator_synthesis import SynthesisError, atomic_bytes, canonical, is_digest, read_object, seal, sha
 from .audiobook_delivery import READER, delivery_receipt
-from .audiobook_library import library_root, open_verified, record_for
+from .audiobook_library import library_root, open_verified, record_for, retained_record
 from .audiobook_projects import list_projects, read_project
 
 SCHEMA = "fitbaus.narrator-api-delivery/v1"
@@ -42,9 +42,10 @@ def post_json(library, path, value):
     return library.authorized(action)
 
 
-def destinations(library):
+def destinations(library, *, require_upload=True):
     user = post_json(library, "/api/authorize", {})["user"]
-    if not isinstance(user, dict) or user.get("isActive") is False or (user.get("permissions") or {}).get("upload") is not True:
+    if (not isinstance(user, dict) or user.get("isActive") is False
+            or (require_upload and (user.get("permissions") or {}).get("upload") is not True)):
         return []
     account = identifier(user["id"])
     rows = library.get_json("/api/libraries")["libraries"]
@@ -75,10 +76,10 @@ def destinations(library):
     return result
 
 
-def resolve_destination(library, key):
+def resolve_destination(library, key, *, require_upload=True):
     if not is_digest(key):
         raise SynthesisError("Select an Audiobookshelf destination")
-    matches = [row["target"] for row in destinations(library) if row["key"] == key]
+    matches = [row["target"] for row in destinations(library, require_upload=require_upload) if row["key"] == key]
     if len(matches) != 1:
         raise SynthesisError("Audiobookshelf destination or upload permission is unavailable")
     return matches[0]
@@ -272,20 +273,63 @@ def find_index(library, target, record, project):
     return {"state": "indexed", "item_id": item_id, "url": target["server"] + "/item/" + item_id}
 
 
+OBSERVATIONS = {"indexed", "not_indexed", "incomplete", "conflict", "inconclusive"}
+
+
+def observation_path(config, job):
+    return receipt_path(config, job).with_name("index-observation.json")
+
+
+def read_observation(config, receipt):
+    path = observation_path(config, receipt["job_id"])
+    if not path.exists() and not path.is_symlink():
+        return None
+    row = read_object(path, 16384)
+    if (not isinstance(row, dict) or set(row) != {"schema", "job_id", "book_id", "target_key",
+                                                  "state", "item_id", "checked_at", "observation_id"}
+            or row["schema"] != "fitbaus.narrator-index-observation/v1"
+            or row["job_id"] != receipt["job_id"] or row["book_id"] != receipt["book_id"]
+            or row["target_key"] != sha(canonical(receipt["target"]))
+            or row["state"] not in OBSERVATIONS
+            or type(row["checked_at"]) is not int or row["checked_at"] <= 0
+            or (identifier(row["item_id"]) != row["item_id"] if row["state"] == "indexed" else row["item_id"] is not None)
+            or seal({k: v for k, v in row.items() if k != "observation_id"}, "observation_id") != row):
+        raise SynthesisError("Invalid Audiobookshelf index observation")
+    return row
+
+
+def write_observation(config, receipt, result):
+    state = result["state"]
+    if state not in OBSERVATIONS:
+        raise SynthesisError("Invalid index result")
+    row = seal({"schema": "fitbaus.narrator-index-observation/v1",
+                "job_id": receipt["job_id"], "book_id": receipt["book_id"],
+                "target_key": sha(canonical(receipt["target"])), "state": state,
+                "item_id": identifier(result["item_id"]) if state == "indexed" else None,
+                "checked_at": int(time.time())}, "observation_id")
+    path = observation_path(config, receipt["job_id"])
+    if path.is_symlink():
+        raise SynthesisError("Invalid index observation destination")
+    atomic_bytes(path, canonical(row))
+
+
 def check_api_index(config, library, job, book_id):
     receipt = api_receipt(config, job, book_id)
     if receipt is None:
         raise SynthesisError("No API delivery receipt")
     target = receipt["target"]
-    if resolve_destination(library, sha(canonical(target))) != target:
+    if resolve_destination(library, sha(canonical(target)), require_upload=False) != target:
         raise SynthesisError("Audiobookshelf destination changed")
-    record, _ = record_for(config, job)
+    record, _ = retained_record(config, job)
+    if record["book_id"] != book_id:
+        raise SynthesisError("Audiobook changed")
     project, _ = read_project(config, receipt["project_id"])
     if project["plan_sha256"] != record["plan_sha256"]:
         raise SynthesisError("Saved EPUB does not match narrated plan")
     result = find_index(library, target, record, project)
     if result["state"] == "indexed":
-        write_receipt(config, job, book_id, receipt["project_id"], target, "indexed")
+        receipt = write_receipt(config, job, book_id, receipt["project_id"], target, "indexed")
+    write_observation(config, receipt, result)
     return result
 
 
@@ -318,6 +362,11 @@ def deliver_api(config, library, job, book_id, project_id, target, progress=None
 def api_summary(config, job, book_id):
     try:
         receipt = api_receipt(config, job, book_id)
-        return None if receipt is None else {"state": receipt["state"], "key": sha(canonical(receipt["target"]))}
+        if receipt is None:
+            return None
+        observation = read_observation(config, receipt)
+        return {"state": receipt["state"], "key": sha(canonical(receipt["target"])),
+                "observation": None if observation is None else
+                {key: observation[key] for key in ("state", "item_id", "checked_at")}}
     except (OSError, ValueError, TypeError, RecursionError):
         return {"state": "invalid", "key": None}

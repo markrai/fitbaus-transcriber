@@ -634,7 +634,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/narrator/restore-project":
                 self.json(narrator.restore_project(json.loads(raw)))
             elif self.path == "/api/narrator/storage":
-                self.json(narrator.storage_cleanup(json.loads(raw)))
+                value = json.loads(raw)
+                if isinstance(value, dict) and value.get("action") == "delete" and value.get("kind") == "release":
+                    with self.server.workbench.transcriber() as instance:
+                        self.json(narrator.storage_cleanup(value, library=instance.library))
+                else:
+                    self.json(narrator.storage_cleanup(value))
             elif self.path == "/api/narrator/pause":
                 narrator.pause()
                 self.json({"paused": True})

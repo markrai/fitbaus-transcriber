@@ -56,7 +56,7 @@ function narratorHarness() {
     const start = source.indexOf("\nrefresh();\nconst narratorPanel");
     assert.ok(start > 0);
     vm.runInContext(source.slice(0, start).replace(/^import[^\n]+\n/, ""), context);
-    return {context, document, requests, node: id => document.getElementById(id)};
+    return {context, document, requests, books, node: id => document.getElementById(id)};
 }
 
 test("library renders on startup and a failed render can be retried", async () => {
@@ -77,6 +77,20 @@ test("library renders on startup and a failed render can be retried", async () =
     assert.equal(card.children[3].children[0].textContent, "1 other saved version");
     assert.equal(card.children[3].children[1].children[0].children[0].textContent, "2 selected chapters");
     assert.equal(vm.runInContext("indexRows.size", context), 1);
+});
+
+test("released outputs retain remote reconciliation but hide local playback and delivery", async () => {
+    const {context, node, books} = narratorHarness();
+    books[0].local_audio = false;
+    books[0].api_delivery = {state: "indexed", key: "a"};
+    await vm.runInContext("refreshLibrary()", context);
+    const row = node("library-books").children[0].children[2].children[1];
+    const labels = row.children.slice(1).map(child => child.textContent);
+    assert.ok(labels.includes("Verify remote copy"));
+    assert.ok(!labels.includes("Listen"));
+    assert.ok(!labels.includes("Download"));
+    assert.ok(!labels.includes("Release local audio"));
+    assert.equal(vm.runInContext('canDeliverBook({local_audio: false, delivery: "transferred"})', context), false);
 });
 
 test("saved destination survives discovery and cannot silently switch to another library", () => {

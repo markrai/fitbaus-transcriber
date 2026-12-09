@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import time
 from uuid import uuid4
 
 from transcriber.narrator_synthesis import (
@@ -9,10 +10,11 @@ from transcriber.narrator_synthesis import (
     job_lock, read_object, seal, sha,
 )
 from .audiobook_projects import list_projects
-from .audiobook_library import record_for, list_books
+from .audiobook_library import record_for, list_books, metadata_for, retained_record, release_proof
+from . import audiobook_api_delivery as api_delivery
 from .audiobook_lifecycle import read_intent
 
-KINDS = ("projects", "inputs", "narrator-research", "audiobooks")
+KINDS = ("projects", "inputs", "narrator-research", "audiobooks", "local-audio")
 MAX_DIRECTORIES = 512
 MAX_FILES = 400000
 TRASH = "cleanup-trash"
@@ -71,11 +73,25 @@ def sealed_job(path):
     return row
 
 
+def target_path(root, kind, ident):
+    if kind == "local-audio":
+        return safe_directory(safe_directory(root / "audiobooks") / ident) / "book.m4b"
+    return safe_directory(root / kind) / ident
+
+
 def snapshot(root, targets):
     rows = []
     total = 0
     for kind, ident in targets:
-        directory = safe_directory(root / kind / ident)
+        path = target_path(root, kind, ident)
+        if kind == "local-audio":
+            info = safe_info(path)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SynthesisError("Shared or linked audiobook; release refused.")
+            rows.append([kind, ident, path.name, info.st_size, info.st_mtime_ns])
+            total += info.st_size
+            continue
+        directory = safe_directory(path)
         with os.scandir(directory) as entries:
             for entry in entries:
                 if len(rows) >= MAX_FILES:
@@ -154,7 +170,7 @@ def deletion_plan(config, kind, ident):
         marker = path / "book.json"
         if exists(marker):
             safe_info(marker)
-            book, _ = record_for(config, path.name)
+            book, _ = retained_record(config, path.name)
             if kind == "output":
                 if any(row["plan_sha256"] == book["plan_sha256"] for row in rows):
                     raise SynthesisError("Delete the owning narration version instead.")
@@ -179,9 +195,71 @@ def deletion_plan(config, kind, ident):
             "output_count": output_count, "token": fingerprint}
 
 
+def release_plan(config, ident):
+    if not is_digest(ident):
+        raise SynthesisError("Invalid audiobook identity.")
+    root = workspace(config)
+    if pending_cleanup(config):
+        raise SynthesisError("Recover the interrupted storage cleanup first.")
+    record, _ = record_for(config, ident)
+    receipt = api_delivery.api_receipt(config, ident, record["book_id"])
+    if receipt is None or receipt["state"] not in ("transferred", "indexed"):
+        raise SynthesisError("Only confirmed API transfers can be reviewed for local storage release.")
+    projects = list_projects(config)
+    outputs = list_books(config)
+    if projects["skipped"] or projects["truncated"] or outputs["skipped"] or outputs["truncated"]:
+        raise SynthesisError("Storage inventory incomplete; release refused.")
+    matching = [p for p in projects["projects"] if p["plan_sha256"] == record["plan_sha256"]]
+    if len(matching) != 1 or matching[0]["project_id"] != receipt["project_id"]:
+        raise SynthesisError("Published project ownership is ambiguous.")
+    targets = [("local-audio", ident)]
+    job = root / "narrator-research" / ident
+    if exists(job):
+        safe_directory(root / "narrator-research")
+        if sealed_job(safe_directory(job))["plan_sha256"] != record["plan_sha256"]:
+            raise SynthesisError("Checkpoint ownership conflicts with published audiobook.")
+        mastered = {book["plan_sha256"] for book in outputs["books"]}
+        for project in projects["projects"]:
+            intent = read_intent(config, project)
+            if (intent and intent["recovery_job"] == ident
+                    and project["plan_sha256"] not in mastered):
+                raise SynthesisError("An unfinished version needs these checkpoints; release refused.")
+        targets.append(("narrator-research", ident))
+    total, fingerprint = snapshot(root, targets)
+    token = sha(canonical([fingerprint, record["book_id"], receipt["project_id"], receipt["target"]]))
+    return {"kind": "release", "identity": ident, "targets": targets, "bytes": total,
+            "project_count": 0, "job_count": len(targets) - 1, "output_count": 1, "token": token}
+
+
+def release_local(config, library, ident, token):
+    plan = release_plan(config, ident)
+    if token != plan["token"]:
+        raise SynthesisError("Storage changed since review; review release again.")
+    record, _ = record_for(config, ident)
+    result = api_delivery.check_api_index(config, library, ident, record["book_id"])
+    if result["state"] != "indexed":
+        raise SynthesisError("Remote audio and EPUB could not be verified; local files retained.")
+    checked = release_plan(config, ident)
+    if checked["token"] != token:
+        raise SynthesisError("Storage changed during verification; local files retained.")
+    receipt = api_delivery.api_receipt(config, ident, record["book_id"])
+    if receipt is None or receipt["state"] != "indexed":
+        raise SynthesisError("Missing verified publication receipt.")
+    marker = target_path(workspace(config), "local-audio", ident).with_name("local-release.json")
+    if exists(marker):
+        release_proof(config, record)
+    proof = seal({"schema": "fitbaus.narrator-local-release/v1", "job_id": ident,
+                  "book_id": record["book_id"], "receipt_id": receipt["receipt_id"],
+                  "item_id": result["item_id"], "verified_at": int(time.time())}, "release_id")
+    atomic_bytes(marker, canonical(proof))
+    release_proof(config, record)
+    return execute_plan(config, checked)
+
+
 def transaction_record(folder, targets, state):
     atomic_bytes(folder / "transaction.json", canonical(seal({
-        "schema": "fitbaus.narrator-cleanup/v1", "targets": [list(t) for t in targets],
+        "schema": ("fitbaus.narrator-cleanup/v2" if any(t[0] == "local-audio" for t in targets)
+                   else "fitbaus.narrator-cleanup/v1"), "targets": [list(t) for t in targets],
         "state": state,
     }, "transaction_id")))
 
@@ -192,12 +270,17 @@ def read_transaction(folder):
     safe_info(marker)
     row = read_object(marker, 1024 * 1024)
     if (not isinstance(row, dict) or set(row) != {"schema", "targets", "state", "transaction_id"}
-            or row["schema"] != "fitbaus.narrator-cleanup/v1"
+            or row["schema"] not in ("fitbaus.narrator-cleanup/v1", "fitbaus.narrator-cleanup/v2")
             or row["state"] not in ("staging", "committed")
             or not isinstance(row["targets"], list) or not row["targets"]
-            or len(row["targets"]) > 4 * MAX_DIRECTORIES
+            or len(row["targets"]) > 5 * MAX_DIRECTORIES
             or any(not isinstance(t, list) or len(t) != 2 or t[0] not in KINDS or not is_digest(t[1])
                    for t in row["targets"])
+            or (row["schema"] == "fitbaus.narrator-cleanup/v1" and any(t[0] == "local-audio" for t in row["targets"]))
+            or (row["schema"] == "fitbaus.narrator-cleanup/v2" and (
+                len([t for t in row["targets"] if t[0] == "local-audio"]) != 1
+                or any(t[0] not in ("local-audio", "narrator-research") or t[1] != row["targets"][0][1]
+                       for t in row["targets"])))
             or len({tuple(t) for t in row["targets"]}) != len(row["targets"])
             or seal({k: v for k, v in row.items() if k != "transaction_id"}, "transaction_id") != row):
         raise SynthesisError("Cleanup journal could not be verified.")
@@ -215,6 +298,25 @@ def finish_transaction(root, folder):
         raise SynthesisError("Unexpected cleanup files; manual recovery required.")
     for kind, ident in row["targets"]:
         staged = folder / staged_name(kind, ident)
+        if kind == "local-audio":
+            original = target_path(root, kind, ident)
+            config = {"work_dir": str(root)}
+            record, _ = metadata_for(config, ident)
+            if release_proof(config, record) is None:
+                raise SynthesisError("Local release proof unavailable; cleanup refused.")
+            if exists(staged):
+                info = safe_info(staged)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or exists(original):
+                    raise SynthesisError("Local release storage conflicts.")
+                if row["state"] == "staging":
+                    os.rename(staged, original)
+                else:
+                    staged.unlink()
+            elif row["state"] == "staging":
+                safe_info(original)
+            elif exists(original):
+                raise SynthesisError("Committed local release conflicts with existing audio.")
+            continue
         if not exists(staged):
             if row["state"] == "staging":
                 original = safe_directory(root / kind) / ident
@@ -262,6 +364,10 @@ def execute_deletion(config, kind, ident, token):
     plan = deletion_plan(config, kind, ident)
     if token != plan["token"]:
         raise SynthesisError("Storage changed since review; review deletion again.")
+    return execute_plan(config, plan)
+
+
+def execute_plan(config, plan):
     root = workspace(config)
     for namespace, key in plan["targets"]:
         if namespace == "narrator-research":
@@ -277,7 +383,7 @@ def execute_deletion(config, kind, ident, token):
     transaction_record(folder, plan["targets"], "staging")
     try:
         for namespace, key in plan["targets"]:
-            os.rename(root / namespace / key, folder / staged_name(namespace, key))
+            os.rename(target_path(root, namespace, key), folder / staged_name(namespace, key))
         transaction_record(folder, plan["targets"], "committed")
     except OSError:
         try:
