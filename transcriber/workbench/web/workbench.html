@@ -43,6 +43,18 @@
 <p id="local-auth-error" role="alert"></p>
 <p id="local-remember-status" role="status"></p>
 </section>
+<details id="production-editor" class="workbench-operation">
+<summary>Audiobook production</summary>
+<div id="narrator-panel" class="narrator-main narrator-workspace" role="region" aria-label="Audiobook production">
+{{narrator_editor}}
+</div>
+</details>
+<details id="transcription-details" class="workbench-operation">
+<summary>Transcription activity</summary>
+<div id="transcription-activity" role="region" aria-label="Transcription activity">
+{{transcriber_activity}}
+</div>
+</details>
 <section class="workbench-library" id="unified-library" aria-labelledby="library-heading">
 <div class="section-header"><h2 id="library-heading">Library</h2><div class="actions"><button id="new-ebook" type="button">Import EPUB</button><button id="refresh" class="secondary">Refresh library</button></div></div>
 <label class="search"><span>Find a book</span><input id="search" type="search" placeholder="Search title or author"></label>
@@ -58,12 +70,6 @@
 </div>
 {{narrator_actions}}
 </section>
-<div id="narrator-panel" class="narrator-main narrator-workspace" role="region" aria-label="Audiobook production">
-{{narrator_editor}}
-</div>
-<div id="transcription-activity" role="region" aria-label="Transcription activity">
-{{transcriber_activity}}
-</div>
 </main>
 </body>
 </html>

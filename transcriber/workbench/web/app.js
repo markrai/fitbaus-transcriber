@@ -6,6 +6,7 @@ let localAuth = null;
 let authBusy = false;
 let authEpoch = 0;
 let catalogLoading = false;
+let catalogRefreshQueued = false;
 let catalogReady = false;
 let bookIndex = new Map();
 let selected = new Set();
@@ -240,7 +241,11 @@ function renderBooks() {
 }
 
 async function refresh() {
-    if (catalogLoading || (!hosted && (authBusy || localAuth?.state !== "connected"))) return;
+    if (!hosted && (authBusy || localAuth?.state !== "connected")) return;
+    if (catalogLoading) {
+        if (!hosted) catalogRefreshQueued = true;
+        return;
+    }
     catalogLoading = true;
     const epoch = authEpoch;
     $("refresh").disabled = true;
@@ -267,7 +272,10 @@ async function refresh() {
     } finally {
         catalogLoading = false;
         $("refresh").disabled = false;
-        if (epoch !== authEpoch && localAuth?.state === "connected" && !$("transcriber-panel").hidden) refresh();
+        if (!hosted && localAuth?.state === "connected" && (catalogRefreshQueued || epoch !== authEpoch)) {
+            catalogRefreshQueued = false;
+            refresh();
+        }
     }
 }
 
@@ -276,6 +284,7 @@ async function status() {
         const data = await api("/api/status");
         const wasRunning = running;
         running = data.running;
+        if (!hosted && running && !wasRunning) $("transcription-details").open = true;
         if (!authBusy) showLocalAuth(data.auth);
         $("batch-state").textContent = running ? "Running" : "Idle";
         const activity = $("transcriber-activity");
@@ -597,6 +606,7 @@ async function refreshJobs(poll = false) {
 function resetCatalog() {
     ++authEpoch;
     catalogReady = false;
+    catalogRefreshQueued = false;
     books = [];
     bookIndex = new Map();
     selected.clear();

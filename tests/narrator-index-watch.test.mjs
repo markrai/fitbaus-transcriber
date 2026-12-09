@@ -53,11 +53,97 @@ function narratorHarness() {
             return {ok: true, json: async () => ({groups, project_count: 2, book_count: 1, delivery_available: false})};
         }});
     const source = readFileSync(new URL("../transcriber/workbench/web/narrator.js", import.meta.url), "utf8");
-    const start = source.indexOf("\nrefresh();\nconst narratorPanel");
+    const start = source.indexOf("\nrefresh();\nfunction loadCollections");
     assert.ok(start > 0);
     vm.runInContext(source.slice(0, start).replace(/^import[^\n]+\n/, ""), context);
     return {context, document, requests, books, node: id => document.getElementById(id)};
 }
+
+function unifiedHarness() {
+    const nodes = new Map();
+    const events = new Map();
+    class Node {
+        constructor(className = "", data = {}) {
+            this.className = className;
+            this.dataset = data;
+            this.children = [];
+            this.value = "";
+            this.hidden = false;
+            this.parentNode = null;
+            const classes = new Set(className.split(" "));
+            this.classList = {add: value => classes.add(value), remove: value => classes.delete(value),
+                contains: value => classes.has(value)};
+        }
+        append(node) {
+            if (node.parentNode) node.parentNode.children.splice(node.parentNode.children.indexOf(node), 1);
+            node.parentNode = this;
+            this.children.push(node);
+        }
+        querySelectorAll(selector) {
+            const name = selector.slice(1);
+            return this.children.flatMap(child => [
+                ...(child.classList.contains(name) ? [child] : []), ...child.querySelectorAll(selector)]);
+        }
+        addEventListener() {}
+        click() {}
+    }
+    const node = id => {
+        if (!nodes.has(id)) nodes.set(id, new Node());
+        return nodes.get(id);
+    };
+    const document = {documentElement: {dataset: {absAuth: "connected", workbenchReadableKeys: '["scope"]'}},
+        getElementById: node, addEventListener: (name, fn) => {
+            if (!events.has(name)) events.set(name, []);
+            events.get(name).push(fn);
+        }};
+    const emit = name => { for (const fn of events.get(name) || []) fn(); };
+    const remote = (id, title) => {
+        const card = new Node("workbench-remote-book", {bookId: id, searchText: title});
+        node("books").append(card);
+        return card;
+    };
+    const project = (title, publications) => {
+        const card = new Node("narrator-project-card", {searchText: title, publications: JSON.stringify(publications)});
+        node("library-books").append(card);
+        return card;
+    };
+    vm.runInNewContext(readFileSync(new URL("../transcriber/workbench/web/workbench.js", import.meta.url), "utf8"), {document});
+    return {document, node, emit, remote, project};
+}
+
+test("unified library joins only unambiguous scoped publication identities and preserves local projects", () => {
+    const {document, node, emit, remote, project} = unifiedHarness();
+    const alice = remote("item-a", "alice remote");
+    const sameTitle = remote("item-b", "alice remote");
+    const linked = project("alice local", [{key: "scope", item: "item-a"}]);
+    const unrelated = project("alice remote", [{key: "wrong-account", item: "item-b"}]);
+    const testBook = project("harbour fixture", []);
+    emit("workbench:projects-rendered");
+    assert.equal(linked.parentNode, alice);
+    assert.equal(unrelated.parentNode, node("library-books"));
+    assert.equal(testBook.parentNode, node("library-books"));
+    assert.equal(sameTitle.children.length, 0);
+    node("search").value = "alice local";
+    emit("workbench:catalog-rendered");
+    assert.equal(alice.hidden, false);
+    assert.equal(sameTitle.hidden, true);
+    assert.equal(testBook.hidden, true);
+    emit("workbench:before-catalog");
+    assert.equal(linked.parentNode, node("library-books"));
+    emit("workbench:catalog-rendered");
+    assert.equal(linked.parentNode, alice);
+    document.documentElement.dataset.absAuth = "signed_out";
+    emit("workbench:abs-auth");
+    assert.equal(linked.parentNode, node("library-books"));
+    document.documentElement.dataset.absAuth = "connected";
+    const duplicate = project("another local source", [{key: "scope", item: "item-a"}]);
+    emit("workbench:projects-rendered");
+    assert.equal(linked.parentNode, node("library-books"));
+    assert.equal(duplicate.parentNode, node("library-books"));
+    const multi = project("two publications", [{key: "scope", item: "item-a"}, {key: "scope", item: "item-b"}]);
+    emit("workbench:projects-rendered");
+    assert.equal(multi.parentNode, node("library-books"));
+});
 
 test("library renders on startup and a failed render can be retried", async () => {
     const {context, node} = narratorHarness();

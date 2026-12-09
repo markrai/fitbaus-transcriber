@@ -432,6 +432,7 @@ function controls() {
 function showSource(source, force = false) {
     if (!force && source?.manifest_sha256 === current?.manifest_sha256) return;
     current = source;
+    if (source && $("production-editor")) $("production-editor").open = true;
     ++sectionVersion;
     sectionReady = false;
     bookSelection = source ? source.sections.filter(r => r.eligible).map(r => r.index) : [];
@@ -534,7 +535,7 @@ function deliveryLabel(state) {
         transferred: "Transferred to Audiobookshelf",
         uncertain: "Upload result uncertain · check Audiobookshelf before retrying",
         audio_only: "Existing audiobook already transferred · EPUB not copied",
-        failed: "Delivery failed · local audiobook retained; retry from Narration Projects",
+        failed: "Delivery failed · local audiobook retained; retry from Library",
         destination_changed: "Private destination changed · previous delivery not retried",
         invalid: "Delivery record unavailable · inspect local workspace"})[state] || "";
 }
@@ -1252,6 +1253,7 @@ async function uploadEbook() {
     error("");
     controls();
     $("book").textContent = "Extracting ebook…";
+    if ($("production-editor")) $("production-editor").open = true;
     $("book-title").scrollIntoView({block: "start"});
     $("state").textContent = "Extracting EPUB";
     try {
@@ -1305,7 +1307,7 @@ async function submitBook(recoverOnly) {
         return;
     }
     if (selectionAlreadyMastered()) {
-        error("This selection already has a mastered audiobook. Continue from Narration Projects.");
+        error("This selection already has a mastered audiobook. Continue from the Library.");
         return;
     }
     const finish = matchingChapterRecovery();

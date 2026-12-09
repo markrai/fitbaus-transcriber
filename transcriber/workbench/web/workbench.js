@@ -68,7 +68,10 @@
     for (const name of ["workbench:catalog-rendered", "workbench:projects-rendered", "workbench:scope-changed", "workbench:abs-auth"])
         document.addEventListener(name, reconcile);
     $("search").addEventListener("input", reconcile);
-    $("new-ebook").addEventListener("click", () => $("ebook").click());
+    $("new-ebook").addEventListener("click", () => {
+        $("production-editor").open = true;
+        $("ebook").click();
+    });
     $("refresh").addEventListener("click", () => {
         $("library-refresh").click();
         $("abs-destination-refresh").click();
