@@ -11,7 +11,7 @@ import wave
 from transcriber.narrator_source import manifest, section
 from transcriber.narrator_synthesis import canonical, checkpoint, seal
 from transcriber.workbench.narrator import (
-    NarratorUIError, NarratorWorkbench, preview_plan, run_command, verified_audio,
+    NarratorUIError, NarratorWorkbench, audiobook_plan, preview_plan, restored_progress, run_command, verified_audio,
 )
 from transcriber.workbench.server import load_static_assets
 
@@ -100,6 +100,42 @@ class NarratorWorkbenchTests(unittest.TestCase):
             with self.assertRaises(NarratorUIError):
                 app.audio(job["job_id"], 0)
 
+    def test_restored_progress_verifies_saved_prefix(self):
+        source = fixture()
+        _, plan = audiobook_plan(source, {"manifest_sha256": source["manifest_sha256"],
+                                         "sections": [0], "reviewed": True, "license": True})
+        job = seal({"schema": "fitbaus.narrator-research-job/v1",
+                    "plan_sha256": plan["plan_sha256"], "segment_count": plan["segment_count"],
+                    "adapter_sha256": "b" * 64, "reference_profile_sha256": "c" * 64,
+                    "research_only": True, "synthesis_qualified": False}, "job_id")
+        stream = io.BytesIO()
+        with wave.open(stream, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(24000)
+            audio.writeframes(b"\x01\x00" * 24)
+        raw = stream.getvalue()
+        with tempfile.TemporaryDirectory() as temporary:
+            config = {"work_dir": temporary}
+            directory = Path(temporary) / "narrator-research" / job["job_id"]
+            directory.mkdir(parents=True)
+            (directory / "job.json").write_bytes(canonical(job))
+            self.assertIsNone(restored_progress(config, plan, source, {}))
+            (directory / "000000.wav").write_bytes(raw)
+            marker = directory / "000000.json"
+            marker.write_bytes(canonical(checkpoint(job["job_id"], plan["segments"][0], raw)))
+            recovered = restored_progress(config, plan, source, {0: "Chapter"})
+            self.assertEqual(recovered["job_id"], job["job_id"])
+            self.assertEqual(recovered["state"], "interrupted")
+            self.assertEqual(recovered["completed_segments"], 1)
+            self.assertEqual(recovered["segment_count"], plan["segment_count"])
+            self.assertEqual(recovered["selection"], [0])
+            self.assertEqual(recovered["sections"][0]["completed_segments"], 1)
+            self.assertEqual(recovered["audio_seconds"], 0.001)
+            marker.write_text('{"bad": true}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                restored_progress(config, plan, source, {})
+
     def test_progress_pipe_and_final_report(self):
         event = {"completed_segments": 1}
         report = {"job_id": "a" * 64}
@@ -145,7 +181,7 @@ class NarratorWorkbenchTests(unittest.TestCase):
             with self.subTest(route=route):
                 parser = Document()
                 parser.feed(assets[route][1].decode("utf-8"))
-                for id_ in ("books", "start", "ebook", "book-create", "error", "narrator-error",
+                for id_ in ("books", "start", "ebook", "book-create", "book-recovery", "book-recovery-progress", "error", "narrator-error",
                             "transcriber-panel", "narrator-panel"):
                     self.assertIn(id_, parser.ids)
                 self.assertNotIn("hidden", parser.ids[active + "-panel"])

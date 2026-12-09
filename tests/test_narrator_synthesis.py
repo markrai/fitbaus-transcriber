@@ -186,6 +186,16 @@ class ResearchJobTests(unittest.TestCase):
                 self.run_job(progress=events.append)
         self.assertEqual([event["completed_segments"] for event in events], [0])
 
+    def test_expected_job_refuses_new_identity(self):
+        first = self.run_job(max_new=1)
+        self.calls.clear()
+        with patch.dict("os.environ", {"FITBAUS_NARRATOR_EXPECTED_JOB": first["job_id"]}):
+            with self.assertRaisesRegex(SynthesisError, "resume refused"):
+                self.run_job(adapter_id="b" * 64)
+            self.assertEqual(self.calls, [])
+            result = self.run_job()
+        self.assertEqual(result["reused_segments"], 1)
+
     def test_interruption_preserves_committed_prefix(self):
         def interrupt(text, index):
             if index == 1:

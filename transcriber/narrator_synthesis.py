@@ -261,6 +261,9 @@ def run_research_job(root, source, review, plan, *, profile_path, audio_path, te
                 "reference_profile_sha256": sha(canonical(profile)),
                 "adapter_sha256": adapter_id, "segment_count": plan["segment_count"],
                 "research_only": True, "synthesis_qualified": False}, "job_id")
+    expected_job = os.environ.get("FITBAUS_NARRATOR_EXPECTED_JOB")
+    if expected_job is not None and expected_job != job["job_id"]:
+        raise SynthesisError("Saved narration job identity changed; resume refused")
     directory = Path(root) / "narrator-research" / job["job_id"]
     if directory.parent.is_symlink():
         raise SynthesisError("Research store must not be a symlink")
