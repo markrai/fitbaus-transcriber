@@ -22,6 +22,8 @@ from .audiobook_delivery import (delivery_root, publish_file, destination_identi
                                  delivery_summary, deliver_project)
 from .audiobook_projects import list_projects, read_project, save_project
 from .audiobook_index import check_delivery_index
+from . import audiobook_api_delivery as api_delivery
+from transcriber.audiobookshelf import SourceError
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_UPLOAD_BYTES = MAX_SOURCE_BYTES
@@ -621,7 +623,8 @@ class NarratorWorkbench:
                   "segment_count": plan["segment_count"], "sections": sections,
                   "elapsed_s": elapsed, "eta_s": eta, "audio_seconds": round(book.get("audio_frames", 0) / 24000, 1),
                   "book": book["assembled"], "delivery": book.get("delivery", "local"),
-                  "mastering_progress": book.get("mastering_progress")}
+                  "mastering_progress": book.get("mastering_progress"),
+                  "delivery_progress": book.get("delivery_progress")}
         return output
 
     def status(self):
@@ -745,7 +748,7 @@ class NarratorWorkbench:
             except (OSError, SynthesisError, ValueError):
                 raise NarratorUIError("Preview audio failed integrity verification.", 404) from None
 
-    def create(self, request):
+    def create(self, request, *, api_target=None, api_sender=None):
         with self.lock:
             if self.running:
                 raise NarratorUIError("A Narrator job is already running.", 409)
@@ -757,8 +760,10 @@ class NarratorWorkbench:
             automatic = request.get("deliver_to_abs", False)
             if type(automatic) is not bool:
                 raise NarratorUIError("Invalid automatic delivery approval.")
-            destination = destination_identity() if automatic else None
-            if automatic and destination is None:
+            if api_target is not None and (not automatic or api_sender is None):
+                raise NarratorUIError("Invalid API delivery approval.")
+            destination = destination_identity() if automatic and api_target is None else None
+            if automatic and destination is None and api_target is None:
                 raise NarratorUIError("Configure the private Audiobookshelf destination first.")
             try:
                 review, plan = audiobook_plan(self.source, {k: v for k, v in request.items() if k not in ("deliver_to_abs", "recover_from_job")})
@@ -783,7 +788,7 @@ class NarratorWorkbench:
                          "state": "assembling" if recovery_job else "running", "error": None, "started": time.monotonic(),
                          "assembled": None, "paused": False, "cancelled": False,
                          "wake": threading.Event(), "delivery": "pending" if automatic else "local",
-                         "delivery_destination": destination,
+                         "delivery_destination": destination, "api_target": api_target, "api_sender": api_sender,
                          "delivery_project": project["project_id"] if automatic else None,
                          "recover_from_job": recovery_job}
             worker = threading.Thread(target=self.run_book, daemon=False)
@@ -962,9 +967,29 @@ class NarratorWorkbench:
                         "m4b_bytes": assembled["m4b_bytes"], "mastering": assembled.get("mastering")}
                     book["record"] = assembled
                     automatic = book.get("delivery_destination")
-                    if automatic:
+                    api_target = book.get("api_target")
+                    if automatic or api_target:
                         book["delivery"] = "transferring"
-                if automatic:
+                if api_target:
+                    def upload_progress(sent, total):
+                        with self.lock:
+                            book["delivery_progress"] = {"sent": sent, "total": total}
+
+                    try:
+                        with self.delivery_lock:
+                            api_delivery.prepare_delivery(config, assembled["job_id"], assembled["book_id"],
+                                                          book["delivery_project"], api_target)
+                            book["api_sender"](config, assembled["job_id"], assembled["book_id"],
+                                               book["delivery_project"], api_target, upload_progress)
+                    except Exception:
+                        pass
+                    finally:
+                        summary = api_delivery.api_summary(config, assembled["job_id"], assembled["book_id"])
+                        with self.lock:
+                            book["delivery"] = (summary or {}).get("state", "failed")
+                            if book["delivery"] == "indexed":
+                                book["delivery"] = "transferred"
+                elif automatic:
                     try:
                         with self.delivery_lock:
                             result = deliver_project(config, assembled["job_id"], assembled["book_id"],
@@ -1056,7 +1081,10 @@ class NarratorWorkbench:
         try:
             result = list_books(config, exclude)
             for item in result["books"]:
-                item["delivery"] = delivery_summary(config, item["job_id"], item["book_id"])
+                api = api_delivery.api_summary(config, item["job_id"], item["book_id"])
+                item["api_delivery"] = api
+                item["delivery"] = (("transferred" if api["state"] == "indexed" else api["state"])
+                                    if api is not None else delivery_summary(config, item["job_id"], item["book_id"]))
             try:
                 delivery_root(config)
                 result["delivery_available"] = True
@@ -1078,10 +1106,54 @@ class NarratorWorkbench:
                     raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
                 config = read_config()
             try:
+                if api_delivery.api_receipt(config, request["job_id"], request["book_id"]) is not None:
+                    return api_delivery.check_api_index(config, library, request["job_id"], request["book_id"])
                 return check_delivery_index(config, library, request["job_id"], request["book_id"])
+            except SourceError as error:
+                return {"state": "sign_in" if error.code in ("unauthorized", "login_rejected") else "unavailable"}
             except (OSError, ValueError, TypeError, KeyError, RecursionError):
                 raise NarratorUIError("Cannot verify the delivery record or index configuration.") from None
         finally:
+            self.delivery_lock.release()
+
+    def deliver_api(self, library, request, target):
+        if (not isinstance(request, dict) or set(request) != {"job_id", "book_id", "private_research"}
+                or request["private_research"] is not True
+                or not is_digest(request["job_id"]) or not is_digest(request["book_id"])):
+            raise NarratorUIError("Explicit private research delivery approval is required.", 400)
+        if not self.delivery_lock.acquire(blocking=False):
+            raise NarratorUIError("An audiobook delivery is already in progress.", 409)
+        job, book_id = request["job_id"], request["book_id"]
+        started = False
+        try:
+            with self.lock:
+                if self.running:
+                    raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
+                config = read_config()
+                self.running = started = True
+            record, _ = record_for(config, job)
+            if record["book_id"] != book_id:
+                raise SynthesisError("Audiobook changed; refresh the library.")
+            existing = api_delivery.api_receipt(config, job, book_id)
+            project_id = existing["project_id"] if existing else api_delivery.matching_project(config, record)
+            return api_delivery.deliver_api(config, library, job, book_id, project_id, target)
+        except NarratorUIError:
+            raise
+        except SourceError:
+            raise NarratorUIError("Audiobookshelf connection or permission unavailable; saved audio retained.", 409) from None
+        except SynthesisError as error:
+            raise NarratorUIError(str(error)) from None
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            raise NarratorUIError("API delivery could not be verified; saved audio retained.") from None
+        finally:
+            if started:
+                with self.lock:
+                    self.running = False
+                    if (self.book and self.book.get("job_id") == job
+                            and (self.book.get("assembled") or {}).get("book_id") == book_id):
+                        summary = api_delivery.api_summary(config, job, book_id)
+                        if summary:
+                            self.book["delivery"] = ("transferred" if summary["state"] == "indexed" else summary["state"])
             self.delivery_lock.release()
 
     def deliver(self, request):
@@ -1097,6 +1169,8 @@ class NarratorWorkbench:
                     raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
                 config = read_config()
                 try:
+                    if api_delivery.api_receipt(config, request["job_id"], request["book_id"]) is not None:
+                        raise SynthesisError("Use the original authenticated API delivery destination.")
                     receipt = delivery_receipt(config, request["job_id"], request["book_id"])
                     if receipt is not None:
                         return deliver_project(config, request["job_id"], request["book_id"],
