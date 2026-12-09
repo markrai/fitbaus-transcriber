@@ -98,15 +98,27 @@ function controls() {
     const blocked = recoveryError && restoredSelection?.join(",") === bookSelection.join(",");
     const chapterSource = completedChapterSource();
     const finish = matchingChapterRecovery();
-    $("book-completed-recovery").hidden = busy || !chapterSource;
-    $("book-use-completed").disabled = busy || !chapterSource;
+    const allCompletedSelected = chapterSource && bookSelection.length === chapterSource.complete.length &&
+        bookSelection.every(index => chapterSource.complete.includes(index));
+    $("book-completed-recovery").hidden = busy || !chapterSource || Boolean(allCompletedSelected);
+    $("book-use-completed").disabled = busy || !chapterSource || Boolean(allCompletedSelected);
     if (chapterSource) {
+        const remaining = chapterSource.book.sections.length - chapterSource.complete.length;
         $("book-completed-note").textContent = chapterSource.complete.length + " of " + chapterSource.book.sections.length +
-            " chapters complete. Finish using verified audio only; omitted chapters will not be narrated.";
+            " chapters fully narrated. Skip " + remaining + " unfinished " + (remaining === 1 ? "chapter" : "chapters") +
+            " to avoid further narration.";
     }
     $("book-create").textContent = saved ? "Resume audiobook" : "Create audiobook";
+    $("book-create").title = saved ?
+        "Continue narrating the unfinished segments of the selected chapters, then assemble the audiobook." :
+        "Narrate the selected chapters, reusing matching saved audio, then assemble the audiobook.";
+    $("book-create-help").textContent = saved ?
+        "Continue narrating unfinished segments, then assemble the M4B." :
+        "Narrates the selected chapters in reading order, reusing matching saved audio.";
     $("book-create").hidden = Boolean(finish);
+    $("book-create-help").hidden = Boolean(finish);
     $("book-finish").hidden = !finish;
+    $("book-finish-help").hidden = !finish;
     $("book-finish").disabled = busy || !configured || !finish || !$("book-reviewed").checked || !$("book-license").checked;
     $("book-recovery").hidden = !saved || busy;
     if (saved && !busy) {
@@ -783,7 +795,7 @@ async function submitBook(recoverOnly) {
         return;
     }
     if (!recoverOnly && finish) {
-        error("Use Finish audiobook to reuse completed chapters without synthesis.");
+        error("Choose Create M4B from saved audio to assemble completed chapters without new narration.");
         return;
     }
     error("");
