@@ -36,15 +36,19 @@ class WorkbenchBusyError(ValueError):
 
 
 class Workbench:
-    def __init__(self, library, server, profile, root, narrator=None):
+    def __init__(self, library, server, profile, root, narrator=None, *, transcription_error=None):
         self.library = library
         self.server = server
         self.profile = profile
         self.root = root
-        root.mkdir(parents=True, exist_ok=True)
-        self.review = VisualReview(root)
+        self.transcription_error = transcription_error
+        self.review = None
+        self.engine = None
+        if transcription_error is None:
+            root.mkdir(parents=True, exist_ok=True)
+            self.review = VisualReview(root)
+            self.engine = GpuEngine(profile.rsplit(":", 1)[1])
         self.narrator = narrator if narrator is not None else NarratorWorkbench()
-        self.engine = GpuEngine(profile.rsplit(":", 1)[1])
         self.lock = threading.Lock()
         self.catalog = {}
         self.jobs = {}
@@ -52,7 +56,12 @@ class Workbench:
         self.gpu_error = None
         self.inspecting_epub = False
         self.history_path = root / "history.json"
-        self.history = json.loads(self.history_path.read_text("ascii")) if self.history_path.exists() else {}
+        self.history = (json.loads(self.history_path.read_text("ascii"))
+                        if transcription_error is None and self.history_path.exists() else {})
+
+    def require_transcription(self):
+        if self.transcription_error is not None:
+            raise LocalAuthError(self.transcription_error, 503)
 
     def books(self):
         books = self.library.books()
@@ -85,6 +94,7 @@ class Workbench:
             item, lambda: prepare_enrichment(self.library, self.profile, item, file_id, self.root))
 
     def inspect_companion(self, item, inspect, *private_fields):
+        self.require_transcription()
         with self.lock:
             if not isinstance(item, str) or item not in self.catalog:
                 raise WorkbenchSelectionError("Unknown book; refresh the library")
@@ -98,6 +108,7 @@ class Workbench:
                 self.inspecting_epub = False
 
     def review_open(self, artifact_id):
+        self.require_transcription()
         result = self.review.open(artifact_id)
         with self.lock:
             title = self.catalog.get(result["item_id"], {}).get("title")
@@ -107,6 +118,7 @@ class Workbench:
         return {**result, "title": title if book_url else None, "book_url": book_url}
 
     def stage_visuals(self, artifact_id):
+        self.require_transcription()
         with self.lock:
             if self.running or self.inspecting_epub:
                 raise WorkbenchBusyError("Workbench is busy; wait for the current operation")
@@ -124,6 +136,7 @@ class Workbench:
         return self.library.cover(item)
 
     def start(self, ids, include_ebook=True):
+        self.require_transcription()
         if type(include_ebook) is not bool:
             raise ValueError("Invalid enrichment preference")
         with self.lock:
@@ -250,10 +263,11 @@ class LocalWorkbench:
         self.connecting = False
         self.requests = 0
         self.configuration_error = None
+        self.transcription_configuration_error = None
+        if not args.server_url and (not args.ssh_host or not args.remote_dir):
+            self.transcription_configuration_error = "Configure --server-url or --ssh-host and --remote-dir for transcription."
         if not args.abs_url:
-            self.configuration_error = "Configure --abs-url or FITBAUS_ABS_URL for Transcriber."
-        elif not args.server_url and (not args.ssh_host or not args.remote_dir):
-            self.configuration_error = "Configure --server-url or --ssh-host and --remote-dir for Transcriber."
+            self.configuration_error = "Configure --abs-url or FITBAUS_ABS_URL for Audiobookshelf."
         else:
             try:
                 self.args.abs_url = SourceConfig("local", args.abs_url).base_url
@@ -299,7 +313,11 @@ class LocalWorkbench:
             value = self.connected.status() if self.connected is not None else {"running": False, "jobs": {}}
             if state != "connected" and not value["running"]:
                 value = {"running": False, "jobs": {}}
+            transcription_error = (self.connected.transcription_error if self.connected is not None
+                                   else self.transcription_configuration_error)
             value["auth"] = {"state": state, "configuration_error": self.configuration_error,
+                             "transcription_ready": state == "connected" and transcription_error is None,
+                             "transcription_error": transcription_error,
                              "insecure_http": bool(self.args.abs_url and self.args.abs_url.startswith("http://")),
                              "operator_token": bool(self.args.server_url), "can_change": not self._busy(),
                              "remember_available": self.remembered_login.available,
@@ -330,8 +348,12 @@ class LocalWorkbench:
             raise LocalAuthError("Invalid remember-login preference.", 400)
         if remember and not self.remembered_login.available:
             raise LocalAuthError("Remembering login requires Windows user protection.", 400)
-        credentials = validated_credentials({k: v for k, v in value.items() if k != "remember"},
-                                            bool(self.args.server_url), self.args.abs_url.startswith("http://"))
+        supplied = {k: v for k, v in value.items() if k != "remember"}
+        if self.args.server_url and supplied.get("operator_token") == "":
+            supplied.pop("operator_token")
+        credentials = validated_credentials(supplied,
+                                            bool(self.args.server_url and "operator_token" in supplied),
+                                            self.args.abs_url.startswith("http://"))
         with self.lock:
             if self._busy():
                 raise LocalAuthError("Wait for the current Transcriber operation to finish.", 409)
@@ -340,25 +362,11 @@ class LocalWorkbench:
             self.connecting = True
         try:
             try:
-                require_ffmpeg()
-            except WorkbenchError:
-                raise LocalAuthError("FFmpeg is unavailable. Install it or restore PATH, then retry.", 503) from None
-            try:
-                if self.args.server_url:
-                    from .direct import DirectTranscriberServer
-                    destination = DirectTranscriberServer(self.args.server_url, credentials["operator_token"])
-                else:
-                    destination = TranscriberServer(self.args.ssh_host, self.args.remote_dir)
-                config = destination.configuration()
-                source_id, profile = config["source_id"], config["profile"]
-            except Exception:
-                raise LocalAuthError("Cannot connect to the configured Transcriber server. Check transport and operator access.", 502) from None
-            try:
                 if credentials["method"] == "password":
-                    library = LocalLibrary.login(self.args.abs_url, source_id,
+                    library = LocalLibrary.login(self.args.abs_url, "local",
                                                  credentials["username"], credentials["password"])
                 else:
-                    library = LocalLibrary(self.args.abs_url, source_id, credentials["token"])
+                    library = LocalLibrary(self.args.abs_url, "local", credentials["token"])
                 library.authorized(library.source.check_access)
             except SourceError as error:
                 rejected = error.code in ("unauthorized", "forbidden", "login_rejected")
@@ -367,10 +375,7 @@ class LocalWorkbench:
                                      401 if rejected else 502) from None
             except ValueError:
                 raise LocalAuthError("Invalid Audiobookshelf credentials or configuration.", 400) from None
-            try:
-                instance = Workbench(library, destination, profile, self.root, narrator=self.narrator)
-            except Exception:
-                raise LocalAuthError("Cannot open Transcriber workspace. Check local storage and configuration.", 503) from None
+            instance = self.initialize_transcription(library, credentials)
             with self.lock:
                 self.connected = instance
                 self.remember_notice = ""
@@ -385,6 +390,37 @@ class LocalWorkbench:
         finally:
             with self.lock:
                 self.connecting = False
+
+    def initialize_transcription(self, library, credentials):
+        error = self.transcription_configuration_error
+        if error is None:
+            try:
+                require_ffmpeg()
+            except WorkbenchError:
+                error = "FFmpeg is unavailable. Install it or restore PATH, then reconnect."
+        if error is None:
+            try:
+                if self.args.server_url:
+                    if not credentials.get("operator_token"):
+                        raise ValueError("Missing operator credential")
+                    from .direct import DirectTranscriberServer
+                    destination = DirectTranscriberServer(self.args.server_url, credentials["operator_token"])
+                else:
+                    destination = TranscriberServer(self.args.ssh_host, self.args.remote_dir)
+                config = destination.configuration()
+                source = SourceConfig(config["source_id"], self.args.abs_url)
+                profile = config["profile"]
+            except Exception:
+                error = "Transcriber server unavailable. Check transport and operator access, then reconnect."
+        if error is None:
+            original = library.source.config
+            try:
+                library.source.config = source
+                return Workbench(library, destination, profile, self.root, narrator=self.narrator)
+            except Exception:
+                library.source.config = original
+                error = "Cannot open Transcriber workspace. Check local storage and configuration, then reconnect."
+        return Workbench(library, None, None, self.root, narrator=self.narrator, transcription_error=error)
 
     def narrator_api_send(self, config, job, book_id, project_id, target, progress):
         with self.transcriber() as instance:
@@ -475,6 +511,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def transcriber_get(self, workbench):
         if self.path.startswith("/api/review/image/"):
+            if isinstance(workbench, Workbench):
+                workbench.require_transcription()
             try:
                 artifact, digest = self.path.removeprefix("/api/review/image/").split("/")
                 self.send(200, "image/png", workbench.review.image(artifact, digest))
@@ -707,6 +745,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(value, dict):
                 raise ValueError()
             with self.server.workbench.transcriber() as workbench:
+                if isinstance(workbench, Workbench):
+                    workbench.require_transcription()
                 if self.path in review_routes:
                     review = workbench.review
                     actions = {"/api/review/list": (review.list, ()),
