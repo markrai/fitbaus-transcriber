@@ -11,7 +11,8 @@ import wave
 from transcriber.narrator_source import manifest, section
 from transcriber.narrator_synthesis import canonical, checkpoint, seal
 from transcriber.workbench.narrator import (
-    NarratorUIError, NarratorWorkbench, audiobook_plan, preview_plan, restored_progress, run_command, verified_audio,
+    NarratorUIError, NarratorWorkbench, audiobook_plan, preview_plan, recover_completed_chapters,
+    restored_progress, run_command, verified_audio,
 )
 from transcriber.workbench.server import load_static_assets
 
@@ -136,6 +137,56 @@ class NarratorWorkbenchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 restored_progress(config, plan, source, {})
 
+    def test_recover_completed_chapters_without_synthesis(self):
+        source = fixture()
+        request = {"manifest_sha256": source["manifest_sha256"], "reviewed": True, "license": True}
+        _, original = audiobook_plan(source, {**request, "sections": [0, 1]})
+        review, plan = audiobook_plan(source, {**request, "sections": [0]})
+        job = seal({"schema": "fitbaus.narrator-research-job/v1",
+                    "plan_sha256": original["plan_sha256"], "segment_count": original["segment_count"],
+                    "adapter_sha256": "b" * 64, "reference_profile_sha256": "c" * 64,
+                    "research_only": True, "synthesis_qualified": False}, "job_id")
+        stream = io.BytesIO()
+        with wave.open(stream, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(24000)
+            audio.writeframes(b"\x01\x00" * 24)
+        raw = stream.getvalue()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = {"work_dir": temporary}
+            directory = root / "narrator-research" / job["job_id"]
+            directory.mkdir(parents=True)
+            (directory / "job.json").write_bytes(canonical(job))
+            inputs = root / "inputs" / original["plan_sha256"]
+            inputs.mkdir(parents=True)
+            (inputs / "plan.json").write_bytes(canonical(original))
+            with self.assertRaises(ValueError):
+                recover_completed_chapters(config, source, review, plan, job["job_id"])
+            for segment in original["segments"]:
+                if segment["section_index"] != 0:
+                    continue
+                stem = f'{segment["index"]:06d}'
+                (directory / (stem + ".wav")).write_bytes(raw)
+                (directory / (stem + ".json")).write_bytes(canonical(checkpoint(job["job_id"], segment, raw)))
+            before = {path.name: path.read_bytes() for path in directory.iterdir()}
+            result = recover_completed_chapters(config, source, review, plan, job["job_id"])
+            self.assertNotEqual(result["job_id"], job["job_id"])
+            self.assertEqual(result["generated_segments"], 0)
+            self.assertEqual(result["completed_segments"], plan["segment_count"])
+            self.assertEqual(result["audio_frames"], 24 * plan["segment_count"])
+            for segment in plan["segments"]:
+                self.assertEqual(verified_audio(root, plan, result, segment["index"]), raw)
+            self.assertEqual(recover_completed_chapters(config, source, review, plan, job["job_id"]), result)
+            self.assertEqual({path.name: path.read_bytes() for path in directory.iterdir()}, before)
+            missing_review, missing_plan = audiobook_plan(source, {**request, "sections": [1]})
+            with self.assertRaises(ValueError):
+                recover_completed_chapters(config, source, missing_review, missing_plan, job["job_id"])
+            (directory / "000000.wav").write_bytes(b"corrupted")
+            with self.assertRaises(ValueError):
+                recover_completed_chapters(config, source, review, plan, job["job_id"])
+
     def test_progress_pipe_and_final_report(self):
         event = {"completed_segments": 1}
         report = {"job_id": "a" * 64}
@@ -181,7 +232,7 @@ class NarratorWorkbenchTests(unittest.TestCase):
             with self.subTest(route=route):
                 parser = Document()
                 parser.feed(assets[route][1].decode("utf-8"))
-                for id_ in ("books", "start", "ebook", "book-create", "book-recovery", "book-recovery-progress", "error", "narrator-error",
+                for id_ in ("books", "start", "ebook", "book-create", "book-recovery", "book-recovery-progress", "book-use-completed", "error", "narrator-error",
                             "transcriber-panel", "narrator-panel"):
                     self.assertIn(id_, parser.ids)
                 self.assertNotIn("hidden", parser.ids[active + "-panel"])
