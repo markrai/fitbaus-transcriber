@@ -82,6 +82,7 @@ def list_books(config, exclude=None):
             try:
                 record, _ = record_for(config, entry.name)
                 books.append({"job_id": record["job_id"], "book_id": record["book_id"],
+                              "plan_sha256": record["plan_sha256"],
                               "title": record["title"], "author": record["author"],
                               "seconds": record["seconds"], "chapters": len(record["chapters"]),
                               "m4b_bytes": record["m4b_bytes"], "mastering": record.get("mastering")})

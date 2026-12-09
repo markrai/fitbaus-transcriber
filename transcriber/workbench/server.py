@@ -507,6 +507,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(narrator.status())
             elif self.path == "/api/narrator/library":
                 self.json(narrator.library())
+            elif self.path == "/api/narrator/collection":
+                self.json(narrator.collection())
             elif self.path == "/api/narrator/destinations":
                 with self.server.workbench.transcriber() as instance:
                     rows = api_delivery.destinations(instance.library)
