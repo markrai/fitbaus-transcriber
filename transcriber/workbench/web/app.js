@@ -579,7 +579,15 @@ function authControls() {
     const connected = state === "connected";
     const ready = localAuth?.can_change && !authBusy;
     $("local-login").hidden = !["signed_out", "expired", "connecting"].includes(state);
-    $("local-signout").hidden = !connected;
+    $("local-signout").hidden = !connected && !localAuth?.remembered;
+    $("local-signout").textContent = localAuth?.remembered ?
+        (connected ? "Sign out and forget" : "Forget saved login") : "Sign out";
+    $("local-remember-option").hidden = !localAuth?.remember_available;
+    $("local-remember").disabled = !ready || !localAuth?.remember_available;
+    $("local-remember-note").textContent = localAuth?.operator_token ?
+        "Save the Audiobookshelf login, HTTP consent and required operator credential with Windows user protection." :
+        "Save this login and HTTP consent with Windows user protection for automatic sign-in on restart.";
+    $("local-remember-status").textContent = localAuth?.remember_notice || "";
     $("local-signout").disabled = !ready;
     $("local-connect").disabled = !ready || (localAuth?.insecure_http && !$("local-http-confirm").checked);
     $("local-method").disabled = !ready;
@@ -606,8 +614,9 @@ function showLocalAuth(auth) {
         if (auth.state === "connected") $("local-auth-error").textContent = "";
     }
     $("local-auth-status").textContent = ({
-        connected: "Connected. Audiobookshelf credentials are held in Workbench memory.",
-        signed_out: "Sign in to your configured Audiobookshelf library. Narrator does not require sign-in.",
+        connected: auth.remembered ? "Connected · login remembered on this Windows account." :
+            "Connected. Audiobookshelf credentials are held in Workbench memory.",
+        signed_out: "Sign in to Audiobookshelf for transcription and automatic audiobook delivery. Local-only narration does not require sign-in.",
         expired: "Audiobookshelf access expired. Sign in again when the current operation finishes.",
         connecting: "Connecting to the configured servers…",
         unconfigured: auth.configuration_error
@@ -620,6 +629,7 @@ function showLocalAuth(auth) {
 function clearSecrets() {
     for (const id of ["local-username", "local-password", "local-token", "local-operator"]) $(id).value = "";
     $("local-http-confirm").checked = false;
+    $("local-remember").checked = false;
 }
 
 function initLocalAuth() {
@@ -632,7 +642,8 @@ function initLocalAuth() {
         event.preventDefault();
         if ($("local-connect").disabled || authBusy) return;
         const method = $("local-method").value;
-        const value = {method, allow_insecure: $("local-http-confirm").checked};
+        const value = {method, allow_insecure: $("local-http-confirm").checked,
+            remember: Boolean(localAuth?.remember_available && $("local-remember").checked)};
         if (method === "password") {
             value.username = $("local-username").value;
             value.password = $("local-password").value;
@@ -660,7 +671,7 @@ function initLocalAuth() {
         authControls();
         try {
             await api("/api/auth/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
-            showLocalAuth({...localAuth, state: "signed_out"});
+            showLocalAuth({...localAuth, state: "signed_out", remembered: false, remember_notice: ""});
         } catch (error) {
             $("local-auth-error").textContent = error.message;
         } finally {
