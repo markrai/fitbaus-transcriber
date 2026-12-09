@@ -181,7 +181,7 @@ class NarratorWorkbenchTests(unittest.TestCase):
             with self.subTest(route=route):
                 parser = Document()
                 parser.feed(assets[route][1].decode("utf-8"))
-                for id_ in ("books", "start", "ebook", "book-create", "error", "narrator-error",
+                for id_ in ("books", "start", "ebook", "book-create", "book-recovery", "book-recovery-progress", "error", "narrator-error",
                             "transcriber-panel", "narrator-panel"):
                     self.assertIn(id_, parser.ids)
                 self.assertNotIn("hidden", parser.ids[active + "-panel"])
