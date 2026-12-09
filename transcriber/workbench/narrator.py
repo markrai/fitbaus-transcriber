@@ -10,7 +10,7 @@ import time
 from transcriber.narrator_source import MAX_SOURCE_BYTES, SourcePreparationError, prepare_epub
 from transcriber.narrator_synthesis import (
     JOB_SCHEMA, MAX_JOB_AUDIO_BYTES, MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
-    checked_source, create_plan, is_digest, read_object, review_template, seal,
+    checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal,
 )
 from .audiobook import (
     BITRATE, MASTERED_BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
@@ -343,6 +343,102 @@ def render_preview(config, source, review, plan, max_new=1, progress=None):
     return root, result
 
 
+def recover_completed_chapters(config, source, review, plan, original_job_id):
+    if not is_digest(original_job_id):
+        raise SynthesisError("Invalid recovery job identity")
+    root = Path(config["work_dir"])
+    jobs = root / "narrator-research"
+    original_dir = jobs / original_job_id
+    inputs = root / "inputs"
+    if any(path.is_symlink() for path in (root, jobs, original_dir, inputs)):
+        raise SynthesisError("Invalid recovery workspace")
+    original = read_object(original_dir / "job.json", 16384)
+    keys = {"schema", "plan_sha256", "reference_profile_sha256", "adapter_sha256",
+            "segment_count", "research_only", "synthesis_qualified", "job_id"}
+    if (not isinstance(original, dict) or set(original) != keys
+            or original["schema"] != JOB_SCHEMA or original["job_id"] != original_job_id
+            or not all(is_digest(original[key]) for key in
+                       ("plan_sha256", "reference_profile_sha256", "adapter_sha256"))
+            or type(original["segment_count"]) is not int
+            or original["research_only"] is not True or original["synthesis_qualified"] is not False
+            or seal({key: value for key, value in original.items() if key != "job_id"}, "job_id") != original):
+        raise SynthesisError("Invalid original recovery job")
+    original_inputs = inputs / original["plan_sha256"]
+    if original_inputs.is_symlink():
+        raise SynthesisError("Invalid original recovery plan directory")
+    old_plan = read_object(original_inputs / "plan.json", MAX_JSON_BYTES)
+    if not isinstance(old_plan, dict) or not isinstance(old_plan.get("segments"), list):
+        raise SynthesisError("Invalid original recovery plan")
+    try:
+        original_sections = sorted({segment["section_index"] for segment in old_plan["segments"]})
+        _, rebuilt = audiobook_plan(source, {"manifest_sha256": source["manifest_sha256"],
+                                            "sections": original_sections, "reviewed": True, "license": True})
+    except (KeyError, TypeError, ValueError):
+        raise SynthesisError("Original recovery plan cannot be reproduced") from None
+    if (rebuilt != old_plan or original["plan_sha256"] != rebuilt["plan_sha256"]
+            or original["segment_count"] != rebuilt["segment_count"]):
+        raise SynthesisError("Original recovery plan changed")
+    selected = {segment["section_index"] for segment in plan["segments"]}
+    if not selected or not selected < set(original_sections):
+        raise SynthesisError("Recovery requires a strict subset of the original chapters")
+    old_segments = [segment for segment in rebuilt["segments"] if segment["section_index"] in selected]
+    if (len(old_segments) != plan["segment_count"]
+            or any({**old, "index": new["index"]} != new
+                   for old, new in zip(old_segments, plan["segments"]))):
+        raise SynthesisError("Selected chapter segment identities changed")
+    if create_plan(source, review) != plan:
+        raise SynthesisError("Recovery selection does not match the reviewed source")
+    original_report = {"job_id": original_job_id, "adapter_sha256": original["adapter_sha256"],
+                       "completed_segments": original["segment_count"]}
+    target = seal({**{key: value for key, value in original.items() if key != "job_id"},
+                   "plan_sha256": plan["plan_sha256"], "segment_count": plan["segment_count"]}, "job_id")
+    target_dir = jobs / target["job_id"]
+    target_inputs = inputs / plan["plan_sha256"]
+    if target_dir.is_symlink() or target_inputs.is_symlink():
+        raise SynthesisError("Invalid recovered job destination")
+    total_frames = total_bytes = 0
+    for old in old_segments:
+        raw = verified_audio(root, rebuilt, original_report, old["index"])
+        marker = checkpoint(original_job_id, old, raw)
+        total_frames += marker["frames"]
+        total_bytes += marker["audio_bytes"]
+        if total_bytes > MAX_JOB_AUDIO_BYTES:
+            raise SynthesisError("Recovered audio exceeds checkpoint storage limit")
+    target_inputs.mkdir(parents=True, exist_ok=True)
+    for name, value in (("source", source), ("review", review), ("plan", plan)):
+        persist(target_inputs / (name + ".json"), canonical(value))
+    with job_lock(target_dir):
+        job_path = target_dir / "job.json"
+        if job_path.exists() or job_path.is_symlink():
+            if read_object(job_path, 16384) != target:
+                raise SynthesisError("Recovered job metadata conflicts")
+        else:
+            if any(path.name != "job.lock" for path in target_dir.iterdir()):
+                raise SynthesisError("Unexpected files in recovered job destination")
+            atomic_bytes(job_path, canonical(target))
+        for old, new in zip(old_segments, plan["segments"]):
+            raw = verified_audio(root, rebuilt, original_report, old["index"])
+            stem = f'{new["index"]:06d}'
+            audio = target_dir / (stem + ".wav")
+            marker_path = target_dir / (stem + ".json")
+            marker = checkpoint(target["job_id"], new, raw)
+            if marker_path.exists() or marker_path.is_symlink():
+                if (read_object(marker_path, 16384) != marker
+                        or bounded_audio(audio) != raw):
+                    raise SynthesisError("Recovered checkpoint conflicts with existing audio")
+            else:
+                if audio.exists() or audio.is_symlink():
+                    if bounded_audio(audio) != raw:
+                        raise SynthesisError("Uncommitted recovered audio conflicts")
+                else:
+                    atomic_bytes(audio, raw)
+                atomic_bytes(marker_path, canonical(marker))
+    return {"job_id": target["job_id"], "adapter_sha256": target["adapter_sha256"],
+            "completed_segments": plan["segment_count"], "segment_count": plan["segment_count"],
+            "audio_frames": total_frames, "reused_segments": plan["segment_count"],
+            "generated_segments": 0}
+
+
 def restored_progress(config, plan, source, titles):
     root = Path(config["work_dir"])
     directory = root / "narrator-research"
@@ -600,6 +696,9 @@ class NarratorWorkbench:
                 raise NarratorUIError("A Narrator job is already running.", 409)
             if not isinstance(request, dict):
                 raise NarratorUIError("Invalid audiobook request.")
+            recovery_job = request.get("recover_from_job")
+            if "recover_from_job" in request and not is_digest(recovery_job):
+                raise NarratorUIError("Invalid completed-chapter recovery identity.")
             automatic = request.get("deliver_to_abs", False)
             if type(automatic) is not bool:
                 raise NarratorUIError("Invalid automatic delivery approval.")
@@ -607,11 +706,11 @@ class NarratorWorkbench:
             if automatic and destination is None:
                 raise NarratorUIError("Configure the private Audiobookshelf destination first.")
             try:
-                review, plan = audiobook_plan(self.source, {k: v for k, v in request.items() if k != "deliver_to_abs"})
+                review, plan = audiobook_plan(self.source, {k: v for k, v in request.items() if k not in ("deliver_to_abs", "recover_from_job")})
             except SynthesisError:
                 raise NarratorUIError("The selected sections could not form a valid audiobook plan.") from None
             config = read_config()
-            if plan["plan_sha256"] == self.restored_plan_sha256:
+            if recovery_job is None and plan["plan_sha256"] == self.restored_plan_sha256:
                 if self.recovery_error:
                     raise NarratorUIError(self.recovery_error, 409)
                 if self.recovery:
@@ -626,11 +725,12 @@ class NarratorWorkbench:
             self.error = None
             self.book = {"config": config, "source": source, "epub_raw": epub_raw,
                          "review": review, "plan": plan, "job_id": None, "completed": 0,
-                         "state": "running", "error": None, "started": time.monotonic(),
+                         "state": "assembling" if recovery_job else "running", "error": None, "started": time.monotonic(),
                          "assembled": None, "paused": False, "cancelled": False,
                          "wake": threading.Event(), "delivery": "pending" if automatic else "local",
                          "delivery_destination": destination,
-                         "delivery_project": project["project_id"] if automatic else None}
+                         "delivery_project": project["project_id"] if automatic else None,
+                         "recover_from_job": recovery_job}
             worker = threading.Thread(target=self.run_book, daemon=False)
             try:
                 worker.start()
@@ -719,6 +819,17 @@ class NarratorWorkbench:
         config, source, review, plan = book["config"], book["source"], book["review"], book["plan"]
         try:
             report = None
+            if book.get("recover_from_job"):
+                try:
+                    report = recover_completed_chapters(config, source, review, plan, book["recover_from_job"])
+                except (OSError, SynthesisError, ValueError, TypeError, RecursionError):
+                    raise NarratorUIError("Completed-chapter recovery could not verify or copy the selected checkpoints; original audio retained.") from None
+                with self.lock:
+                    book["job_id"] = report["job_id"]
+                    book["adapter_sha256"] = report["adapter_sha256"]
+                    book["completed"] = report["completed_segments"]
+                    book["audio_frames"] = report["audio_frames"]
+                    book["generated"] = 0
             while True:
                 with self.lock:
                     if book["cancelled"]:
@@ -808,12 +919,16 @@ class NarratorWorkbench:
                 book["state"] = "failed"
         except Exception:
             with self.lock:
-                book["error"] = "Audiobook failed; check the local runtime and GPU reservation."
+                book["error"] = ("Audiobook mastering or recovery failed; check the local workspace and FFmpeg."
+                                 if book.get("recover_from_job") else
+                                 "Audiobook failed; check the local runtime and GPU reservation.")
                 book["state"] = "failed"
         finally:
             with self.lock:
                 if self.book is book:
-                    if plan["plan_sha256"] == self.restored_plan_sha256:
+                    if book.get("recover_from_job") and book["state"] == "ready":
+                        self.recovery = self.recovery_error = self.restored_plan_sha256 = self.restored_sections = None
+                    elif plan["plan_sha256"] == self.restored_plan_sha256:
                         if book["state"] == "ready":
                             self.recovery = self.recovery_error = None
                         else:
