@@ -126,6 +126,44 @@ test("default Audiobookshelf workflow blocks missing destination and submits exp
     assert.equal(JSON.parse(requests[0].options.body).deliver_to_abs, true);
 });
 
+test("sole discovered library replaces the empty placeholder, but multiple libraries require selection", () => {
+    const {context, node} = narratorHarness();
+    const picker = node("abs-destination");
+    picker.value = "";
+    vm.runInContext('indexAuthState = "connected"; apiDestinations = [{key: "a", label: "Private books"}]; renderDestinations()', context);
+    assert.equal(picker.value, "a");
+    assert.equal(vm.runInContext("automaticDeliveryConfigured", context), true);
+    node("book-license").checked = true;
+    vm.runInContext('apiDestinations.push({key: "b", label: "Other books"}); renderDestinations()', context);
+    assert.equal(picker.value, "a");
+    assert.equal(node("book-license").checked, true);
+    picker.value = "";
+    vm.runInContext("renderDestinations()", context);
+    assert.equal(picker.value, "");
+    assert.equal(vm.runInContext("automaticDeliveryConfigured", context), false);
+    picker.value = "a";
+    node("book-license").checked = true;
+    vm.runInContext('apiDestinations = [{key: "b", label: "Other books"}]; renderDestinations()', context);
+    assert.equal(picker.value, "");
+    assert.equal(node("book-license").checked, false);
+    assert.equal(vm.runInContext("automaticDeliveryConfigured", context), false);
+});
+
+test("destination messages distinguish sign-in, selection, permission and discovery failures", () => {
+    const {context, node} = narratorHarness();
+    node("book-deliver").checked = true;
+    vm.runInContext('indexAuthState = "signed_out"; destinationDiscovery = "signed_out"; controls()', context);
+    assert.match(node("book-deliver-note").textContent, /Sign in/);
+    vm.runInContext('indexAuthState = "connected"; destinationDiscovery = "ready"; controls()', context);
+    assert.match(node("book-deliver-note").textContent, /^Select a private audiobook library/);
+    vm.runInContext('destinationDiscovery = "empty"; controls()', context);
+    assert.match(node("book-deliver-note").textContent, /upload permission/);
+    vm.runInContext('destinationDiscovery = "error"; destinationFailure = "Server unavailable"; controls()', context);
+    assert.match(node("book-deliver-note").textContent, /Server unavailable/);
+    vm.runInContext('destinationDiscovery = "loading"; controls()', context);
+    assert.match(node("book-deliver-note").textContent, /^Checking/);
+});
+
 test("authenticated destination submits its bound identity, not the filesystem fallback", async () => {
     const {context, node, requests} = narratorHarness();
     vm.runInContext(`
