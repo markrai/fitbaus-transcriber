@@ -140,13 +140,19 @@ function duration(seconds) {
     return Math.floor(minutes / 60) + "h " + minutes % 60 + "m";
 }
 
+function transcriptionReady() {
+    return localAuth?.state === "connected" && localAuth.transcription_ready !== false;
+}
+
 function updateActions() {
     $("count").textContent = selected.size + " selected";
-    $("start").disabled = hosted || localAuth?.state !== "connected" || authBusy || running || companionBusy || !selected.size || selected.size > 32;
+    $("start").disabled = hosted || !transcriptionReady() || authBusy || running || companionBusy || !selected.size || selected.size > 32;
     $("include-ebook").disabled = running;
     if (!hosted) {
         for (const button of $("books").querySelectorAll(".select-transcription"))
-            button.disabled = running || authBusy || companionBusy || localAuth?.state !== "connected";
+            button.disabled = running || authBusy || companionBusy || !transcriptionReady();
+        for (const box of $("books").querySelectorAll('input[type="checkbox"]'))
+            box.disabled = !transcriptionReady() || running || authBusy;
     }
 }
 
@@ -216,7 +222,7 @@ function renderBooks() {
             transcribe.type = "button";
             transcribe.title = "Select this audiobook for transcription and review the batch settings.";
             transcribe.addEventListener("click", () => {
-                if (running || authBusy || localAuth?.state !== "connected" || companionBusy) return;
+                if (running || authBusy || !transcriptionReady() || companionBusy) return;
                 if (!selected.has(book.id)) {
                     box.checked = true;
                     box.dispatchEvent(new Event("change"));
@@ -288,7 +294,7 @@ async function status() {
         if (!authBusy) showLocalAuth(data.auth);
         $("batch-state").textContent = running ? "Running" : "Idle";
         const activity = $("transcriber-activity");
-        if (activity) activity.textContent = running ? "Running" : localAuth?.state === "connected" ? "Idle" : localAuth?.state === "connecting" ? "Connecting" : localAuth?.state === "unconfigured" ? "Not configured" : "Sign in";
+        if (activity) activity.textContent = running ? "Running" : localAuth?.state === "connected" ? (transcriptionReady() ? "Idle" : "Unavailable") : localAuth?.state === "connecting" ? "Connecting" : localAuth?.state === "unconfigured" ? "Not configured" : "Sign in";
         const jobs = Object.entries(data.jobs);
         const fragment = document.createDocumentFragment();
         for (const [id, job] of jobs) {
@@ -330,7 +336,8 @@ async function status() {
             }
             fragment.append(row);
         }
-        if (!jobs.length) fragment.append(element("p", "Select books to get started.", "muted"));
+        if (!jobs.length) fragment.append(element("p", localAuth?.state === "connected" && !transcriptionReady() ?
+            localAuth.transcription_error || "Transcription unavailable." : "Select books to get started.", "muted"));
         $("jobs").replaceChildren(fragment);
         updateActions();
         if (wasRunning && !running) await refresh();
@@ -451,7 +458,7 @@ async function discoverSelected() {
     }
 }
 $("start").addEventListener("click", async () => {
-    if (hosted || authBusy || localAuth?.state !== "connected") return;
+    if (hosted || authBusy || !transcriptionReady()) return;
     $("start").disabled = true;
     try {
         await api("/api/start", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -637,7 +644,7 @@ function authControls() {
     $("local-remember-option").hidden = !localAuth?.remember_available;
     $("local-remember").disabled = !ready || !localAuth?.remember_available;
     $("local-remember-note").textContent = localAuth?.operator_token ?
-        "Save the Audiobookshelf login, HTTP consent and required operator credential with Windows user protection." :
+        "Save the Audiobookshelf login, HTTP consent and any supplied operator credential with Windows user protection." :
         "Save this login and HTTP consent with Windows user protection for automatic sign-in on restart.";
     $("local-remember-status").textContent = localAuth?.remember_notice || "";
     $("local-signout").disabled = !ready;
@@ -647,8 +654,8 @@ function authControls() {
     $("local-token-field").hidden = $("local-method").value !== "token";
     $("local-operator-field").hidden = !localAuth?.operator_token;
     $("local-http-warning").hidden = !localAuth?.insecure_http;
-    $("local-transcriber-content").hidden = !connected;
-    $("review-link").hidden = !connected;
+    $("local-transcriber-content").hidden = !transcriptionReady();
+    $("review-link").hidden = !transcriptionReady();
     for (const id of ["local-username", "local-password", "local-token", "local-operator", "local-http-confirm"]) {
         $(id).disabled = !ready;
     }
@@ -673,6 +680,9 @@ function showLocalAuth(auth) {
         connecting: "Connecting to the configured servers…",
         unconfigured: auth.configuration_error
     })[auth.state] || "Connection unavailable.";
+    if (auth.state === "connected" && !transcriptionReady()) {
+        $("local-auth-status").textContent += " Transcription unavailable: " + (auth.transcription_error || "Reconnect to retry.");
+    }
     authControls();
     if (auth.state === "connected" && !catalogReady && previous !== "connected" &&
         !$("transcriber-panel").hidden) refresh();
