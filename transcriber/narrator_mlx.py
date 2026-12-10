@@ -8,6 +8,8 @@ from pathlib import Path
 import platform
 import sys
 import tempfile
+import traceback
+import wave
 
 from .narrator_breeze import model_identity, MAX_RESEARCH_SEGMENTS
 from .narrator_qualification import QualificationError, MAX_JSON_BYTES, canonical, is_digest, read_json, sha
@@ -48,6 +50,25 @@ def identity(digest):
                           "adapter_source_sha256": sha(Path(__file__).read_bytes())}))
 
 
+def encode_audio(audio):
+    import numpy as np
+
+    audio = np.asarray(audio, dtype=np.float32)
+    if (audio.ndim != 1 or not 0 < len(audio) <= 120 * 24000
+            or not np.isfinite(audio).all()):
+        raise SynthesisError("Invalid Breeze MLX audio segment.")
+    pcm = np.clip(np.floor(audio.astype(np.float64) * 32768.0), -32768, 32767).astype("<i2")
+    output = io.BytesIO()
+    with wave.open(output, "wb") as stream:
+        stream.setnchannels(1)
+        stream.setsampwidth(2)
+        stream.setframerate(24000)
+        stream.writeframes(pcm.tobytes())
+    raw = output.getvalue()
+    audio_info(raw)
+    return raw
+
+
 class MlxBreezeRenderer:
     def __init__(self, model_dir, reference_audio, reference_text):
         self.model_dir = model_dir
@@ -70,8 +91,6 @@ class MlxBreezeRenderer:
             raise SynthesisError("Unexpected Breeze MLX sample rate.")
 
     def __call__(self, text, index):
-        import numpy as np
-        import soundfile as sf
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_SEGMENT_CHARS:
             raise SynthesisError("Invalid research segment")
         if self.model is None:
@@ -85,17 +104,12 @@ class MlxBreezeRenderer:
                     or not 0 < result.token_count < SETTINGS["max_tokens"]
                     or not result.is_final_chunk or result.is_streaming_chunk):
                 raise SynthesisError("Breeze MLX segment did not complete within its generation limit.")
-            audio = np.asarray(result.audio, dtype=np.float32)
-            if (audio.ndim != 1 or not 0 < len(audio) <= 120 * 24000
-                    or not np.isfinite(audio).all() or next(iterator, None) is not None):
-                raise SynthesisError("Invalid Breeze MLX audio segment.")
+            raw = encode_audio(result.audio)
+            if next(iterator, None) is not None:
+                raise SynthesisError("Breeze MLX returned multiple results for one source span.")
+            return raw
         finally:
             iterator.close()
-        output = io.BytesIO()
-        sf.write(output, audio, 24000, format="WAV", subtype="PCM_16")
-        raw = output.getvalue()
-        audio_info(raw)
-        return raw
 
 
 def research_run(args):
@@ -194,12 +208,18 @@ def main(argv=None):
         print("Research run interrupted; committed checkpoints retained", file=sys.stderr)
         return 130
     except FileNotFoundError:
-        print("Required model, B1 reference or configuration path not found. Check assets/narrator/b1 and the supplied paths.", file=sys.stderr)
+        if args.action == "research-run":
+            traceback.print_exc(file=sys.stderr)
+        else:
+            print("Required model, B1 reference or configuration path not found. Check assets/narrator/b1 and the supplied paths.", file=sys.stderr)
         return 1
     except (SynthesisError, NarratorError, QualificationError, OSError, ImportError,
             RuntimeError, ValueError, RecursionError, AttributeError, TypeError) as error:
-        print(str(error) if isinstance(error, SynthesisError) else
-              "Breeze MLX failed; check the private model, reference, runtime and available memory.", file=sys.stderr)
+        if args.action == "research-run":
+            traceback.print_exc(file=sys.stderr)
+        else:
+            print(str(error) if isinstance(error, SynthesisError) else
+                  "Breeze MLX configuration failed: " + type(error).__name__, file=sys.stderr)
         return 1
     print(canonical(result).decode("ascii"))
     return 0
