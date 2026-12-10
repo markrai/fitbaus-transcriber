@@ -339,3 +339,17 @@ caffeinate -i bash heavy.sh --no-browser
 For remote access, create an SSH tunnel from the browser machine, e.g. `ssh -N -L 8780:127.0.0.1:8780 bobby@bobby`, and visit `http://127.0.0.1:8780/narrator`. Do not expose the loopback Workbench directly to the network. Upload a rights-cleared EPUB, review the selection and accept the research terms. Choose **This computer only** initially or explicitly configure and approve the existing private Audiobookshelf destination. Create audiobook and monitor the real job.
 
 MLX inference uses the local BF16 conversion, plain reference conditioning, seed 7, CFG 1, fixed per-segment sampling settings, one exact source span per generation, non-streaming decoding, and a bounded audio-token budget. It refuses empty or limit-exhausted generation and commits only validated 24 kHz mono PCM16 audio. The native adapter uses the documented Breeze MLX model.generate interface and checks its explicit parameters at load; incompatible installed MLX-Audio releases fail closed. Pin the tested environment after physical acceptance. This is not a claim of CUDA/MLX numerical parity or B1 audio continuity. Keep the existing CUDA deployment unchanged. Benchmark the complete real book, including mastering, and verify pause/resume, memory pressure, B1 voice continuity and playback on Bobby.
+
+### Reusing the exact private B1 identity across machines
+
+Export the three assets from the **active** Windows Narrator configuration (respecting `FITBAUS_NARRATOR_CONFIG` if set), not from the original audition directory. The `profile`, `reference_audio` and `reference_text` fields identify the actual WSL files. Convert each WSL path to a Windows path in its configured distribution and copy the bytes unchanged. Verify with `python -m transcriber.narrator_reference verify-reference --profile ... --audio ... --text ...` before distributing the bundle. Do not regenerate the profile, transcribe the audio again, or change line endings. Store the three files in an access-controlled private Git repository only if your rights permit such storage; keep model weights, runtime configuration and credentials out of that repository. Set Git attributes to disable text conversion for the three assets, including the transcript and profile. Keep the Breeze license restrictions and provenance with the assets.
+
+On the Mac, place the three files at `~/fitbaus-private/voice/B1-profile.json`, `~/fitbaus-private/voice/B1_mature_british_male.wav` and `~/fitbaus-private/voice/B1-reference.txt`. The existing `configure` command now discovers that bundle when all three reference arguments are omitted. Explicit reference paths remain supported as an all-or-none group. Missing or mismatched assets fail closed. Example from the repository root:
+
+```sh
+python -m transcriber.narrator_mlx configure \
+  --model "$HOME/breeze-bench/Breeze-TTS-2-mlx" \
+  --work-dir "$HOME/fitbaus-private/work"
+```
+
+No changes are made to an existing Narrator configuration or TITAN's CUDA adapter. This is exact reference identity, not a guarantee of identical waveform or prosody from different inference implementations.

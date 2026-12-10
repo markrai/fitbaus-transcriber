@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -62,3 +63,20 @@ class MlxNarratorTests(unittest.TestCase):
         with patch.object(narrator_mlx.sys, "platform", "linux"):
             with self.assertRaises(SynthesisError):
                 narrator_mlx.require_platform()
+
+
+    def test_default_private_voice_paths(self):
+        args = SimpleNamespace(profile=None, reference_audio=None, reference_text=None)
+        with patch.object(Path, "home", return_value=Path.home()):
+            directory = Path.home() / "fitbaus-private" / "voice"
+            self.assertEqual(narrator_mlx.reference_paths(args),
+                             (directory / "B1-profile.json", directory / "B1_mature_british_male.wav",
+                              directory / "B1-reference.txt"))
+
+    def test_explicit_voice_paths_are_all_or_none(self):
+        paths = (Path("profile.json"), Path("voice.wav"), Path("spoken.txt"))
+        args = SimpleNamespace(profile=paths[0], reference_audio=paths[1], reference_text=paths[2])
+        self.assertEqual(narrator_mlx.reference_paths(args), paths)
+        args.reference_text = None
+        with self.assertRaises(SynthesisError):
+            narrator_mlx.reference_paths(args)

@@ -127,13 +127,24 @@ def research_run(args):
                 "settings": SETTINGS, "research_only": True}
 
 
+def reference_paths(args):
+    explicit = (args.profile, args.reference_audio, args.reference_text)
+    if all(path is None for path in explicit):
+        directory = Path.home() / "fitbaus-private" / "voice"
+        return (directory / "B1-profile.json", directory / "B1_mature_british_male.wav",
+                directory / "B1-reference.txt")
+    if any(path is None for path in explicit):
+        raise SynthesisError("Supply all three B1 reference paths, or omit all three for the private default voice bundle.")
+    return explicit
+
+
 def configure(args):
     require_platform()
     if sys.version_info[:2] != (3, 12):
         raise SynthesisError("Configure Narrator using Python 3.12.")
     model = checked_model(args.model)
     profile, audio, text = (p.expanduser().resolve(strict=True) for p in
-                            (args.profile, args.reference_audio, args.reference_text))
+                            reference_paths(args))
     verify_reference(profile, audio, text)
     work = args.work_dir.expanduser().resolve()
     path = args.config.expanduser().resolve()
@@ -158,9 +169,12 @@ def main(argv=None):
     setup.add_argument("--config", type=Path,
                        default=Path.home() / "Library" / "Application Support" / "FitBaus" / "narrator.json")
     run = sub.add_parser("research-run")
-    for name in ("model", "profile", "reference-audio", "reference-text", "work-dir"):
+    for name in ("model", "work-dir"):
         for command in (setup, run):
             command.add_argument("--" + name, type=Path, required=True)
+    for name in ("profile", "reference-audio", "reference-text"):
+        setup.add_argument("--" + name, type=Path)
+        run.add_argument("--" + name, type=Path, required=True)
     for name in ("source", "review", "plan"):
         run.add_argument("--" + name, type=Path, required=True)
     run.add_argument("--model-sha256", required=True)
@@ -172,6 +186,9 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("Research run interrupted; committed checkpoints retained", file=sys.stderr)
         return 130
+    except FileNotFoundError:
+        print("Required model, B1 reference or configuration path not found. Check ~/fitbaus-private/voice and the supplied paths.", file=sys.stderr)
+        return 1
     except (SynthesisError, NarratorError, QualificationError, OSError, ImportError,
             RuntimeError, ValueError, RecursionError, AttributeError, TypeError) as error:
         print(str(error) if isinstance(error, SynthesisError) else
