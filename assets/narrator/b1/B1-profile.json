@@ -1,0 +1,13 @@
+{
+  "continuity_qualified": false,
+  "inference_revision": "a43d19e718b322e1cb3b2aa66f6d37d7945f4b21",
+  "model": "BreezeBlue/Breeze-TTS-2",
+  "model_revision": "3e28c5151381a722f1d8661b4118c298caa77aa4",
+  "narrator_id": "breeze-b1",
+  "precision": "native",
+  "reference_audio_sha256": "9d7a7c7e77dbb6396d56048b74b96cc859eb7f6fe0d32ef44a7e616a0176114d",
+  "reference_frames": 1342080,
+  "reference_text_sha256": "aa8e62514db00579160c73c935a4e6be83b8410559bdb3d462d2aefddb412885",
+  "sample_rate": 24000,
+  "schema": "fitbaus.narrator-reference/v1"
+}
