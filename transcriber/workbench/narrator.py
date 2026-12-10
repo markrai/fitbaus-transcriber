@@ -3,6 +3,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import sys
 import threading
 import tempfile
 import time
@@ -38,6 +39,8 @@ AUDIOBOOK_BUDGET = 8
 CONFIG_KEYS = {"distribution", "python", "breeze_checkout", "model", "model_sha256",
                "profile", "reference_audio", "reference_text", "work_dir"}
 LINUX_PATHS = CONFIG_KEYS - {"distribution", "model_sha256", "work_dir"}
+MLX_CONFIG_KEYS = (CONFIG_KEYS - {"distribution", "breeze_checkout"}) | {"backend"}
+MLX_PATHS = MLX_CONFIG_KEYS - {"backend", "model_sha256", "work_dir"}
 
 
 class NarratorUIError(ValueError):
@@ -47,14 +50,17 @@ class NarratorUIError(ValueError):
 
 
 def read_config():
-    if os.name != "nt":
-        raise NarratorUIError("The Narrator preview currently requires Windows with WSL2.")
+    native_mlx = sys.platform == "darwin"
+    if os.name != "nt" and not native_mlx:
+        raise NarratorUIError("Narrator requires Windows with WSL2 or Apple Silicon macOS.")
     path = os.environ.get("FITBAUS_NARRATOR_CONFIG")
     local = os.environ.get("LOCALAPPDATA")
-    if not path and not local:
+    if not path and not local and not native_mlx:
         raise NarratorUIError("Configure the private Narrator settings on this machine.")
     try:
-        config_path = Path(path) if path else Path(local) / "FitBaus" / "narrator.json"
+        default = (Path.home() / "Library" / "Application Support" / "FitBaus" / "narrator.json"
+                   if native_mlx else Path(local or ".") / "FitBaus" / "narrator.json")
+        config_path = Path(path) if path else default
         if not config_path.is_absolute() or config_path.resolve().is_relative_to(ROOT):
             raise ValueError()
         with config_path.open("rb") as stream:
@@ -62,16 +68,19 @@ def read_config():
         if len(raw) > MAX_CONFIG_BYTES:
             raise ValueError()
         value = json.loads(raw)
-        if not isinstance(value, dict) or set(value) != CONFIG_KEYS:
+        if not isinstance(value, dict) or set(value) != (MLX_CONFIG_KEYS if native_mlx else CONFIG_KEYS):
             raise ValueError()
         if any(not isinstance(v, str) or not v or len(v) > 4096 or "\x00" in v
                or "\n" in v or "\r" in v for v in value.values()):
             raise ValueError()
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value["distribution"]):
+        if native_mlx:
+            if value["backend"] != "mlx":
+                raise ValueError()
+        elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value["distribution"]):
             raise ValueError()
         if not is_digest(value["model_sha256"]):
             raise ValueError()
-        if any(not PurePosixPath(value[k]).is_absolute() for k in LINUX_PATHS):
+        if any(not PurePosixPath(value[k]).is_absolute() for k in (MLX_PATHS if native_mlx else LINUX_PATHS)):
             raise ValueError()
         parent = Path(value["work_dir"])
         if not parent.is_absolute() or parent.resolve().is_relative_to(ROOT):
@@ -234,6 +243,21 @@ def stop_request_path(config, plan):
 
 
 def command_for(config, directory, max_new=1, progress=False):
+    if config.get("backend") == "mlx":
+        prefix = ["/usr/bin/env", "PYTHONPATH=" + str(ROOT),
+                  "HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1"]
+        if progress:
+            prefix += ["FITBAUS_NARRATOR_PROGRESS_MODEL=" + config["model_sha256"],
+                       "FITBAUS_NARRATOR_STOP_FILE=" + str(directory / STOP_REQUEST)]
+            if config.get("expected_job_id"):
+                prefix += ["FITBAUS_NARRATOR_EXPECTED_JOB=" + config["expected_job_id"]]
+        prefix += [config["python"], "-B", "-m", "transcriber.narrator_mlx", "research-run"]
+        for name in ("source", "review", "plan"):
+            prefix += ["--" + name, str(directory / (name + ".json"))]
+        for name in ("profile", "reference_audio", "reference_text", "model", "model_sha256"):
+            prefix += ["--" + name.replace("_", "-"), config[name]]
+        return prefix + ["--work-dir", str(directory.parent.parent),
+                         "--max-new", str(max_new), "--accept-research-license"]
     prefix = ["wsl.exe", "--distribution", config["distribution"],
               "--cd", wsl_path(config, ROOT), "--exec"]
     if progress:
@@ -1210,7 +1234,7 @@ class NarratorWorkbench:
                                   if request["kind"] == "release" else
                                   cleanup.deletion_plan(config, request["kind"], request["identity"]))
                     else:
-                        reservation = gpu_ownership.acquire("narrator") if os.name == "nt" else None
+                        reservation = gpu_ownership.acquire("narrator") if os.name == "nt" or sys.platform == "darwin" else None
                         try:
                             if action == "delete" and request["kind"] == "release":
                                 if library is None:

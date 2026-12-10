@@ -56,6 +56,8 @@ def reservation_root():
         return directory / "FitBaus" / "gpu"
     if sys.platform == "linux":
         return Path.home() / ".local" / "state" / "fitbaus" / "gpu"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "FitBaus" / "gpu"
     raise GpuOwnershipError("Unsupported GPU coordination platform")
 
 

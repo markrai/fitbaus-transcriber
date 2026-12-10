@@ -264,7 +264,9 @@ class LocalWorkbench:
         self.requests = 0
         self.configuration_error = None
         self.transcription_configuration_error = None
-        if not args.server_url and (not args.ssh_host or not args.remote_dir):
+        if sys.platform == "darwin":
+            self.transcription_configuration_error = "Local CUDA transcription is unavailable on macOS. Narrator uses native MLX."
+        elif not args.server_url and (not args.ssh_host or not args.remote_dir):
             self.transcription_configuration_error = "Configure --server-url or --ssh-host and --remote-dir for transcription."
         if not args.abs_url:
             self.configuration_error = "Configure --abs-url or FITBAUS_ABS_URL for Audiobookshelf."
@@ -807,6 +809,7 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
                         help="Absolute remote Compose directory (or FITBAUS_REMOTE_DIR)")
     parser.add_argument("--server-url", help="Direct publication origin (HTTPS or loopback tunnel)")
     parser.add_argument("--port", type=int, default=8780)
+    parser.add_argument("--no-browser", action="store_true", help="Do not open a browser on the host.")
     parser.add_argument("--check-delivery", action="store_true",
                         help="Check private Narrator delivery configuration and run a disposable filesystem probe; do not launch Workbench")
     parser.add_argument("--work-dir", type=Path, default=default_work_dir,
@@ -829,7 +832,8 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
         server.workbench.restore_login()
         address = "http://" + server.host
         print("Workbench: " + address)
-        webbrowser.open(address)
+        if not args.no_browser:
+            webbrowser.open(address)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
