@@ -8,6 +8,7 @@ from pathlib import Path
 import platform
 import sys
 import tempfile
+import time
 import traceback
 import wave
 
@@ -75,6 +76,10 @@ class MlxBreezeRenderer:
         self.reference_audio = reference_audio
         self.reference_text = reference_text
         self.model = None
+        self.model_load_s = 0.0
+        self.generation_s = 0.0
+        self.wav_encode_s = 0.0
+        self.render_s = 0.0
 
     def load(self):
         import mlx.core as mx
@@ -91,10 +96,19 @@ class MlxBreezeRenderer:
             raise SynthesisError("Unexpected Breeze MLX sample rate.")
 
     def __call__(self, text, index):
+        started = time.perf_counter()
+        raw = self.render(text, index)
+        self.render_s += time.perf_counter() - started
+        return raw
+
+    def render(self, text, index):
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_SEGMENT_CHARS:
             raise SynthesisError("Invalid research segment")
         if self.model is None:
+            started = time.perf_counter()
             self.load()
+            self.model_load_s += time.perf_counter() - started
+        started = time.perf_counter()
         options = {k: v for k, v in SETTINGS.items() if k not in ("mode", "precision", "sample_rate")}
         iterator = self.model.generate(text=text, ref_audio=str(self.reference_audio),
                                        ref_text=self.reference_text, **options)
@@ -104,7 +118,11 @@ class MlxBreezeRenderer:
                     or not 0 < result.token_count < SETTINGS["max_tokens"]
                     or not result.is_final_chunk or result.is_streaming_chunk):
                 raise SynthesisError("Breeze MLX segment did not complete within its generation limit.")
+            self.generation_s += time.perf_counter() - started
+            encoding = time.perf_counter()
             raw = encode_audio(result.audio)
+            self.wav_encode_s += time.perf_counter() - encoding
+            started = time.perf_counter()
             if next(iterator, None) is not None:
                 raise SynthesisError("Breeze MLX returned multiple results for one source span.")
             return raw
@@ -113,12 +131,15 @@ class MlxBreezeRenderer:
 
 
 def research_run(args):
+    started = time.perf_counter()
     require_platform()
     if not args.accept_research_license or not 1 <= args.max_new <= MAX_RESEARCH_SEGMENTS:
         raise SynthesisError("Explicit research-license acknowledgement and bounded segment budget required.")
     model = checked_model(args.model)
+    hashing = time.perf_counter()
     if not is_digest(args.model_sha256) or model_identity(model) != args.model_sha256:
         raise SynthesisError("Local checkpoint does not match operator-bound model identity")
+    model_hash_s = time.perf_counter() - hashing
     source = read_json(args.source, MAX_JSON_BYTES)
     review = read_json(args.review, MAX_REVIEW_BYTES)
     plan = read_json(args.plan, MAX_JSON_BYTES)
@@ -135,11 +156,23 @@ def research_run(args):
             destination.write_bytes(bounded_read(original, limit))
         verify_reference(profile, audio, text)
         renderer = MlxBreezeRenderer(model, audio, text.read_text(encoding="utf-8").strip())
+        run_started = time.perf_counter()
         result = run_research_job(args.work_dir, source, review, plan, profile_path=profile,
                                   audio_path=audio, text_path=text, adapter_id=adapter_id,
                                   render=renderer, max_new=args.max_new)
+        run_s = time.perf_counter() - run_started
+        performance = {
+            "worker_s": time.perf_counter() - started,
+            "model_hash_s": model_hash_s,
+            "model_load_s": renderer.model_load_s,
+            "generation_s": renderer.generation_s,
+            "wav_encode_s": renderer.wav_encode_s,
+            "renderer_other_s": max(0.0, renderer.render_s - renderer.model_load_s
+                                    - renderer.generation_s - renderer.wav_encode_s),
+            "checkpoint_and_validation_s": max(0.0, run_s - renderer.render_s),
+        }
         return {**result, "adapter_sha256": adapter_id, "model_sha256": args.model_sha256,
-                "settings": SETTINGS, "research_only": True}
+                "settings": SETTINGS, "research_only": True, "mlx_performance": performance}
 
 
 def reference_paths(args):

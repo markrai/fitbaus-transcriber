@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -403,6 +404,33 @@ def verified_audio(root, plan, result, index):
     return raw
 
 
+MLX_PERFORMANCE_KEYS = {"worker_s", "model_hash_s", "model_load_s", "generation_s",
+                        "wav_encode_s", "renderer_other_s", "checkpoint_and_validation_s"}
+
+
+def save_mlx_performance(directory, result, subprocess_s):
+    performance = result.get("mlx_performance")
+    generated = result.get("generated_segments")
+    completed = result.get("completed_segments")
+    if (not isinstance(performance, dict) or set(performance) != MLX_PERFORMANCE_KEYS
+            or any(type(value) not in (float, int) or not 0 <= value <= subprocess_s
+                   or not math.isfinite(value) for value in performance.values())
+            or type(generated) is not int or type(completed) is not int
+            or not 0 < generated <= completed or not is_digest(result.get("job_id"))):
+        return
+    path = directory / ("mlx-performance-" + result["job_id"] + "-%06d.json" % completed)
+    if directory.is_symlink() or path.is_symlink() or (path.exists() and not path.is_file()):
+        return
+    report = {"schema": "fitbaus.mlx-performance/v1", "job_id": result["job_id"],
+              "first_segment": completed - generated, "completed_segments": completed,
+              "generated_segments": generated, "subprocess_s": subprocess_s,
+              **performance}
+    try:
+        atomic_bytes(path, canonical(report))
+    except OSError:
+        return
+
+
 def render_preview(config, source, review, plan, max_new=1, progress=None):
     root = Path(config["work_dir"])
     if root.is_symlink() or root.resolve().is_relative_to(ROOT):
@@ -414,8 +442,10 @@ def render_preview(config, source, review, plan, max_new=1, progress=None):
     directory.mkdir(parents=True, exist_ok=True)
     for name, value in (("source", source), ("review", review), ("plan", plan)):
         persist(directory / (name + ".json"), canonical(value))
+    started = time.perf_counter()
     result = run_command(command_for(config, directory, max_new, progress is not None), progress,
                          failure_log=directory / "breeze-last-failure.log")
+    subprocess_s = time.perf_counter() - started
     completed = result.get("completed_segments")
     if (result.get("research_only") is not True or result.get("synthesis_qualified") is not False
             or result.get("model_sha256") != config["model_sha256"]
@@ -423,6 +453,8 @@ def render_preview(config, source, review, plan, max_new=1, progress=None):
             or result.get("segment_count") != plan["segment_count"]):
         raise SynthesisError("Invalid Breeze completion report")
     verified_audio(root, plan, result, completed - 1)
+    if config.get("backend") == "mlx":
+        save_mlx_performance(directory, result, subprocess_s)
     return root, result
 
 

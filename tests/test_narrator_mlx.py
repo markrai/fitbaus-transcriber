@@ -106,3 +106,24 @@ class MlxNarratorTests(unittest.TestCase):
             self.assertEqual(stream.readframes(5), b"\x00\x80\x00\xc0\x00\x00\x00\x40\xff\x7f")
         with self.assertRaises(SynthesisError):
             narrator_mlx.encode_audio(np.array([np.nan]))
+
+
+    def test_mlx_performance_report_is_separate_from_checkpoint(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            result = {"job_id": "a" * 64, "generated_segments": 8, "completed_segments": 16,
+                      "mlx_performance": {key: 1.0 for key in narrator.MLX_PERFORMANCE_KEYS}}
+            narrator.save_mlx_performance(directory, result, 12.0)
+            files = list(directory.iterdir())
+            self.assertEqual(len(files), 1)
+            report = json.loads(files[0].read_text())
+            self.assertEqual((report["first_segment"], report["completed_segments"]), (8, 16))
+            self.assertEqual(report["subprocess_s"], 12.0)
+            result["mlx_performance"]["model_load_s"] = float("nan")
+            result["completed_segments"] = 24
+            narrator.save_mlx_performance(directory, result, 12.0)
+            self.assertEqual(len(list(directory.iterdir())), 1)
+            result["mlx_performance"]["model_load_s"] = 1.0
+            with patch.object(narrator, "atomic_bytes", side_effect=OSError("diagnostic write failed")):
+                narrator.save_mlx_performance(directory, result, 12.0)
+            self.assertEqual(len(list(directory.iterdir())), 1)
