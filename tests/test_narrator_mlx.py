@@ -65,13 +65,12 @@ class MlxNarratorTests(unittest.TestCase):
                 narrator_mlx.require_platform()
 
 
-    def test_default_private_voice_paths(self):
+    def test_default_repository_voice_paths(self):
         args = SimpleNamespace(profile=None, reference_audio=None, reference_text=None)
-        with patch.object(Path, "home", return_value=Path.home()):
-            directory = Path.home() / "fitbaus-private" / "voice"
-            self.assertEqual(narrator_mlx.reference_paths(args),
-                             (directory / "B1-profile.json", directory / "B1_mature_british_male.wav",
-                              directory / "B1-reference.txt"))
+        directory = narrator_mlx.ROOT / "assets" / "narrator" / "b1"
+        self.assertEqual(narrator_mlx.reference_paths(args),
+                         (directory / "B1-profile.json", directory / "B1_mature_british_male.wav",
+                          directory / "B1-reference.txt"))
 
     def test_explicit_voice_paths_are_all_or_none(self):
         paths = (Path("profile.json"), Path("voice.wav"), Path("spoken.txt"))

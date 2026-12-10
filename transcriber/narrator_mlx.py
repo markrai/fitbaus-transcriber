@@ -16,6 +16,7 @@ from .narrator_synthesis import MAX_REVIEW_BYTES, MAX_SEGMENT_CHARS, SynthesisEr
 
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_VOICE_DIR = ROOT / "assets" / "narrator" / "b1"
 SCHEMA = "fitbaus.breeze-mlx-research-adapter/v1"
 SETTINGS = {"mode": "voice_clone", "seed": 7, "cfg_scale": 1.0, "precision": "bf16",
             "voice": "S0", "max_tokens": 1500, "temperature": 0.9, "top_k": 50,
@@ -130,11 +131,11 @@ def research_run(args):
 def reference_paths(args):
     explicit = (args.profile, args.reference_audio, args.reference_text)
     if all(path is None for path in explicit):
-        directory = Path.home() / "fitbaus-private" / "voice"
+        directory = DEFAULT_VOICE_DIR
         return (directory / "B1-profile.json", directory / "B1_mature_british_male.wav",
                 directory / "B1-reference.txt")
     if any(path is None for path in explicit):
-        raise SynthesisError("Supply all three B1 reference paths, or omit all three for the private default voice bundle.")
+        raise SynthesisError("Supply all three B1 reference paths, or omit all three for the repository B1 voice bundle.")
     return explicit
 
 
@@ -148,8 +149,14 @@ def configure(args):
     verify_reference(profile, audio, text)
     work = args.work_dir.expanduser().resolve()
     path = args.config.expanduser().resolve()
-    if any(p.is_relative_to(ROOT) for p in (path, work, profile, audio, text, model)):
-        raise SynthesisError("Keep private model, reference, configuration and work files outside the checkout.")
+    if any(p.is_relative_to(ROOT) for p in (path, work, model)):
+        raise SynthesisError("Keep model, configuration and work files outside the checkout.")
+    default_paths = (DEFAULT_VOICE_DIR / "B1-profile.json",
+                     DEFAULT_VOICE_DIR / "B1_mature_british_male.wav",
+                     DEFAULT_VOICE_DIR / "B1-reference.txt")
+    if any(p.is_relative_to(ROOT) and p != default for p, default in
+           zip((profile, audio, text), default_paths)):
+        raise SynthesisError("Only the designated B1 reference assets may be inside the checkout.")
     value = {"backend": "mlx", "python": sys.executable, "model": str(model),
              "model_sha256": model_identity(model), "profile": str(profile),
              "reference_audio": str(audio), "reference_text": str(text), "work_dir": str(work)}
@@ -187,7 +194,7 @@ def main(argv=None):
         print("Research run interrupted; committed checkpoints retained", file=sys.stderr)
         return 130
     except FileNotFoundError:
-        print("Required model, B1 reference or configuration path not found. Check ~/fitbaus-private/voice and the supplied paths.", file=sys.stderr)
+        print("Required model, B1 reference or configuration path not found. Check assets/narrator/b1 and the supplied paths.", file=sys.stderr)
         return 1
     except (SynthesisError, NarratorError, QualificationError, OSError, ImportError,
             RuntimeError, ValueError, RecursionError, AttributeError, TypeError) as error:

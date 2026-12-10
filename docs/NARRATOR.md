@@ -316,7 +316,7 @@ source ~/.venvs/breeze/bin/activate
 python -m pip check
 ```
 
-Copy the **actual verified** B1 WAV, matching transcript and sealed profile from the existing private Titan deployment into a private directory. Do not reconstruct the transcript from an audition prompt, and do not commit any of these files. Download the BF16 `mlx-community/Breeze-TTS-2-mlx` model outside the repository if not already present. A model directory and its file inventory must remain unchanged after configuration.
+Use the **actual verified** B1 WAV, matching transcript and bound profile from the existing Titan deployment. The designated default is now the repository B1 asset bundle described below; explicit local paths also work. Do not reconstruct the transcript from an audition prompt. Download the BF16 `mlx-community/Breeze-TTS-2-mlx` model outside the repository if not already present. A model directory and its file inventory must remain unchanged after configuration.
 
 From the repository root, run once (substitute the real private paths):
 
@@ -340,11 +340,22 @@ For remote access, create an SSH tunnel from the browser machine, e.g. `ssh -N -
 
 MLX inference uses the local BF16 conversion, plain reference conditioning, seed 7, CFG 1, fixed per-segment sampling settings, one exact source span per generation, non-streaming decoding, and a bounded audio-token budget. It refuses empty or limit-exhausted generation and commits only validated 24 kHz mono PCM16 audio. The native adapter uses the documented Breeze MLX model.generate interface and checks its explicit parameters at load; incompatible installed MLX-Audio releases fail closed. Pin the tested environment after physical acceptance. This is not a claim of CUDA/MLX numerical parity or B1 audio continuity. Keep the existing CUDA deployment unchanged. Benchmark the complete real book, including mastering, and verify pause/resume, memory pressure, B1 voice continuity and playback on Bobby.
 
-### Reusing the exact private B1 identity across machines
+### Repository default B1 identity
 
-Export the three assets from the **active** Windows Narrator configuration (respecting `FITBAUS_NARRATOR_CONFIG` if set), not from the original audition directory. The `profile`, `reference_audio` and `reference_text` fields identify the actual WSL files. Convert each WSL path to a Windows path in its configured distribution and copy the bytes unchanged. Verify with `python -m transcriber.narrator_reference verify-reference --profile ... --audio ... --text ...` before distributing the bundle. Do not regenerate the profile, transcribe the audio again, or change line endings. Store the three files in an access-controlled private Git repository only if your rights permit such storage; keep model weights, runtime configuration and credentials out of that repository. Set Git attributes to disable text conversion for the three assets, including the transcript and profile. Keep the Breeze license restrictions and provenance with the assets.
+For the owner's personal non-commercial project, the designated repository asset directory is `assets/narrator/b1`. This supersedes the earlier research-stage rule against committing the B1 reference assets, for these three owner-approved synthetic output files only. Do not commit model weights, other private data, runtime configuration, books, or credentials. The public repository makes committed files accessible to others; only commit outputs for which the owner has the necessary rights. The synthetic reference is generated with Breeze TTS 2 and subject to the applicable non-commercial terms; see the asset notice.
 
-On the Mac, place the three files at `~/fitbaus-private/voice/B1-profile.json`, `~/fitbaus-private/voice/B1_mature_british_male.wav` and `~/fitbaus-private/voice/B1-reference.txt`. The existing `configure` command now discovers that bundle when all three reference arguments are omitted. Explicit reference paths remain supported as an all-or-none group. Missing or mismatched assets fail closed. Example from the repository root:
+On Titan, run from the repository root:
+
+```powershell
+powershell -NoProfile -File scripts/export-b1.ps1
+git add -- assets/narrator/b1
+git commit -m "assets(narrator): preserve the approved B1 voice"
+git push
+```
+
+The export reads the active Narrator configuration, resolves the three configured files in the configured WSL distribution, copies bytes unchanged, and verifies the existing reference binding. It refuses to overwrite different existing assets. It does not rebind, regenerate, or modify Titan's configuration. Review the staged paths before committing. Git attributes disable line-ending transformations on the reference files.
+
+On Bobby, pull the commit and configure once from the repository root:
 
 ```sh
 python -m transcriber.narrator_mlx configure \
@@ -352,4 +363,4 @@ python -m transcriber.narrator_mlx configure \
   --work-dir "$HOME/fitbaus-private/work"
 ```
 
-No changes are made to an existing Narrator configuration or TITAN's CUDA adapter. This is exact reference identity, not a guarantee of identical waveform or prosody from different inference implementations.
+The default references now resolve to the repository bundle. Explicit reference arguments remain supported as an all-or-none group. The model, machine-specific configuration and workspace remain outside the repository. This is identical reference conditioning, not a guarantee of identical CUDA and MLX waveforms or prosody.
