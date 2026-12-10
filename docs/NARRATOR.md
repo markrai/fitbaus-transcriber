@@ -364,3 +364,15 @@ python -m transcriber.narrator_mlx configure \
 ```
 
 The default references now resolve to the repository bundle. Explicit reference arguments remain supported as an all-or-none group. The model, machine-specific configuration and workspace remain outside the repository. This is identical reference conditioning, not a guarantee of identical CUDA and MLX waveforms or prosody.
+
+### N1: MLX performance measurement
+
+Native MLX writes a small private JSON timing report after each successful nonempty batch, under the existing `inputs/<plan identity>/mlx-performance-<job identity>-<completed count>.json` directory. The reports are best-effort diagnostics, not audio checkpoints. They contain timing and counters only, not book text or credentials. They measure subprocess and worker elapsed time, model identity hashing, model loading, generation up to the first result, PCM conversion, remaining renderer overhead, and checkpoint/validation work. Generation includes reference processing and audio decoding inside MLX-Audio; these are not separately measured. Parent checkpoint verification, mastering and delivery are outside subprocess time. Failed and zero-new-segment batches are excluded.
+
+Read all reports from another terminal without loading the model:
+
+```sh
+python3 scripts/summarize-mlx-performance.py "$HOME/fitbaus-private/work/fitbaus-narrator-preview"
+```
+
+Add `--job <job identity>` to select one run. Reports accumulate only for this instrumented adapter. As the adapter source identity changes, finish any active narration before updating; already mastered books and their checkpoints remain untouched. Keep the original code and runtime for any unfinished pre-instrumentation job. Use a new book or a fresh short selection for measurement. Do not alter B1 or inference settings while measuring.
