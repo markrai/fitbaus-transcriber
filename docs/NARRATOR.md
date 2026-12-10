@@ -376,3 +376,21 @@ python3 scripts/summarize-mlx-performance.py "$HOME/fitbaus-private/work/fitbaus
 ```
 
 Add `--job <job identity>` to select one run. Reports accumulate only for this instrumented adapter. As the adapter source identity changes, finish any active narration before updating; already mastered books and their checkpoints remain untouched. Keep the original code and runtime for any unfinished pre-instrumentation job. Use a new book or a fresh short selection for measurement. Do not alter B1 or inference settings while measuring.
+
+### N3A: Reuse a measured audiobook as the internal inference baseline
+
+The experimental profiler is separate from the production adapter. Do not update or stop a running narration merely to inspect timings. Fetch this branch in a separate Git worktree and use the same existing Python environment. The read-only inspection command does not load MLX, read generated WAV files, reserve the GPU, or modify the job:
+
+```sh
+python -m transcriber.narrator_mlx_profile inspect --job <job identity>
+```
+
+It lists successful measured batches and chooses up to three already completed segments stratified by text length. Record those indices so later comparisons use the same segments. After the running book finishes (or has been explicitly paused and the Workbench stopped), replay the selected samples:
+
+```sh
+python -m transcriber.narrator_mlx_profile profile --job <job identity> --indices 2 5 7
+```
+
+Substitute the actual indices, or omit `--indices` to select them automatically. The profiler acquires the standard exclusive GPU reservation via the supervisor. It verifies the original plan, model, adapter/runtime and B1 reference identities and checks retained audio for each sample before replay. It writes only timing, counts, hashes and equivalence results to stdout; no production audio, job state, checkpoints, source code or model is modified. It loads BF16 once and uses the unchanged production renderer.
+
+The temporary hooks on the upstream Breeze class separately time reference encoding, other prompt preparation, and final audio decoding. The residual includes prefill, autoregressive generation and other work. Forced MLX evaluation at stage boundaries changes scheduling; these are instrumented estimates, not unperturbed throughput benchmarks. A WAV mismatch is evidence against exact output parity, not automatically evidence of an audible difference. No cache or quantization change is introduced. Inspect the installed implementation if hooks differ from the expected upstream API.
