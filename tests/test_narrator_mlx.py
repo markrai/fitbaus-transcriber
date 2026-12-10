@@ -1,9 +1,12 @@
+import io
 import json
 import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+import wave
+from contextlib import redirect_stderr
 from unittest.mock import patch
 
 from transcriber import gpu_ownership, gpu_worker, narrator_mlx
@@ -79,3 +82,27 @@ class MlxNarratorTests(unittest.TestCase):
         args.reference_text = None
         with self.assertRaises(SynthesisError):
             narrator_mlx.reference_paths(args)
+
+
+    def test_worker_failure_reports_exception_in_private_diagnostic(self):
+        args = ["research-run", "--model", "model", "--work-dir", "work",
+                "--profile", "profile", "--reference-audio", "voice", "--reference-text", "text",
+                "--source", "source", "--review", "review", "--plan", "plan",
+                "--model-sha256", "a" * 64, "--max-new", "1", "--accept-research-license"]
+        output = io.StringIO()
+        with patch.object(narrator_mlx, "research_run", side_effect=ImportError("test missing dependency")), redirect_stderr(output):
+            self.assertEqual(narrator_mlx.main(args), 1)
+        self.assertIn("Traceback", output.getvalue())
+        self.assertIn("ImportError: test missing dependency", output.getvalue())
+
+    def test_encode_audio_pcm16(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("NumPy is not installed in the CPU test environment")
+        raw = narrator_mlx.encode_audio(np.array([-2.0, -0.5, 0.0, 0.5, 2.0], dtype=np.float32))
+        with wave.open(io.BytesIO(raw), "rb") as stream:
+            self.assertEqual((stream.getnchannels(), stream.getsampwidth(), stream.getframerate()), (1, 2, 24000))
+            self.assertEqual(stream.readframes(5), b"\x00\x80\x00\xc0\x00\x00\x00\x40\xff\x7f")
+        with self.assertRaises(SynthesisError):
+            narrator_mlx.encode_audio(np.array([np.nan]))
