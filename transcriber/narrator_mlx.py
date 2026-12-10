@@ -16,6 +16,7 @@ from .narrator_synthesis import MAX_REVIEW_BYTES, MAX_SEGMENT_CHARS, SynthesisEr
 
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_VOICE_DIR = ROOT / "assets" / "narrator" / "b1"
 SCHEMA = "fitbaus.breeze-mlx-research-adapter/v1"
 SETTINGS = {"mode": "voice_clone", "seed": 7, "cfg_scale": 1.0, "precision": "bf16",
             "voice": "S0", "max_tokens": 1500, "temperature": 0.9, "top_k": 50,
@@ -127,18 +128,35 @@ def research_run(args):
                 "settings": SETTINGS, "research_only": True}
 
 
+def reference_paths(args):
+    explicit = (args.profile, args.reference_audio, args.reference_text)
+    if all(path is None for path in explicit):
+        directory = DEFAULT_VOICE_DIR
+        return (directory / "B1-profile.json", directory / "B1_mature_british_male.wav",
+                directory / "B1-reference.txt")
+    if any(path is None for path in explicit):
+        raise SynthesisError("Supply all three B1 reference paths, or omit all three for the repository B1 voice bundle.")
+    return explicit
+
+
 def configure(args):
     require_platform()
     if sys.version_info[:2] != (3, 12):
         raise SynthesisError("Configure Narrator using Python 3.12.")
     model = checked_model(args.model)
     profile, audio, text = (p.expanduser().resolve(strict=True) for p in
-                            (args.profile, args.reference_audio, args.reference_text))
+                            reference_paths(args))
     verify_reference(profile, audio, text)
     work = args.work_dir.expanduser().resolve()
     path = args.config.expanduser().resolve()
-    if any(p.is_relative_to(ROOT) for p in (path, work, profile, audio, text, model)):
-        raise SynthesisError("Keep private model, reference, configuration and work files outside the checkout.")
+    if any(p.is_relative_to(ROOT) for p in (path, work, model)):
+        raise SynthesisError("Keep model, configuration and work files outside the checkout.")
+    default_paths = (DEFAULT_VOICE_DIR / "B1-profile.json",
+                     DEFAULT_VOICE_DIR / "B1_mature_british_male.wav",
+                     DEFAULT_VOICE_DIR / "B1-reference.txt")
+    if any(p.is_relative_to(ROOT) and p != default for p, default in
+           zip((profile, audio, text), default_paths)):
+        raise SynthesisError("Only the designated B1 reference assets may be inside the checkout.")
     value = {"backend": "mlx", "python": sys.executable, "model": str(model),
              "model_sha256": model_identity(model), "profile": str(profile),
              "reference_audio": str(audio), "reference_text": str(text), "work_dir": str(work)}
@@ -158,9 +176,12 @@ def main(argv=None):
     setup.add_argument("--config", type=Path,
                        default=Path.home() / "Library" / "Application Support" / "FitBaus" / "narrator.json")
     run = sub.add_parser("research-run")
-    for name in ("model", "profile", "reference-audio", "reference-text", "work-dir"):
+    for name in ("model", "work-dir"):
         for command in (setup, run):
             command.add_argument("--" + name, type=Path, required=True)
+    for name in ("profile", "reference-audio", "reference-text"):
+        setup.add_argument("--" + name, type=Path)
+        run.add_argument("--" + name, type=Path, required=True)
     for name in ("source", "review", "plan"):
         run.add_argument("--" + name, type=Path, required=True)
     run.add_argument("--model-sha256", required=True)
@@ -172,6 +193,9 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("Research run interrupted; committed checkpoints retained", file=sys.stderr)
         return 130
+    except FileNotFoundError:
+        print("Required model, B1 reference or configuration path not found. Check assets/narrator/b1 and the supplied paths.", file=sys.stderr)
+        return 1
     except (SynthesisError, NarratorError, QualificationError, OSError, ImportError,
             RuntimeError, ValueError, RecursionError, AttributeError, TypeError) as error:
         print(str(error) if isinstance(error, SynthesisError) else
