@@ -211,6 +211,15 @@ class LabSpecTests(unittest.TestCase):
             self.assertEqual(lab.render_piece(renderer, FakeMx(), piece, piece, variant, "r", Path(temp))[1:],
                              (2, False))
 
+    def test_external_plan_must_match_review(self):
+        with tempfile.TemporaryDirectory() as temp, patch("transcriber.narrator_synthesis.verify_plan",
+                                                          side_effect=ValueError("mismatch")):
+            directory = Path(temp)
+            for name in ("plan.json", "source.json", "review.json"):
+                (directory / name).write_text("{}")
+            with self.assertRaises(ValueError):
+                lab.external_plan(directory)
+
     def test_supervisor_roles(self):
         for args, role in ((["render", "--job", "job", "--spec", "spec.json"], "narrator"),
                            (["score", "--plan", "plan", "--experiment", "experiment", "--pieces"], "heavy"),

@@ -144,7 +144,15 @@ def render_piece(renderer, mx, spoken, source_text, variant, stem, output):
     return attempts, chosen, accepted is not None
 
 
-def render(config, job_id, spec_path, output):
+def external_plan(directory):
+    from .narrator_synthesis import verify_plan
+    plan = read_json(directory / "plan.json", MAX_JSON_BYTES)
+    verify_plan(read_json(directory / "source.json", MAX_JSON_BYTES),
+                read_json(directory / "review.json", MAX_JSON_BYTES), plan)
+    return plan
+
+
+def render(config, job_id, spec_path, output, plan_dir=None):
     from . import narrator_mlx, narrator_mlx_profile, narrator_mlx_quantize
     from .narrator_breeze import model_identity
     from .narrator_reference import MAX_PROFILE_BYTES, MAX_TEXT_BYTES, MAX_WAV_BYTES, bounded_read, verify_reference
@@ -154,6 +162,8 @@ def render(config, job_id, spec_path, output):
     root, job, inputs, plan, _, _ = narrator_mlx_profile.inspect_job(config, job_id)
     verify_plan(read_json(inputs / "source.json", MAX_JSON_BYTES),
                 read_json(inputs / "review.json", narrator_mlx.MAX_REVIEW_BYTES), plan)
+    if plan_dir is not None:
+        plan = external_plan(plan_dir)
     raw_spec = read_json(spec_path, MAX_JSON_BYTES)
     spec, layouts = checked_spec(raw_spec, plan)
     model = narrator_mlx.checked_model(config["model"])
@@ -176,7 +186,7 @@ def render(config, job_id, spec_path, output):
             raise SynthesisError("Reference voice differs")
         output = narrator_mlx_quantize.private_output(output, root)
         report = {"schema": SCHEMA, "status": "running", "job_id": job_id,
-                  "plan_sha256": job["plan_sha256"], "model_sha256": config["model_sha256"],
+                  "plan_sha256": plan["plan_sha256"], "identity_plan_sha256": job["plan_sha256"], "model_sha256": config["model_sha256"],
                   "adapter_sha256": job["adapter_sha256"],
                   "reference_profile_sha256": job["reference_profile_sha256"],
                   "repository_commit": commit, "spec": raw_spec, "spec_sha256": sha(canonical(raw_spec)),
@@ -410,6 +420,7 @@ def main(argv=None):
     synth = sub.add_parser("render")
     synth.add_argument("--job", required=True)
     synth.add_argument("--spec", required=True, type=Path)
+    synth.add_argument("--plan-dir", type=Path)
     asr = sub.add_parser("score")
     asr.add_argument("--plan", required=True, type=Path)
     asr.add_argument("--experiment", required=True, type=Path)
@@ -431,6 +442,8 @@ def main(argv=None):
                        "--output", str(args.output.absolute()), "--worker"]
             if args.action == "render":
                 command += ["--job", args.job, "--spec", str(args.spec.absolute())]
+                if args.plan_dir:
+                    command += ["--plan-dir", str(args.plan_dir.absolute())]
             elif args.action == "verify":
                 command += ["--plan", str(args.plan.absolute()), "--experiment", str(args.experiment.absolute()),
                             "--engine", args.engine, "--model", args.model]
@@ -441,7 +454,7 @@ def main(argv=None):
         gpu_ownership.verify_worker(role)
         if args.action == "render":
             from .workbench import narrator
-            render(narrator.read_config(), args.job, args.spec, args.output)
+            render(narrator.read_config(), args.job, args.spec, args.output, args.plan_dir)
         elif args.action == "verify":
             verify(args.plan, args.experiment, args.output, args.engine, args.model)
         else:
