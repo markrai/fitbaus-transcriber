@@ -408,3 +408,23 @@ The output directory must be new, with an existing parent, and outside the produ
 The experimental candidate applies affine weight-only 8-bit quantization (group size 64) to aligned linear layers in the backbone and depth decoder transformer blocks in memory. All other modules, embeddings, output heads and codec weights stay unchanged. This is mixed precision, not a fully quantized model. Conversion is performed one block at a time to limit transient allocations. No model files are written. The candidate uses the same seed, reference and generation settings.
 
 The private directory retains separate BF16/Q8 WAVs and an atomically updated report.json after every successful sample. It records elapsed generation/render time, audio duration, normalized audio throughput, MLX active/peak memory, conversion time and scope. BF16 is measured first, so cache/thermal/order effects are possible; MLX memory counters exclude non-MLX and system-wide allocations. Quantization startup is reported separately, not included in steady-state speedup. Exact waveform identity is required for BF16 baseline replay, not Q8. A complete run requires listening review for text fidelity, pronunciation, voice identity and prosody; it is not production qualification. Incomplete experiments are retained, not automatically resumed. Do not modify or delete the original audiobook project.
+
+
+### N4A checkpoint: accepted Q8 fallback candidate (2026-12-10)
+
+Status: `N4A_Q8_CANDIDATE_CHECKPOINT`. Preserve the physically exercised experiment at commit `c67e960ecf50f1ce5bd1837041343ab62f500a6d` (branch `checkpoint/mlx-q8-n4a`). CI passed at that commit. This checkpoint records the experimental fallback; it does not enable Q8 in production.
+
+Physical evidence on Apple M4 with 16 GB unified memory, unchanged B1 reference and original BF16 model/runtime: three measured retained segments (indices 3, 5, 23), all BF16 replays byte-identical to their retained WAVs, all Q8 renders completed. The operator reported that the Q8 audio sounds great. This is a subjective listening acceptance, not exhaustive transcription or voice-quality qualification.
+
+| Segment | BF16 render (s) | Q8 render (s) | Wall speedup | Audio throughput speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 3 | 208.49 | 124.47 | 1.675x | 1.798x |
+| 5 | 118.68 | 65.59 | 1.810x | 1.847x |
+| 23 | 130.33 | 70.06 | 1.860x | 1.831x |
+| Combined | 457.51 | 260.11 | approximately 1.76x | approximately 1.82x |
+
+The candidate uses affine weight-only Q8, group size 64, targeting 196 backbone and 84 depth-decoder transformer linear layers. The remaining modules stay at original precision. Steady active MLX allocations fell from 7.57 GB to 5.94 GB (decimal GB); maximum sampled per-render MLX peak allocations remained high (18.70 GB BF16, 18.28 GB Q8). In-memory conversion took approximately 0.89 seconds. MLX allocation counters are not system physical-memory measurements. BF16-first order and the small sample set limit generalization. A full-book speedup has not been measured.
+
+Retain the original experiment code, private report.json, six paired WAVs and runtime dependency inventory separately from Q4. The raw evidence remains on the operator's machine; it is not included in this public repository. Q4 must use a separate branch, worktree and output directory and must not overwrite Q8 evidence or change the pinned checkpoint. If Q4 fails listening or performance qualification, use the Q8 candidate for the next integration experiment.
+
+Before production promotion, qualify complete audiobook generation, precision-specific checkpoint identity and resumption, restart recovery, memory behavior, text fidelity, and platform isolation. Existing BF16 jobs must not mix precision modes. Any future macOS default change must be isolated to Apple Silicon MLX; Windows/CUDA behavior must remain unchanged. Neither the experiment nor this checkpoint changes production defaults or the production adapter.
