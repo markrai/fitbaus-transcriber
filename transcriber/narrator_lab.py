@@ -355,7 +355,10 @@ def recognizer(engine, model_name):
 
 
 def peak_rss_bytes():
-    import resource
+    try:
+        import resource
+    except ImportError:
+        return None
     value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return value if sys.platform == "darwin" else value * 1024
 

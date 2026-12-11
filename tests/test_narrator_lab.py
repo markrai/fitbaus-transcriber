@@ -170,8 +170,8 @@ class LabSpecTests(unittest.TestCase):
             self.assertEqual(len(lab.verified_results(plan, report, directory)), 1)
             (directory / "plan.json").write_bytes(canonical(plan))
             (directory / "report.json").write_bytes(canonical(report))
-            spoken = iter(["Finley Peter Dunn 321 An interesting tale number 0 A distinguished author 100"] +
-                          ["nothing"] * 10)
+            first = layouts["v/0"][0]
+            spoken = iter([CATALOGUE[first["start"]:first["end"]].replace("Dunne", "Dunn")] + ["nothing"] * 10)
             with patch.object(lab, "recognizer", return_value=lambda path: next(spoken)), \
                     tempfile.TemporaryDirectory() as out:
                 lab.verify(directory / "plan.json", directory, Path(out) / "verify", "faster-whisper-cpu", "m")
