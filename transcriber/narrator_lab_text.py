@@ -6,7 +6,7 @@ from .narrator_qualification import sha
 from .narrator_segmentation import catalogue_spans
 from .narrator_synthesis import SynthesisError
 
-SEGMENTATIONS = ("whole", "balanced", "entries")
+SEGMENTATIONS = ("whole", "balanced", "entries", "auto")
 PRESENTATIONS = ("raw", "pause-v1")
 EQUIVALENCE = "spoken-equivalence-v1"
 SENTENCE_BOUNDARY = r"""(?:[.!?]["'”’)]*\s+|\n\s*\n\s*)"""
@@ -77,6 +77,11 @@ def segment(text, policy):
         spans = balanced_spans(text, int(policy["limit"]), policy.get("boundary", "sentence"))
     elif kind == "entries":
         spans = grouped_entries(text, int(policy["group"]))
+    elif kind == "auto":
+        try:
+            spans = grouped_entries(text, int(policy["group"]))
+        except SynthesisError:
+            spans = [(0, len(text))]
     else:
         raise SynthesisError("Unknown segmentation policy")
     if (not 1 <= len(spans) <= MAX_PIECES or "".join(text[a:b] for a, b in spans) != text

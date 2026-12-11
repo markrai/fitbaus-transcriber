@@ -44,9 +44,12 @@ def checked_variant(row):
     guard = row.get("guard")
     if guard is not None:
         retries = guard.get("retry_seeds") if isinstance(guard, dict) else None
-        if (set(guard) != {"max_duration_ratio", "retry_seeds"} or not isinstance(retries, list)
-                or not 1 <= len(retries) < MAX_ATTEMPTS or any(type(s) is not int or s == seed for s in retries)
-                or not 1.5 <= float(guard["max_duration_ratio"]) <= 10):
+        if (not {"max_duration_ratio", "retry_seeds"} <= set(guard) <= {"max_duration_ratio", "min_duration_ratio",
+                                                                       "retry_seeds"}
+                or not isinstance(retries, list) or not 1 <= len(retries) < MAX_ATTEMPTS
+                or any(type(s) is not int or s == seed for s in retries)
+                or not 1.5 <= float(guard["max_duration_ratio"]) <= 10
+                or not 0 <= float(guard.get("min_duration_ratio", 0)) < 1.5):
             raise SynthesisError("Invalid generation guard")
     return {"name": name, "segmentation": row.get("segmentation", {"kind": "whole"}),
             "presentation": row.get("presentation", "raw"), "seed": seed,
@@ -113,6 +116,10 @@ def lab_renderer(base):
 def render_piece(renderer, mx, spoken, source_text, variant, stem, output):
     seeds = [variant["seed"]] + (variant["guard"]["retry_seeds"] if variant["guard"] else [])
     limit = float(variant["guard"]["max_duration_ratio"]) if variant["guard"] else None
+    floor = float(variant["guard"].get("min_duration_ratio", 0)) if variant["guard"] else 0.0
+
+    def acceptable(a):
+        return limit is None or (floor <= a["duration_ratio"] <= limit and not a["token_limited"])
     attempts = []
     for n, seed in enumerate(seeds):
         mx.synchronize()
@@ -126,12 +133,12 @@ def render_piece(renderer, mx, spoken, source_text, variant, stem, output):
         attempts.append({"seed": seed, "file": name, "audio_sha256": sha(raw), "frames": frames,
                          "tokens": tokens, "token_limited": limited, "render_s": elapsed,
                          "duration_ratio": ratio, "peak_mlx_bytes": mx.get_peak_memory()})
-        if limit is None or (ratio <= limit and not limited):
+        if acceptable(attempts[-1]):
             break
-    accepted = next((i for i, a in enumerate(attempts)
-                     if limit is None or (a["duration_ratio"] <= limit and not a["token_limited"])), None)
-    chosen = accepted if accepted is not None else min(range(len(attempts)),
-                                                      key=lambda i: attempts[i]["duration_ratio"])
+    accepted = next((i for i, a in enumerate(attempts) if acceptable(a)), None)
+    chosen = accepted if accepted is not None else min(
+        range(len(attempts)), key=lambda i: max(attempts[i]["duration_ratio"] - (limit or 0),
+                                                floor - attempts[i]["duration_ratio"]))
     return attempts, chosen, accepted is not None
 
 

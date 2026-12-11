@@ -57,6 +57,10 @@ class SegmentationPolicyTests(unittest.TestCase):
         self.assert_lossless(CATALOGUE, rows)
         self.assertEqual(len(rows), 4)
 
+    def test_auto_policy_groups_catalogues_only(self):
+        self.assertEqual(len(text_policy.segment(CATALOGUE, {"kind": "auto", "group": 3})), 4)
+        self.assertEqual(len(text_policy.segment(PROSE, {"kind": "auto", "group": 3})), 1)
+
     def test_unfittable_and_unknown_policies(self):
         with self.assertRaises(ValueError):
             text_policy.segment("x" * 300, {"kind": "balanced", "limit": 100})
@@ -121,12 +125,16 @@ class LabSpecTests(unittest.TestCase):
         self.assertEqual(spec["variants"][0]["seed"], 7)
         self.assertEqual(spec["variants"][0]["generation"], {})
         self.assertEqual(len(layouts["v/0"]), 1)
+        guarded = lab.checked_spec(self.spec(guard={"max_duration_ratio": 2.5, "min_duration_ratio": 0.9,
+                                                    "retry_seeds": [8, 9]}), sealed_plan(CATALOGUE))
+        self.assertEqual(guarded[0]["variants"][0]["guard"]["min_duration_ratio"], 0.9)
 
     def test_rejects_unsafe_variants(self):
         plan = sealed_plan(CATALOGUE)
         for variant in ({"generation": {"cfg_scale": 2.0}}, {"seed": -1}, {"name": "../x"},
                         {"guard": {"max_duration_ratio": 2.5, "retry_seeds": [7]}},
-                        {"presentation": "rewrite"}):
+                        {"presentation": "rewrite"},
+                        {"guard": {"max_duration_ratio": 2.5, "min_duration_ratio": 2.0, "retry_seeds": [8]}}):
             with self.assertRaises(ValueError):
                 lab.checked_spec({**self.spec(), "variants": [{"name": "v", **variant}]}, plan)
         with self.assertRaises(ValueError):
@@ -157,6 +165,35 @@ class LabSpecTests(unittest.TestCase):
             (directory / "v/00-00.wav").write_bytes(wav(480))
             with self.assertRaises(ValueError):
                 lab.verified_results(plan, report, directory)
+
+    def test_guard_retries_until_duration_is_plausible(self):
+        class FakeMx:
+            def synchronize(self): pass
+            def reset_peak_memory(self): pass
+            def get_peak_memory(self): return 1
+
+        class FakeRenderer:
+            def __init__(self, seconds):
+                self.seconds, self.seeds = seconds, []
+
+            def attempt(self, text, seed, generation):
+                self.seeds.append(seed)
+                return wav(int(self.seconds[len(self.seeds) - 1] * 24000)), 10, 1.0, False
+
+        piece = "Strike at Hinman's, The\n\nRobert J. Burdette\n\n342"
+        variant = {"seed": 7, "generation": {}, "guard": {"max_duration_ratio": 2.5, "min_duration_ratio": 0.9,
+                                                          "retry_seeds": [8, 9]}}
+        with tempfile.TemporaryDirectory() as temp:
+            renderer = FakeRenderer([47.0, 1.0, 5.0])
+            attempts, chosen, passed = lab.render_piece(renderer, FakeMx(), piece, piece, variant, "p", Path(temp))
+            self.assertEqual((renderer.seeds, chosen, passed), ([7, 8, 9], 2, True))
+            self.assertEqual([a["file"] for a in attempts], ["p.wav", "p-retry1.wav", "p-retry2.wav"])
+            renderer = FakeRenderer([5.0])
+            self.assertEqual(lab.render_piece(renderer, FakeMx(), piece, piece, variant, "q", Path(temp))[1:],
+                             (0, True))
+            renderer = FakeRenderer([47.0, 40.0, 30.0])
+            self.assertEqual(lab.render_piece(renderer, FakeMx(), piece, piece, variant, "r", Path(temp))[1:],
+                             (2, False))
 
     def test_supervisor_roles(self):
         for args, role in ((["render", "--job", "job", "--spec", "spec.json"], "narrator"),
