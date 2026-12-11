@@ -235,13 +235,27 @@ def soundex_digits(word):
     return "".join(digits)[:3].ljust(3, "0")
 
 
+NAME_EQUIVALENCE = "name-equivalence-v1"
+NAME_EQUIVALENTS = {
+    "cary": {"carey"}, "dunne": {"dunn"}, "burdette": {"burdett"}, "carryl": {"carroll", "carol"},
+    "gelett": {"gillette", "gillet"}, "seffy": {"seffie", "seffi", "cephe"}, "whitcomb": {"whitcombe"},
+    "finley": {"finlay"}, "bagatelle": {"bagatel"}, "suitors": {"suiters"},
+}
+
+
 def homophone(expected, actual):
     return (expected.isalpha() and actual.isalpha() and min(len(expected), len(actual)) >= 3
-            and soundex_digits(expected) == soundex_digits(actual))
+            and expected[0] == actual[0] and soundex_digits(expected) == soundex_digits(actual))
+
+
+def name_equivalent(expected, actual):
+    return actual in NAME_EQUIVALENTS.get(expected, ())
 
 
 def piece_verdict(score):
     material = [c for c in score["changes"]
-                if not (c["op"] == "substitution" and homophone(c["expected"], c["actual"]))]
-    return {"material_edits": len(material), "homophone_substitutions": len(score["changes"]) - len(material),
-            "passed": not material}
+                if not (c["op"] == "substitution" and name_equivalent(c["expected"], c["actual"]))]
+    phonetic = sum(c["op"] == "substitution" and homophone(c["expected"], c["actual"]) for c in material)
+    return {"normalization": NAME_EQUIVALENCE, "material_edits": len(material),
+            "name_equivalent_substitutions": len(score["changes"]) - len(material),
+            "phonetic_candidates": phonetic, "passed": not material}

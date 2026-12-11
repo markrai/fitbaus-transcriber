@@ -99,15 +99,20 @@ class EquivalenceTests(unittest.TestCase):
                                                 "Walk William Devere 300 and as soon this way")
         self.assertEqual(runaway["longest_insertion_run"], 5)
 
-    def test_homophone_tolerant_verdict(self):
+    def test_name_equivalence_is_explicit(self):
         for a, b in (("dunne", "dunn"), ("carryl", "carroll"), ("gelett", "gillette"), ("seffy", "cephe")):
-            self.assertTrue(text_policy.homophone(a, b))
-        self.assertFalse(text_policy.homophone("rival", "ringworm"))
-        self.assertFalse(text_policy.homophone("321", "341"))
+            self.assertTrue(text_policy.name_equivalent(a, b))
+        for a, b in (("cat", "dog"), ("dunne", "time"), ("the", "they"), ("john", "than"),
+                     ("suitors", "shooters"), ("phoebe", "fabie"), ("321", "341")):
+            self.assertFalse(text_policy.name_equivalent(a, b))
+        self.assertFalse(text_policy.homophone("dunne", "time"))
+        self.assertFalse(text_policy.homophone("rival", "label"))
         names = text_policy.equivalence_score("Gelett Burgess 280", "Gillette Burgess 280")
         self.assertTrue(text_policy.piece_verdict(names)["passed"])
         wrong = text_policy.equivalence_score("Gelett Burgess 280", "Gillette Burgess 208")
         self.assertEqual(text_policy.piece_verdict(wrong)["material_edits"], 1)
+        unlisted = text_policy.equivalence_score("John Tabb", "Than Tabb")
+        self.assertFalse(text_policy.piece_verdict(unlisted)["passed"])
 
     def test_duration_ratio_flags_runaway(self):
         piece = "Strike at Hinman's, The\n\nRobert J. Burdette\n\n342"
