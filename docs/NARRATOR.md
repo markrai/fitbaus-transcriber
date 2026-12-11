@@ -394,3 +394,17 @@ python -m transcriber.narrator_mlx_profile profile --job <job identity> --indice
 Substitute the actual indices, or omit `--indices` to select them automatically. The profiler acquires the standard exclusive GPU reservation via the supervisor. It verifies the original plan, model, adapter/runtime and B1 reference identities and checks retained audio for each sample before replay. It writes only timing, counts, hashes and equivalence results to stdout; no production audio, job state, checkpoints, source code or model is modified. It loads BF16 once and uses the unchanged production renderer.
 
 The temporary hooks on the upstream Breeze class separately time reference encoding, other prompt preparation, and final audio decoding. The residual includes prefill, autoregressive generation and other work. Forced MLX evaluation at stage boundaries changes scheduling; these are instrumented estimates, not unperturbed throughput benchmarks. A WAV mismatch is evidence against exact output parity, not automatically evidence of an audible difference. No cache or quantization change is introduced. Inspect the installed implementation if hooks differ from the expected upstream API.
+
+### N4A: Isolated mixed-precision Q8 inference experiment
+
+After stopping the Workbench and verifying GPU ownership is released, use the same Python environment and measured baseline job from N3A. Run in a separate worktree, without changing the production adapter or model configuration.
+
+```sh
+python -m transcriber.narrator_mlx_quantize --job <job identity> --indices 3 5 23 --output "$HOME/fitbaus-private/mlx-n4a"
+```
+
+The output directory must be new, with an existing parent, and outside the production Narrator workspace and checkout. The experiment reserves the GPU through the existing supervisor, verifies the original source/plan, model/runtime, B1 identity and audio checkpoints, then replays BF16 without stage synchronization hooks. If BF16 differs from retained audio, it stops rather than comparing a mismatched baseline.
+
+The experimental candidate applies affine weight-only 8-bit quantization (group size 64) to aligned linear layers in the backbone and depth decoder transformer blocks in memory. All other modules, embeddings, output heads and codec weights stay unchanged. This is mixed precision, not a fully quantized model. Conversion is performed one block at a time to limit transient allocations. No model files are written. The candidate uses the same seed, reference and generation settings.
+
+The private directory retains separate BF16/Q8 WAVs and an atomically updated report.json after every successful sample. It records elapsed generation/render time, audio duration, normalized audio throughput, MLX active/peak memory, conversion time and scope. BF16 is measured first, so cache/thermal/order effects are possible; MLX memory counters exclude non-MLX and system-wide allocations. Quantization startup is reported separately, not included in steady-state speedup. Exact waveform identity is required for BF16 baseline replay, not Q8. A complete run requires listening review for text fidelity, pronunciation, voice identity and prosody; it is not production qualification. Incomplete experiments are retained, not automatically resumed. Do not modify or delete the original audiobook project.
