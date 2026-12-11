@@ -27,18 +27,31 @@ def eligible_linear(module, linear_type):
             and module.weight.shape[-1] % GROUP_SIZE == 0)
 
 
-def candidate_mode(bits):
-    if type(bits) is not int or bits not in (4, 8):
+def candidate_mode(bits, depth_bits=None):
+    depth_bits = bits if depth_bits is None else depth_bits
+    if any(type(value) is not int or value not in (4, 8) for value in (bits, depth_bits)):
         raise SynthesisError("Only affine 4-bit and 8-bit experiments are supported.")
-    return f"q{bits}"
+    return f"q{bits}" if bits == depth_bits else f"b{bits}d{depth_bits}"
 
 
-def quantize_transformers(model, nn, mx, bits=BITS):
-    candidate_mode(bits)
+def selected_indices(plan, eligible, indices, all_segments):
+    if all_segments:
+        if indices is not None or not 1 <= plan["segment_count"] <= 16:
+            raise SynthesisError("Whole-fixture replay supports one to sixteen segments.")
+        indices = list(range(plan["segment_count"]))
+    if not indices or len(indices) > (16 if all_segments else 3) or len(set(indices)) != len(indices) or not set(indices) <= eligible:
+        raise SynthesisError("Requested segments lack complete, distinct measured baseline evidence.")
+    return indices
+
+
+def quantize_transformers(model, nn, mx, bits=BITS, depth_bits=None):
+    candidate_mode(bits, depth_bits)
+    depth_bits = bits if depth_bits is None else depth_bits
     groups = {"backbone": model.backbone_model.layers,
               "depth_decoder": model.depth_decoder.model.layers}
     converted = {}
     for name, blocks in groups.items():
+        group_bits = bits if name == "backbone" else depth_bits
         paths = []
         for index, block in enumerate(blocks):
             def predicate(path, module):
@@ -46,7 +59,7 @@ def quantize_transformers(model, nn, mx, bits=BITS):
                     paths.append(f"{index}.{path}")
                     return True
                 return False
-            nn.quantize(block, group_size=GROUP_SIZE, bits=bits, mode="affine",
+            nn.quantize(block, group_size=GROUP_SIZE, bits=group_bits, mode="affine",
                         class_predicate=predicate)
             mx.eval(block.parameters())
             mx.clear_cache()
@@ -81,8 +94,8 @@ def measure(renderer, segment, retained, mode, mx):
     }
 
 
-def compare(bf16, candidate, bits=BITS):
-    mode = candidate_mode(bits)
+def compare(bf16, candidate, bits=BITS, depth_bits=None):
+    mode = candidate_mode(bits, depth_bits)
     if bf16["index"] != candidate["index"]:
         raise SynthesisError("Experiment sample indices differ.")
     return {
@@ -112,12 +125,12 @@ def save_report(output, report):
     print(json.dumps(report, sort_keys=True), flush=True)
 
 
-def run(config, job_id, indices, output, bits=BITS):
-    candidate = candidate_mode(bits)
+def run(config, job_id, indices, output, bits=BITS, depth_bits=None, all_segments=False):
+    candidate = candidate_mode(bits, depth_bits)
+    depth_bits = bits if depth_bits is None else depth_bits
     narrator_mlx.require_platform()
     root, job, inputs, plan, eligible, _ = narrator_mlx_profile.inspect_job(config, job_id)
-    if not 1 <= len(indices) <= 3 or len(set(indices)) != len(indices) or not set(indices) <= eligible:
-        raise SynthesisError("Choose one to three distinct measured segment indices.")
+    indices = selected_indices(plan, eligible, indices, all_segments)
     verify_plan(read_json(inputs / "source.json", MAX_JSON_BYTES),
                 read_json(inputs / "review.json", narrator_mlx.MAX_REVIEW_BYTES), plan)
     model = narrator_mlx.checked_model(config["model"])
@@ -147,6 +160,8 @@ def run(config, job_id, indices, output, bits=BITS):
             "scope": "backbone and depth-decoder transformer linear layers",
             "status": "running", "bf16": [], candidate: [], "comparisons": [],
         }
+        if bits != depth_bits:
+            report["bits"] = {"backbone": bits, "depth_decoder": depth_bits}
         save_report(output, report)
         try:
             retained = {
@@ -164,7 +179,7 @@ def run(config, job_id, indices, output, bits=BITS):
                 if mode == candidate:
                     mx.reset_peak_memory()
                     started = time.perf_counter()
-                    report["quantized_layers"] = quantize_transformers(renderer.model, nn, mx, bits)
+                    report["quantized_layers"] = quantize_transformers(renderer.model, nn, mx, bits, depth_bits)
                     mx.synchronize()
                     report["quantize_s"] = time.perf_counter() - started
                     report["quantize_peak_mlx_bytes"] = mx.get_peak_memory()
@@ -174,8 +189,11 @@ def run(config, job_id, indices, output, bits=BITS):
                     atomic_bytes(output / f"{index:06d}-{mode}.wav", raw)
                     report[mode].append(row)
                     if mode == candidate:
-                        report["comparisons"].append(compare(
-                            next(item for item in report["bf16"] if item["index"] == index), row, bits))
+                        comparison = compare(
+                            next(item for item in report["bf16"] if item["index"] == index), row, bits, depth_bits)
+                        if bits != depth_bits:
+                            comparison["duration_review_required"] = not 0.8 <= comparison["duration_ratio"] <= 1.2
+                        report["comparisons"].append(comparison)
                     save_report(output, report)
                     if mode == "bf16" and not row["identical_to_retained"]:
                         raise SynthesisError("BF16 replay differs from retained audio; refusing unmatched quantized comparison.")
@@ -201,22 +219,33 @@ def run(config, job_id, indices, output, bits=BITS):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Isolated BF16 versus mixed Q8 or Q4 Breeze experiment.")
+    parser = argparse.ArgumentParser(description="Isolated BF16 versus uniform or hybrid quantized Breeze experiment.")
     parser.add_argument("--job", required=True)
-    parser.add_argument("--indices", nargs="+", type=int, required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--indices", nargs="+", type=int)
+    selection.add_argument("--all-segments", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--bits", type=int, choices=(4, 8), default=BITS)
+    parser.add_argument("--depth-bits", type=int, choices=(4, 8))
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         if not args.worker:
-            return gpu_ownership.supervise("narrator", [
+            command = [
                 sys.executable, "-B", "-m", "transcriber.narrator_mlx_quantize",
-                "--job", args.job, "--indices", *map(str, args.indices),
+                "--job", args.job,
                 "--output", str(args.output.expanduser().absolute()), "--bits", str(args.bits), "--worker",
-            ])
+            ]
+            if args.all_segments:
+                command.append("--all-segments")
+            else:
+                command += ["--indices", *map(str, args.indices)]
+            if args.depth_bits is not None:
+                command += ["--depth-bits", str(args.depth_bits)]
+            return gpu_ownership.supervise("narrator", command)
         gpu_ownership.verify_worker("narrator")
-        run(narrator.read_config(), args.job, args.indices, args.output, args.bits)
+        run(narrator.read_config(), args.job, args.indices, args.output, args.bits,
+            args.depth_bits, args.all_segments)
         return 0
     except KeyboardInterrupt:
         return 130

@@ -26,7 +26,7 @@ class MlxQuantizeTests(unittest.TestCase):
                                 depth_decoder=SimpleNamespace(model=SimpleNamespace(layers=[blocks[1]])),
                                 audio_tokenizer=untouched)
         calls = []
-        requested_bits = 8
+        actual_bits = []
         class Block:
             def parameters(self):
                 return {}
@@ -34,7 +34,7 @@ class MlxQuantizeTests(unittest.TestCase):
             group.layers = [Block()]
         def quantize(block, **kwargs):
             calls.append(block)
-            self.assertEqual(kwargs["bits"], requested_bits)
+            actual_bits.append(kwargs["bits"])
             self.assertEqual(kwargs["group_size"], 64)
             self.assertTrue(kwargs["class_predicate"]("linear", Linear((64, 64))))
         nn = SimpleNamespace(Linear=Linear, quantize=quantize)
@@ -42,14 +42,24 @@ class MlxQuantizeTests(unittest.TestCase):
         result = experiment.quantize_transformers(model, nn, mx)
         self.assertEqual(calls, [model.backbone_model.layers[0], model.depth_decoder.model.layers[0]])
         self.assertEqual(result, {"backbone": ["0.linear"], "depth_decoder": ["0.linear"]})
+        self.assertEqual(actual_bits, [8, 8])
         self.assertIs(model.audio_tokenizer, untouched)
         self.assertIs(model.backbone_model.embed_tokens, untouched)
         calls.clear()
-        requested_bits = 4
+        actual_bits.clear()
         self.assertEqual(experiment.quantize_transformers(model, nn, mx, 4), result)
         self.assertEqual(calls, [model.backbone_model.layers[0], model.depth_decoder.model.layers[0]])
+        self.assertEqual(actual_bits, [4, 4])
+        actual_bits.clear()
+        self.assertEqual(experiment.quantize_transformers(model, nn, mx, 8, 4), result)
+        self.assertEqual(actual_bits, [8, 4])
+        actual_bits.clear()
+        self.assertEqual(experiment.quantize_transformers(model, nn, mx, 4, 8), result)
+        self.assertEqual(actual_bits, [4, 8])
         with self.assertRaises(ValueError):
             experiment.quantize_transformers(model, nn, mx, 3)
+        with self.assertRaises(ValueError):
+            experiment.quantize_transformers(model, nn, mx, 8, 3)
 
     def test_comparison_accounts_for_changed_audio_duration(self):
         baseline = {"index": 3, "render_s": 100, "audio_seconds": 50,
@@ -73,6 +83,33 @@ class MlxQuantizeTests(unittest.TestCase):
                 command = supervise.call_args.args[1]
                 self.assertEqual(command[command.index("--bits") + 1], expected)
                 self.assertIn("--worker", command)
+
+    def test_hybrid_comparison_and_mode(self):
+        baseline = {"index": 3, "render_s": 100, "audio_seconds": 50,
+                    "audio_realtime_factor": 0.5, "peak_mlx_bytes": 1000}
+        candidate = dict(baseline, render_s=50, audio_realtime_factor=1.0, peak_mlx_bytes=700)
+        self.assertEqual(experiment.candidate_mode(8, 4), "b8d4")
+        self.assertEqual(experiment.candidate_mode(4, 8), "b4d8")
+        self.assertEqual(experiment.candidate_mode(8, 8), "q8")
+        self.assertEqual(experiment.compare(baseline, candidate, 8, 4)["peak_mlx_bytes_b8d4"], 700)
+
+    def test_whole_fixture_requires_all_measured_segments_and_is_bounded(self):
+        self.assertEqual(experiment.selected_indices({"segment_count": 8}, set(range(8)), None, True), list(range(8)))
+        with self.assertRaises(ValueError):
+            experiment.selected_indices({"segment_count": 8}, set(range(7)), None, True)
+        with self.assertRaises(ValueError):
+            experiment.selected_indices({"segment_count": 17}, set(range(17)), None, True)
+        with self.assertRaises(ValueError):
+            experiment.selected_indices({"segment_count": 8}, set(range(8)), [0, 1, 2, 3], False)
+
+    def test_supervisor_forwards_hybrid_and_whole_fixture(self):
+        with patch.object(experiment.gpu_ownership, "supervise", return_value=0) as supervise:
+            self.assertEqual(experiment.main(["--job", "job", "--all-segments", "--bits", "8",
+                "--depth-bits", "4", "--output", "/tmp/experiment"]), 0)
+            command = supervise.call_args.args[1]
+            self.assertIn("--all-segments", command)
+            self.assertNotIn("--indices", command)
+            self.assertEqual(command[command.index("--depth-bits") + 1], "4")
 
     def test_experiment_output_is_new_and_outside_workspace(self):
         with tempfile.TemporaryDirectory() as temporary:
