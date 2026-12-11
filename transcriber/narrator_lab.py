@@ -347,19 +347,21 @@ def score(plan_path, experiment, output, model_name, pieces):
 
 
 def recognizer(engine, model_name):
+    from faster_whisper.audio import decode_audio
     if engine == "mlx-whisper":
         import mlx_whisper
 
         def run(path):
-            return mlx_whisper.transcribe(str(path), path_or_hf_repo=model_name, language="en",
-                                          temperature=0.0, condition_on_previous_text=False)["text"].strip()
+            return mlx_whisper.transcribe(decode_audio(str(path), sampling_rate=16000), path_or_hf_repo=model_name,
+                                          language="en", temperature=0.0,
+                                          condition_on_previous_text=False)["text"].strip()
         return run
     from faster_whisper import WhisperModel
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
 
     def run(path):
-        segments, _ = model.transcribe(str(path), language="en", beam_size=1, temperature=0.0,
-                                       condition_on_previous_text=False, vad_filter=False)
+        segments, _ = model.transcribe(decode_audio(str(path), sampling_rate=16000), language="en", beam_size=1,
+                                       temperature=0.0, condition_on_previous_text=False, vad_filter=False)
         return " ".join(segment.text.strip() for segment in segments).strip()
     return run
 
