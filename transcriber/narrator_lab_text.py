@@ -215,3 +215,28 @@ def spoken_length(text):
 def duration_ratio(text, seconds, letters_per_second=13.0):
     expected = spoken_length(text) / letters_per_second
     return seconds / max(expected, 0.5)
+
+
+def soundex_digits(word):
+    codes = {**dict.fromkeys("bfpv", "1"), **dict.fromkeys("cgjkqsxz", "2"), **dict.fromkeys("dt", "3"),
+             "l": "4", **dict.fromkeys("mn", "5"), "r": "6"}
+    digits, previous = [], codes.get(word[0], "")
+    for char in word[1:]:
+        code = codes.get(char, "")
+        if code and code != previous:
+            digits.append(code)
+        if char not in "hw":
+            previous = code
+    return "".join(digits)[:3].ljust(3, "0")
+
+
+def homophone(expected, actual):
+    return (expected.isalpha() and actual.isalpha() and min(len(expected), len(actual)) >= 3
+            and soundex_digits(expected) == soundex_digits(actual))
+
+
+def piece_verdict(score):
+    material = [c for c in score["changes"]
+                if not (c["op"] == "substitution" and homophone(c["expected"], c["actual"]))]
+    return {"material_edits": len(material), "homophone_substitutions": len(score["changes"]) - len(material),
+            "passed": not material}
