@@ -27,7 +27,14 @@ def eligible_linear(module, linear_type):
             and module.weight.shape[-1] % GROUP_SIZE == 0)
 
 
-def quantize_transformers(model, nn, mx):
+def candidate_mode(bits):
+    if type(bits) is not int or bits not in (4, 8):
+        raise SynthesisError("Only affine 4-bit and 8-bit experiments are supported.")
+    return f"q{bits}"
+
+
+def quantize_transformers(model, nn, mx, bits=BITS):
+    candidate_mode(bits)
     groups = {"backbone": model.backbone_model.layers,
               "depth_decoder": model.depth_decoder.model.layers}
     converted = {}
@@ -39,7 +46,7 @@ def quantize_transformers(model, nn, mx):
                     paths.append(f"{index}.{path}")
                     return True
                 return False
-            nn.quantize(block, group_size=GROUP_SIZE, bits=BITS, mode="affine",
+            nn.quantize(block, group_size=GROUP_SIZE, bits=bits, mode="affine",
                         class_predicate=predicate)
             mx.eval(block.parameters())
             mx.clear_cache()
@@ -74,16 +81,17 @@ def measure(renderer, segment, retained, mode, mx):
     }
 
 
-def compare(bf16, q8):
-    if bf16["index"] != q8["index"]:
+def compare(bf16, candidate, bits=BITS):
+    mode = candidate_mode(bits)
+    if bf16["index"] != candidate["index"]:
         raise SynthesisError("Experiment sample indices differ.")
     return {
         "index": bf16["index"],
-        "wall_speedup": bf16["render_s"] / q8["render_s"],
-        "audio_throughput_speedup": q8["audio_realtime_factor"] / bf16["audio_realtime_factor"],
-        "duration_ratio": q8["audio_seconds"] / bf16["audio_seconds"],
+        "wall_speedup": bf16["render_s"] / candidate["render_s"],
+        "audio_throughput_speedup": candidate["audio_realtime_factor"] / bf16["audio_realtime_factor"],
+        "duration_ratio": candidate["audio_seconds"] / bf16["audio_seconds"],
         "peak_mlx_bytes_bf16": bf16["peak_mlx_bytes"],
-        "peak_mlx_bytes_q8": q8["peak_mlx_bytes"],
+        f"peak_mlx_bytes_{mode}": candidate["peak_mlx_bytes"],
     }
 
 
@@ -104,7 +112,8 @@ def save_report(output, report):
     print(json.dumps(report, sort_keys=True), flush=True)
 
 
-def run(config, job_id, indices, output):
+def run(config, job_id, indices, output, bits=BITS):
+    candidate = candidate_mode(bits)
     narrator_mlx.require_platform()
     root, job, inputs, plan, eligible, _ = narrator_mlx_profile.inspect_job(config, job_id)
     if not 1 <= len(indices) <= 3 or len(set(indices)) != len(indices) or not set(indices) <= eligible:
@@ -120,7 +129,7 @@ def run(config, job_id, indices, output):
     import mlx.core as mx
     import mlx.nn as nn
 
-    with tempfile.TemporaryDirectory(prefix="fitbaus-mlx-q8-") as temporary:
+    with tempfile.TemporaryDirectory(prefix=f"fitbaus-mlx-{candidate}-") as temporary:
         directory = Path(temporary)
         profile, audio, text = (directory / name for name in ("profile.json", "b1.wav", "b1.txt"))
         for path, key, limit in ((profile, "profile", MAX_PROFILE_BYTES),
@@ -131,12 +140,12 @@ def run(config, job_id, indices, output):
             raise SynthesisError("Baseline B1 reference differs.")
         output = private_output(output, root)
         report = {
-            "schema": SCHEMA, "job_id": job_id, "plan_sha256": job["plan_sha256"],
+            "schema": f"fitbaus.mlx-{candidate}-experiment/v1", "job_id": job_id, "plan_sha256": job["plan_sha256"],
             "model_sha256": config["model_sha256"], "adapter_sha256": job["adapter_sha256"],
             "reference_profile_sha256": job["reference_profile_sha256"],
-            "indices": indices, "bits": BITS, "group_size": GROUP_SIZE, "mode": "affine",
+            "indices": indices, "bits": bits, "group_size": GROUP_SIZE, "mode": "affine",
             "scope": "backbone and depth-decoder transformer linear layers",
-            "status": "running", "bf16": [], "q8": [], "comparisons": [],
+            "status": "running", "bf16": [], candidate: [], "comparisons": [],
         }
         save_report(output, report)
         try:
@@ -151,11 +160,11 @@ def run(config, job_id, indices, output):
             mx.eval(renderer.model.parameters())
             mx.synchronize()
             report["model_load_s"] = time.perf_counter() - started
-            for mode in ("bf16", "q8"):
-                if mode == "q8":
+            for mode in ("bf16", candidate):
+                if mode == candidate:
                     mx.reset_peak_memory()
                     started = time.perf_counter()
-                    report["quantized_layers"] = quantize_transformers(renderer.model, nn, mx)
+                    report["quantized_layers"] = quantize_transformers(renderer.model, nn, mx, bits)
                     mx.synchronize()
                     report["quantize_s"] = time.perf_counter() - started
                     report["quantize_peak_mlx_bytes"] = mx.get_peak_memory()
@@ -164,23 +173,23 @@ def run(config, job_id, indices, output):
                     raw, row = measure(renderer, plan["segments"][index], retained[index], mode, mx)
                     atomic_bytes(output / f"{index:06d}-{mode}.wav", raw)
                     report[mode].append(row)
-                    if mode == "q8":
+                    if mode == candidate:
                         report["comparisons"].append(compare(
-                            next(item for item in report["bf16"] if item["index"] == index), row))
+                            next(item for item in report["bf16"] if item["index"] == index), row, bits))
                     save_report(output, report)
                     if mode == "bf16" and not row["identical_to_retained"]:
-                        raise SynthesisError("BF16 replay differs from retained audio; refusing unmatched Q8 comparison.")
+                        raise SynthesisError("BF16 replay differs from retained audio; refusing unmatched quantized comparison.")
             baseline = report["bf16"]
-            candidate = report["q8"]
+            candidate_rows = report[candidate]
             base_wall = sum(row["render_s"] for row in baseline)
-            candidate_wall = sum(row["render_s"] for row in candidate)
+            candidate_wall = sum(row["render_s"] for row in candidate_rows)
             base_audio = sum(row["audio_seconds"] for row in baseline)
-            candidate_audio = sum(row["audio_seconds"] for row in candidate)
+            candidate_audio = sum(row["audio_seconds"] for row in candidate_rows)
             report["aggregate"] = {
                 "wall_speedup": base_wall / candidate_wall,
                 "audio_throughput_speedup": (candidate_audio / candidate_wall) / (base_audio / base_wall),
-                "bf16_render_s": base_wall, "q8_render_s": candidate_wall,
-                "bf16_audio_seconds": base_audio, "q8_audio_seconds": candidate_audio,
+                "bf16_render_s": base_wall, f"{candidate}_render_s": candidate_wall,
+                "bf16_audio_seconds": base_audio, f"{candidate}_audio_seconds": candidate_audio,
             }
             report["status"] = "listening_review_required"
             save_report(output, report)
@@ -192,10 +201,11 @@ def run(config, job_id, indices, output):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Isolated BF16 versus mixed Q8 Breeze experiment.")
+    parser = argparse.ArgumentParser(description="Isolated BF16 versus mixed Q8 or Q4 Breeze experiment.")
     parser.add_argument("--job", required=True)
     parser.add_argument("--indices", nargs="+", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--bits", type=int, choices=(4, 8), default=BITS)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
@@ -203,10 +213,10 @@ def main(argv=None):
             return gpu_ownership.supervise("narrator", [
                 sys.executable, "-B", "-m", "transcriber.narrator_mlx_quantize",
                 "--job", args.job, "--indices", *map(str, args.indices),
-                "--output", str(args.output.expanduser().absolute()), "--worker",
+                "--output", str(args.output.expanduser().absolute()), "--bits", str(args.bits), "--worker",
             ])
         gpu_ownership.verify_worker("narrator")
-        run(narrator.read_config(), args.job, args.indices, args.output)
+        run(narrator.read_config(), args.job, args.indices, args.output, args.bits)
         return 0
     except KeyboardInterrupt:
         return 130
