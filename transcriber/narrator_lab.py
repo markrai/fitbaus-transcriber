@@ -16,6 +16,8 @@ from .narrator_synthesis import MAX_SEGMENT_CHARS, PLAN_SCHEMA, SynthesisError, 
 SPEC_SCHEMA = "fitbaus.narrator-lab-spec/v1"
 SCHEMA = "fitbaus.narrator-lab/v1"
 SCORE_SCHEMA = "fitbaus.narrator-lab-fidelity/v1"
+VERIFY_SCHEMA = "fitbaus.narrator-lab-verification/v1"
+ENGINES = ("mlx-whisper", "faster-whisper-cpu")
 GENERATION_KEYS = {"temperature": float, "top_k": int, "top_p": float,
                    "repetition_penalty": float, "max_tokens": int}
 MAX_VARIANTS = 24
@@ -334,6 +336,71 @@ def score(plan_path, experiment, output, model_name, pieces):
         raise
 
 
+def recognizer(engine, model_name):
+    if engine == "mlx-whisper":
+        import mlx_whisper
+
+        def run(path):
+            return mlx_whisper.transcribe(str(path), path_or_hf_repo=model_name, language="en",
+                                          temperature=0.0, condition_on_previous_text=False)["text"].strip()
+        return run
+    from faster_whisper import WhisperModel
+    model = WhisperModel(model_name, device="cpu", compute_type="int8")
+
+    def run(path):
+        segments, _ = model.transcribe(str(path), language="en", beam_size=1, temperature=0.0,
+                                       condition_on_previous_text=False, vad_filter=False)
+        return " ".join(segment.text.strip() for segment in segments).strip()
+    return run
+
+
+def peak_rss_bytes():
+    import resource
+    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return value if sys.platform == "darwin" else value * 1024
+
+
+def verify(plan_path, experiment, output, engine, model_name):
+    plan = read_json(plan_path, narrator_fidelity.MAX_INPUT_JSON)
+    report = read_json(experiment / "report.json", narrator_fidelity.MAX_INPUT_JSON)
+    verified_results(plan, report, experiment)
+    if output.resolve().is_relative_to(experiment.resolve()):
+        raise SynthesisError("Keep verification outside the experiment directory")
+    output.mkdir(parents=False, exist_ok=False)
+    result = {"schema": VERIFY_SCHEMA, "status": "running", "engine": engine, "model": model_name,
+              "experiment_report_sha256": sha(canonical(report)), "plan_sha256": plan["plan_sha256"],
+              "verdict": text_policy.NAME_EQUIVALENCE, "pieces": []}
+    def save():
+        atomic_bytes(output / "report.json", canonical(result))
+    save()
+    try:
+        started = time.perf_counter()
+        run = recognizer(engine, model_name)
+        result["load_s"] = time.perf_counter() - started
+        for row in report["results"]:
+            source = plan["segments"][row["index"]]["text"]
+            for span, piece in zip(report["layouts"][f"{row['variant']}/{row['index']}"], row["pieces"]):
+                expected = source[span["start"]:span["end"]]
+                for attempt in piece["attempts"]:
+                    started = time.perf_counter()
+                    transcript = run(experiment / attempt["file"])
+                    elapsed = time.perf_counter() - started
+                    verdict = text_policy.piece_verdict(text_policy.equivalence_score(expected, transcript))
+                    result["pieces"].append({"variant": row["variant"], "index": row["index"],
+                                             "piece": piece["piece"], "file": attempt["file"],
+                                             "audio_s": attempt["frames"] / 24000, "verify_s": elapsed,
+                                             "transcript": transcript, **verdict})
+            save()
+        result["peak_rss_bytes"] = peak_rss_bytes()
+        result["status"] = "complete"
+        save()
+    except BaseException as error:
+        result["status"] = "interrupted" if isinstance(error, KeyboardInterrupt) else "failed"
+        result["error_type"] = type(error).__name__
+        save()
+        raise
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Isolated narrator presentation, segmentation and seed experiments")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -345,17 +412,25 @@ def main(argv=None):
     asr.add_argument("--experiment", required=True, type=Path)
     asr.add_argument("--model", default="large-v3")
     asr.add_argument("--pieces", action="store_true")
-    for command in (synth, asr):
+    check = sub.add_parser("verify")
+    check.add_argument("--plan", required=True, type=Path)
+    check.add_argument("--experiment", required=True, type=Path)
+    check.add_argument("--engine", required=True, choices=ENGINES)
+    check.add_argument("--model", required=True)
+    for command in (synth, asr, check):
         command.add_argument("--output", required=True, type=Path)
         command.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    role = "narrator" if args.action == "render" else "heavy"
+    role = "heavy" if args.action == "score" else "narrator"
     try:
         if not args.worker:
             command = [sys.executable, "-B", "-m", "transcriber.narrator_lab", args.action,
                        "--output", str(args.output.absolute()), "--worker"]
             if args.action == "render":
                 command += ["--job", args.job, "--spec", str(args.spec.absolute())]
+            elif args.action == "verify":
+                command += ["--plan", str(args.plan.absolute()), "--experiment", str(args.experiment.absolute()),
+                            "--engine", args.engine, "--model", args.model]
             else:
                 command += ["--plan", str(args.plan.absolute()), "--experiment", str(args.experiment.absolute()),
                             "--model", args.model] + (["--pieces"] if args.pieces else [])
@@ -364,6 +439,8 @@ def main(argv=None):
         if args.action == "render":
             from .workbench import narrator
             render(narrator.read_config(), args.job, args.spec, args.output)
+        elif args.action == "verify":
+            verify(args.plan, args.experiment, args.output, args.engine, args.model)
         else:
             score(args.plan, args.experiment, args.output, args.model, args.pieces)
         return 0

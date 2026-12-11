@@ -1,4 +1,5 @@
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -167,6 +168,16 @@ class LabSpecTests(unittest.TestCase):
                       "results": [{"variant": "v", "index": 0, "file": "v/00.wav",
                                    "pieces": pieces, "audio_sha256": sha(joined)}]}
             self.assertEqual(len(lab.verified_results(plan, report, directory)), 1)
+            (directory / "plan.json").write_bytes(canonical(plan))
+            (directory / "report.json").write_bytes(canonical(report))
+            spoken = iter(["Finley Peter Dunn 321 An interesting tale number 0 A distinguished author 100"] +
+                          ["nothing"] * 10)
+            with patch.object(lab, "recognizer", return_value=lambda path: next(spoken)), \
+                    tempfile.TemporaryDirectory() as out:
+                lab.verify(directory / "plan.json", directory, Path(out) / "verify", "faster-whisper-cpu", "m")
+                verdicts = json.loads((Path(out) / "verify" / "report.json").read_text())
+            self.assertEqual(verdicts["status"], "complete")
+            self.assertEqual([p["passed"] for p in verdicts["pieces"]], [True] + [False] * (len(pieces) - 1))
             (directory / "v/00-00.wav").write_bytes(wav(480))
             with self.assertRaises(ValueError):
                 lab.verified_results(plan, report, directory)
@@ -202,7 +213,9 @@ class LabSpecTests(unittest.TestCase):
 
     def test_supervisor_roles(self):
         for args, role in ((["render", "--job", "job", "--spec", "spec.json"], "narrator"),
-                           (["score", "--plan", "plan", "--experiment", "experiment", "--pieces"], "heavy")):
+                           (["score", "--plan", "plan", "--experiment", "experiment", "--pieces"], "heavy"),
+                           (["verify", "--plan", "plan", "--experiment", "experiment", "--engine",
+                             "faster-whisper-cpu", "--model", "base.en"], "narrator")):
             with patch.object(lab.gpu_ownership, "supervise", return_value=0) as supervisor:
                 self.assertEqual(lab.main([*args, "--output", "output"]), 0)
                 self.assertEqual(supervisor.call_args.args[0], role)
