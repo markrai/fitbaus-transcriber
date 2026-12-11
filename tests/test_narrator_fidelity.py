@@ -78,6 +78,24 @@ class NarratorFidelityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fidelity.verified_wav(path, row)
 
+    def test_installed_whisper_can_decode_pcm_wav(self):
+        try:
+            from faster_whisper.audio import decode_audio
+        except ModuleNotFoundError as error:
+            if error.name == "faster_whisper":
+                self.skipTest("Optional faster-whisper runtime is not installed")
+            raise
+        stream = io.BytesIO()
+        with wave.open(stream, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(24000)
+            wav.writeframes(b"\x01\x00" * 24000)
+        stream.seek(0)
+        samples = decode_audio(stream)
+        self.assertEqual(len(samples), 16000)
+        self.assertEqual(str(samples.dtype), "float32")
+
     def test_supervisor(self):
         with patch.object(fidelity.gpu_ownership, "supervise", return_value=0) as supervisor:
             self.assertEqual(fidelity.main(["--plan", "plan.json", "--experiment", "experiment",

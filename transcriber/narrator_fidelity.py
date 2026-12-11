@@ -169,7 +169,7 @@ def run(plan_path, experiment, output, model_name):
         os.environ["HF_HUB_OFFLINE"] = "1"
         from faster_whisper import WhisperModel
         result["versions"] = {name: importlib.metadata.version(name)
-                              for name in ("faster-whisper", "ctranslate2")}
+                              for name in ("faster-whisper", "ctranslate2", "av")}
         model = WhisperModel(model_name, device="cuda", compute_type="float16",
                              local_files_only=True)
         with tempfile.TemporaryDirectory(prefix="fitbaus-narrator-fidelity-") as temp:
