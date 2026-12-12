@@ -14,6 +14,9 @@ from transcriber.narrator_synthesis import (
     JOB_SCHEMA, MAX_JOB_AUDIO_BYTES, MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
     checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal, sha,
 )
+from transcriber.narrator_jobs import (
+    JOB_SCHEMA_V2, JobIdentityError, job_route, job_state, sealed_job, verified_segment,
+)
 from .audiobook import (
     BITRATE, MASTERED_BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
     epub_presentation, ffmetadata, file_digest, master_m4b, report_progress,
@@ -396,6 +399,14 @@ def verified_audio(root, plan, result, index):
             or job.get("research_only") is not True
             or seal({k: v for k, v in job.items() if k != "job_id"}, "job_id") != job):
         raise SynthesisError("Preview job metadata changed")
+    if job.get("schema") == JOB_SCHEMA_V2:
+        try:
+            found = verified_segment(directory, sealed_job(job, job_id), plan["segments"][index])
+        except SynthesisError:
+            found = None
+        if found is None:
+            raise SynthesisError("Preview audio checkpoint changed")
+        return found[0]
     stem = f"{index:06d}"
     raw = bounded_audio(directory / (stem + ".wav"))
     marker = read_object(directory / (stem + ".json"), 16384)
@@ -575,14 +586,11 @@ def restored_progress(config, plan, source, titles):
                 continue
             if not isinstance(job, dict) or job.get("plan_sha256") != plan["plan_sha256"]:
                 continue
-            if (job.get("schema") != JOB_SCHEMA or job.get("job_id") != entry.name
-                    or type(job.get("segment_count")) is not int
-                    or job["segment_count"] != plan["segment_count"]
-                    or not is_digest(job.get("adapter_sha256"))
-                    or not is_digest(job.get("reference_profile_sha256"))
-                    or job.get("research_only") is not True
-                    or job.get("synthesis_qualified") is not False
-                    or seal({k: v for k, v in job.items() if k != "job_id"}, "job_id") != job):
+            try:
+                sealed_job(job, entry.name)
+            except JobIdentityError:
+                raise SynthesisError("Saved narration metadata changed") from None
+            if job["segment_count"] != plan["segment_count"]:
                 raise SynthesisError("Saved narration metadata changed")
             try:
                 record, _ = record_for(config, entry.name)
@@ -594,7 +602,15 @@ def restored_progress(config, plan, source, titles):
                 pass
             completed = frames = size = 0
             missing = False
-            for segment in plan["segments"]:
+            review = []
+            if job["schema"] != JOB_SCHEMA:
+                state = job_state(folder, job, plan)
+                done_set = set(state["accepted"])
+                review = state["needs_review"]
+                completed, frames, size = len(done_set), state["audio_frames"], state["audio_bytes"]
+                if size > MAX_JOB_AUDIO_BYTES:
+                    raise SynthesisError("Saved narration exceeds checkpoint storage limit")
+            for segment in plan["segments"] if job["schema"] == JOB_SCHEMA else ():
                 stem = f'{segment["index"]:06d}'
                 marker = folder / (stem + ".json")
                 if not marker.exists() and not marker.is_symlink():
@@ -611,12 +627,14 @@ def restored_progress(config, plan, source, titles):
                 size += actual["audio_bytes"]
                 if size > MAX_JOB_AUDIO_BYTES:
                     raise SynthesisError("Saved narration exceeds checkpoint storage limit")
-            if completed:
+            if completed or review:
                 counts = {}
                 for segment in plan["segments"]:
                     section = segment["section_index"]
                     total, done = counts.get(section, (0, 0))
-                    counts[section] = (total + 1, done + int(segment["index"] < completed))
+                    finished = (segment["index"] < completed if job["schema"] == JOB_SCHEMA
+                                else segment["index"] in done_set)
+                    counts[section] = (total + 1, done + int(finished))
                 words = {row["index"]: row["word_count"] for row in source["sections"]}
                 sections = [{"index": section, "title": titles.get(section, "Section %d" % (section + 1)),
                              "word_count": words.get(section, 0), "segment_count": total,
@@ -627,7 +645,8 @@ def restored_progress(config, plan, source, titles):
                                    "audio_seconds": frames / 24000, "audio_frames": frames,
                                    "adapter_sha256": job["adapter_sha256"], "sections": sections,
                                    "eta_s": None, "elapsed_s": None, "book": None, "delivery": "local",
-                                   "selection": sorted(counts)})
+                                   "selection": sorted(counts), "route": job_route(job),
+                                   "needs_review_segments": review})
     if len(candidates) > 1:
         raise SynthesisError("Multiple saved narration identities match this project")
     return candidates[0] if candidates else None
