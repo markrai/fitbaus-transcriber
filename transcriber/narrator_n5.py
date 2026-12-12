@@ -1,0 +1,258 @@
+import argparse
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import time
+import traceback
+
+from . import narrator_jobs as jobs
+from . import narrator_mlx, narrator_mlx_runtime, narrator_policy as policies, narrator_presentation, narrator_verifier
+from .narrator_breeze import model_identity
+from .narrator_qualification import MAX_JSON_BYTES, QualificationError, canonical, is_digest, read_json, sha
+from .narrator_reference import (
+    MAX_PROFILE_BYTES, MAX_TEXT_BYTES, MAX_WAV_BYTES, NarratorError, bounded_read, verify_reference,
+)
+from .narrator_synthesis import MAX_REVIEW_BYTES, SynthesisError, atomic_bytes, verify_plan
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA = "fitbaus.narrator-policy-run/v1"
+MAX_BATCH = 512
+
+
+def layout_level(directory, segment_index):
+    pattern = re.compile(rf"{segment_index:06d}\.l([0-9])\.p[0-9]{{2}}\.a[0-9]{{2}}\.json")
+    levels = [int(match.group(1)) for entry in os.scandir(directory)
+              if (match := pattern.fullmatch(entry.name))]
+    return max(levels, default=0)
+
+
+class PolicyRun:
+    def __init__(self, policy, renderer, verifier, scratch):
+        self.policy = policy
+        self.renderer = renderer
+        self.verifier = verifier
+        self.scratch = Path(scratch)
+        self.attempts = self.retries = self.fallbacks = self.relayouts = 0
+        self.render_s = 0.0
+        self.peak_mlx_bytes = 0
+        self.reasons = {}
+
+    def attempt(self, directory, job, segment, layout, piece, route):
+        span = layout["pieces"][piece]
+        source = segment["text"][span["start"]:span["end"]]
+        spoken, _ = narrator_presentation.present(source)
+        raw, render = self.renderer.attempt(spoken, route)
+        probe = self.scratch / "verify.wav"
+        atomic_bytes(probe, raw)
+        transcript = self.verifier.transcribe(probe)
+        verdict = narrator_verifier.verdict(self.policy, span["content_class"], source, transcript, raw, render)
+        record = jobs.attempt_record(job, segment, layout, piece, route, raw, render, verdict)
+        jobs.write_attempt(directory, record, raw)
+        self.attempts += 1
+        self.retries += route["attempt"] > 0
+        self.fallbacks += route["route"] == "fallback"
+        self.render_s += render["render_s"]
+        self.peak_mlx_bytes = max(self.peak_mlx_bytes, render["peak_mlx_bytes"])
+        for reason in verdict["reasons"]:
+            self.reasons[reason] = self.reasons.get(reason, 0) + 1
+        return record, raw
+
+    def segment(self, directory, job, segment):
+        level = layout_level(directory, segment["index"])
+        while True:
+            layout = narrator_presentation.layout(segment["text"], self.policy, level)
+            chosen, exhausted, relayout = [], [], False
+            for piece, span in enumerate(layout["pieces"]):
+                history = jobs.piece_attempts(directory, job, segment, layout, piece, jobs.MAX_ATTEMPT_FILES)
+                passed = next((row for row in history if row[0]["outcome"] == "passed"), None)
+                while passed is None:
+                    if (level < narrator_presentation.MAX_LEVEL and history
+                            and "over-cap" in history[-1][0]["verification"]["reasons"]):
+                        relayout = True
+                        break
+                    route = policies.route(self.policy, span["content_class"], len(history))
+                    if route is None:
+                        exhausted.append(piece)
+                        break
+                    history.append(self.attempt(directory, job, segment, layout, piece, route))
+                    if history[-1][0]["outcome"] == "passed":
+                        passed = history[-1]
+                if relayout:
+                    break
+                if passed is not None:
+                    chosen.append(passed)
+            if relayout:
+                level += 1
+                self.relayouts += 1
+                continue
+            if exhausted:
+                rows = [record for piece in exhausted for record, _ in
+                        jobs.piece_attempts(directory, job, segment, layout, piece, jobs.MAX_ATTEMPT_FILES)]
+                jobs.mark_review(directory, job, segment, layout, rows,
+                                 sorted({reason for row in rows for reason in row["verification"]["reasons"]}))
+                return "needs_review"
+            jobs.commit_segment(directory, job, segment, layout, chosen)
+            return "accepted"
+
+
+def progress_printer():
+    model = os.environ.get("FITBAUS_NARRATOR_PROGRESS_MODEL")
+    if model is None:
+        return None
+    if not is_digest(model):
+        raise SynthesisError("Invalid research progress model identity")
+
+    def emit(event):
+        print("FITBAUS_NARRATOR_PROGRESS " + canonical({**event, "model_sha256": model}).decode("ascii"),
+              flush=True)
+    return emit
+
+
+def stop_path():
+    value = os.environ.get("FITBAUS_NARRATOR_STOP_FILE")
+    if value is None:
+        return None
+    if not value or "\x00" in value or not Path(value).is_absolute():
+        raise SynthesisError("Invalid research stop-request path")
+    return Path(value)
+
+
+def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, verifier, *, max_new,
+                   expected_job=None, progress=None, stop=None):
+    if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
+        raise SynthesisError("Invalid segment budget")
+    with tempfile.TemporaryDirectory(prefix="fitbaus-n5-verify-") as scratch, \
+            jobs.open_policy_job(root, plan, profile_sha256, adapter_id, policy, expected_job) as (directory, job):
+        run = PolicyRun(policy, renderer, verifier, scratch)
+        state = jobs.job_state(directory, job, plan)
+        done = set(state["accepted"]) | set(state["needs_review"])
+
+        def report(generated):
+            current = jobs.job_state(directory, job, plan)
+            if progress is not None:
+                progress({"job_id": job["job_id"], "adapter_sha256": adapter_id, "plan_sha256": plan["plan_sha256"],
+                          "policy": job["policy"], "segment_count": plan["segment_count"],
+                          "completed_segments": len(current["accepted"]),
+                          "needs_review_segments": len(current["needs_review"]),
+                          "generated_segments": generated, "audio_frames": current["audio_frames"]})
+            return current
+        state = report(0)
+        generated = 0
+        for segment in plan["segments"]:
+            if segment["index"] in done:
+                continue
+            if generated >= max_new or (stop is not None and stop.exists()):
+                break
+            run.segment(directory, job, segment)
+            generated += 1
+            state = report(generated)
+        outcome = ("research_complete" if state["complete"] else
+                   "needs_review" if not state["pending"] else "paused")
+        return {"schema": SCHEMA, "job_id": job["job_id"], "policy": job["policy"],
+                "policy_sha256": job["policy_sha256"], "adapter_sha256": adapter_id,
+                "segment_count": plan["segment_count"], "completed_segments": len(state["accepted"]),
+                "needs_review_segments": state["needs_review"], "pending_segments": len(state["pending"]),
+                "generated_segments": generated, "audio_frames": state["audio_frames"], "state": outcome,
+                "attempts": run.attempts, "retries": run.retries, "fallback_attempts": run.fallbacks,
+                "relayouts": run.relayouts, "rejection_reasons": run.reasons, "render_s": run.render_s,
+                "peak_mlx_bytes": run.peak_mlx_bytes, "research_only": True, "synthesis_qualified": False}
+
+
+def policy_run(args):
+    started = time.perf_counter()
+    narrator_mlx.require_platform()
+    policy = policies.require_runnable(policies.registered(args.policy))
+    model = narrator_mlx.checked_model(args.model)
+    hashing = time.perf_counter()
+    if not is_digest(args.model_sha256) or model_identity(model) != args.model_sha256:
+        raise SynthesisError("Local checkpoint does not match operator-bound model identity")
+    model_hash_s = time.perf_counter() - hashing
+    source = read_json(args.source, MAX_JSON_BYTES)
+    review = read_json(args.review, MAX_REVIEW_BYTES)
+    plan = read_json(args.plan, MAX_JSON_BYTES)
+    verify_plan(source, review, plan)
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    swap_before = narrator_mlx_runtime.swap_counters()
+    with tempfile.TemporaryDirectory(prefix="fitbaus-mlx-b1-") as temporary:
+        directory = Path(temporary)
+        profile, audio, text = (directory / name for name in ("profile.json", "b1.wav", "b1.txt"))
+        for destination, original, limit in ((profile, args.profile, MAX_PROFILE_BYTES),
+                                              (audio, args.reference_audio, MAX_WAV_BYTES),
+                                              (text, args.reference_text, MAX_TEXT_BYTES)):
+            destination.write_bytes(bounded_read(original, limit))
+        try:
+            bound = verify_reference(profile, audio, text)
+        except NarratorError:
+            raise SynthesisError("B1 reference verification failed") from None
+        loading = time.perf_counter()
+        verifier = narrator_verifier.VerifierClient(args.verifier_python, policy["verification"]["model"], ROOT)
+        try:
+            verifier_load_s = time.perf_counter() - loading
+            adapter_id = narrator_mlx_runtime.adapter_identity(args.model_sha256, verifier.identity)
+            renderer = narrator_mlx_runtime.PolicyRenderer(model, audio, text.read_text(encoding="utf-8").strip(),
+                                                           policy)
+            result = run_policy_job(args.work_dir, plan, sha(canonical(bound)), adapter_id, policy, renderer,
+                                    verifier, max_new=args.max_new,
+                                    expected_job=os.environ.get("FITBAUS_NARRATOR_EXPECTED_JOB"),
+                                    progress=progress_printer(), stop=stop_path())
+        finally:
+            verifier.close()
+    swap_after = narrator_mlx_runtime.swap_counters()
+    result["model_sha256"] = args.model_sha256
+    result["verifier"] = {key: verifier.identity[key] for key in ("engine", "model", "model_sha256", "packages")}
+    result["performance"] = {
+        "worker_s": time.perf_counter() - started, "model_hash_s": model_hash_s,
+        "model_load_s": renderer.model_load_s, "model_loads": renderer.loads,
+        "verifier_load_s": verifier_load_s, "verify_s": verifier.verify_s, "render_s": result.pop("render_s"),
+        "swapout_bytes": (swap_after["swapouts_bytes"] - swap_before["swapouts_bytes"]
+                          if swap_before and swap_after else None),
+        "memory_pressure_free_percent": narrator_mlx_runtime.memory_pressure_free_percent()}
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Native Breeze narration under a versioned, verified policy")
+    sub = parser.add_subparsers(dest="action", required=True)
+    run = sub.add_parser("policy-run")
+    for name in ("model", "work-dir", "profile", "reference-audio", "reference-text", "source", "review", "plan",
+                 "verifier-python"):
+        run.add_argument("--" + name, type=Path, required=True)
+    run.add_argument("--model-sha256", required=True)
+    run.add_argument("--policy", required=True)
+    run.add_argument("--max-new", type=int, required=True)
+    run.add_argument("--accept-research-license", action="store_true")
+    args = parser.parse_args(argv)
+    if not args.accept_research_license:
+        print("Explicit research-license acknowledgement required.", file=sys.stderr)
+        return 1
+    try:
+        result = policy_run(args)
+    except KeyboardInterrupt:
+        print("Narration interrupted; committed checkpoints retained", file=sys.stderr)
+        return 130
+    except narrator_verifier.VerificationUnavailable as error:
+        print("Local verification unavailable; narration paused and accepted audio retained: " + str(error),
+              file=sys.stderr)
+        return 3
+    except (SynthesisError, NarratorError, QualificationError, OSError, ImportError, RuntimeError, ValueError,
+            RecursionError, AttributeError, TypeError, KeyError):
+        traceback.print_exc(file=sys.stderr)
+        return 1
+    print(canonical(result).decode("ascii"))
+    return 0
+
+
+def launch_cli(argv=None):
+    from .gpu_ownership import launch
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] == "policy-run" and not any(a in ("-h", "--help") for a in arguments):
+        return launch("narrator", ["mlx-policy", *arguments])
+    return main(arguments)
+
+
+if __name__ == "__main__":
+    raise SystemExit(launch_cli())

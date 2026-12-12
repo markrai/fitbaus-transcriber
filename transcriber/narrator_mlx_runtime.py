@@ -14,7 +14,9 @@ from .narrator_synthesis import MAX_SEGMENT_CHARS, SynthesisError, audio_info
 
 
 SCHEMA = "fitbaus.breeze-mlx-policy-adapter/v1"
-SOURCES = ("narrator_mlx.py", "narrator_mlx_quantize.py", "narrator_mlx_runtime.py", "narrator_presentation.py")
+SOURCES = ("narrator_mlx.py", "narrator_mlx_quantize.py", "narrator_mlx_runtime.py", "narrator_presentation.py",
+           "narrator_verifier.py", "narrator_lab_text.py", "narrator_fidelity.py", "narrator_segmentation.py",
+           "narrator_policy.py", "narrator_n5.py")
 QUALIFIED_CHUNKED_DECODE = "5b637fa83fdd6282a13b71c259f2fbbf1eca5ba348fa3f335d5ce17ee0d7f451"
 FIXED_OPTIONS = {"voice": "S0", "stream": False, "split_pattern": None}
 PAGE_BYTES = 16384
@@ -25,12 +27,12 @@ def source_digests(sources=SOURCES):
     return {name: sha((directory / name).read_bytes()) for name in sources}
 
 
-def adapter_identity(model_sha256, sources=SOURCES):
+def adapter_identity(model_sha256, verifier=None, sources=SOURCES):
     packages = sorted((d.metadata.get("Name", ""), d.version) for d in importlib.metadata.distributions())
     return sha(canonical({"schema": SCHEMA, "model_sha256": model_sha256,
                           "runtime": {"python": platform.python_version(), "platform": platform.platform(),
                                       "machine": platform.machine(), "packages": packages},
-                          "sources": source_digests(sources)}))
+                          "sources": source_digests(sources), "verifier": verifier}))
 
 
 def decoder_of(model):

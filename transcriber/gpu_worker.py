@@ -13,6 +13,9 @@ def main(argv=None):
     except GpuOwnershipError as error:
         print(str(error), file=sys.stderr)
         return 1
+    if arguments and arguments[0] == "mlx-policy":
+        from .narrator_n5 import main as run
+        return run(arguments[1:])
     if arguments and arguments[0] == "mlx":
         from .narrator_mlx import main as run
         return run(arguments[1:])
