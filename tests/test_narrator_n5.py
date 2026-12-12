@@ -230,33 +230,43 @@ class OrchestrationTests(unittest.TestCase):
 
 
 class VerifierClientTests(unittest.TestCase):
-    def test_client_handshake_transcribe_and_failures(self):
+    def test_verifier_runs_only_while_transcribing_and_must_keep_its_identity(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             package = root / "transcriber"
             package.mkdir()
             (package / "__init__.py").write_text("")
+            (root / "identity.txt").write_text("one")
             (package / "narrator_verifier.py").write_text(textwrap.dedent('''
-                import json, sys
-                print(json.dumps({"hello": {"protocol": "fitbaus.narrator-verifier/v1", "engine": "fake"}}), flush=True)
+                import json, pathlib, sys
+                print(json.dumps({"hello": {"protocol": "fitbaus.narrator-verifier/v1", "engine": "fake",
+                                            "weights": pathlib.Path("identity.txt").read_text()}}), flush=True)
                 for line in sys.stdin:
                     request = json.loads(line)
                     if request["path"].endswith("bad.wav"):
                         print(json.dumps({"id": request["id"], "error": "RuntimeError"}), flush=True)
+                    elif request["path"].endswith("crash.wav"):
+                        sys.exit(1)
                     else:
                         print(json.dumps({"id": request["id"], "transcript": "hello", "verify_s": 0.5}), flush=True)
             '''))
             client = verifier.VerifierClient(sys.executable, "fake", root)
             try:
                 self.assertEqual(client.identity["engine"], "fake")
+                self.assertIsNone(client.process)
                 self.assertEqual(client.transcribe(root / "a.wav"), "hello")
-                self.assertEqual(client.verify_s, 0.5)
-                with self.assertRaises(verifier.VerificationUnavailable):
-                    client.transcribe(root / "bad.wav")
+                self.assertIsNone(client.process)
+                self.assertEqual(client.transcribe(root / "b.wav"), "hello")
+                self.assertEqual((client.verify_s, client.starts), (1.0, 3))
+                for name in ("bad.wav", "crash.wav"):
+                    with self.assertRaises(verifier.VerificationUnavailable):
+                        client.transcribe(root / name)
+                    self.assertIsNone(client.process)
+                (root / "identity.txt").write_text("two")
+                with self.assertRaisesRegex(verifier.VerificationUnavailable, "changed"):
+                    client.transcribe(root / "a.wav")
             finally:
                 client.close()
-            with self.assertRaises(verifier.VerificationUnavailable):
-                client.transcribe(root / "a.wav")
             with self.assertRaises(verifier.VerificationUnavailable):
                 verifier.VerifierClient("relative/python", "fake", root)
 

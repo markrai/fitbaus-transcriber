@@ -164,4 +164,5 @@ class PolicyRenderer:
                   "cache_mlx_bytes": mx.get_cache_memory(),
                   "swapout_delta_bytes": (swap_after["swapouts_bytes"] - swap_before["swapouts_bytes"]
                                           if swap_before and swap_after else None)}
+        mx.clear_cache()
         return raw, render

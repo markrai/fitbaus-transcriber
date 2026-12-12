@@ -171,73 +171,105 @@ class VerifierClient:
     def __init__(self, python, model, root):
         if not Path(python).is_absolute():
             raise VerificationUnavailable("Configure an absolute local verifier Python.")
-        environment = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
-                       "PYTHONPATH": str(root)}
-        environment.pop("FITBAUS_GPU_OWNER_TOKEN", None)
+        self.command = [python, "-B", "-m", "transcriber.narrator_verifier", "serve", "--model", model]
+        self.environment = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+                            "PYTHONPATH": str(root)}
+        self.environment.pop("FITBAUS_GPU_OWNER_TOKEN", None)
+        self.root = root
+        self.process = None
+        self.identity = None
+        self.counter = 0
+        self.starts = 0
+        self.load_s = 0.0
+        self.verify_s = 0.0
+        self.identity = self.start()
+        self.stop()
+
+    def start(self):
+        started = time.perf_counter()
         try:
-            self.process = subprocess.Popen([python, "-B", "-m", "transcriber.narrator_verifier", "serve",
-                                             "--model", model], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=subprocess.DEVNULL, env=environment, text=True,
-                                            encoding="utf-8", cwd=str(root))
+            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, env=self.environment, text=True,
+                                            encoding="utf-8", cwd=str(self.root))
         except OSError:
+            self.process = None
             raise VerificationUnavailable("Local verifier could not start.") from None
         self.lines = queue.Queue()
-        self.counter = 0
-        self.verify_s = 0.0
-        threading.Thread(target=self.pump, daemon=True).start()
+        threading.Thread(target=self.pump, args=(self.process, self.lines), daemon=True).start()
         hello = self.read(HELLO_TIMEOUT_S)
-        if not isinstance(hello.get("hello"), dict) or hello["hello"].get("protocol") != PROTOCOL:
-            self.close()
+        identity = hello.get("hello")
+        if not isinstance(identity, dict) or identity.get("protocol") != PROTOCOL:
+            self.stop()
             raise VerificationUnavailable("Local verifier did not identify itself.")
-        self.identity = hello["hello"]
+        if self.identity is not None and identity != self.identity:
+            self.stop()
+            raise VerificationUnavailable("Local verifier changed during the run.")
+        self.starts += 1
+        self.load_s += time.perf_counter() - started
+        return identity
 
-    def pump(self):
-        for line in self.process.stdout:
-            self.lines.put(line)
-        self.lines.put(None)
+    @staticmethod
+    def pump(process, lines):
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
 
     def read(self, timeout):
         try:
             line = self.lines.get(timeout=timeout)
         except queue.Empty:
-            self.close()
+            self.stop()
             raise VerificationUnavailable("Local verifier timed out.") from None
         if line is None:
+            self.stop()
             raise VerificationUnavailable("Local verifier stopped unexpectedly.")
         try:
             value = json.loads(line)
         except ValueError:
+            self.stop()
             raise VerificationUnavailable("Local verifier returned an invalid response.") from None
         if not isinstance(value, dict):
+            self.stop()
             raise VerificationUnavailable("Local verifier returned an invalid response.")
         return value
 
     def transcribe(self, path):
-        self.counter += 1
+        self.start()
         try:
-            self.process.stdin.write(json.dumps({"id": self.counter, "path": str(path)}) + "\n")
-            self.process.stdin.flush()
-        except (OSError, ValueError):
-            raise VerificationUnavailable("Local verifier stopped unexpectedly.") from None
-        response = self.read(TRANSCRIBE_TIMEOUT_S)
-        if response.get("id") != self.counter or "error" in response or not isinstance(response.get("transcript"), str):
-            raise VerificationUnavailable("Local verifier failed to transcribe a narration piece.")
-        self.verify_s += float(response.get("verify_s", 0.0))
-        return response["transcript"]
-
-    def close(self):
-        if self.process.poll() is None:
+            self.counter += 1
             try:
-                self.process.stdin.close()
+                self.process.stdin.write(json.dumps({"id": self.counter, "path": str(path)}) + "\n")
+                self.process.stdin.flush()
+            except (OSError, ValueError):
+                raise VerificationUnavailable("Local verifier stopped unexpectedly.") from None
+            response = self.read(TRANSCRIBE_TIMEOUT_S)
+            if (response.get("id") != self.counter or "error" in response
+                    or not isinstance(response.get("transcript"), str)):
+                raise VerificationUnavailable("Local verifier failed to transcribe a narration piece.")
+            self.verify_s += float(response.get("verify_s", 0.0))
+            return response["transcript"]
+        finally:
+            self.stop()
+
+    def stop(self):
+        process, self.process = self.process, None
+        if process is None:
+            return
+        if process.poll() is None:
+            try:
+                process.stdin.close()
             except OSError:
                 pass
             try:
-                self.process.wait(timeout=10)
+                process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
-        if self.process.stdout is not None:
-            self.process.stdout.close()
+                process.kill()
+                process.wait()
+        if process.stdout is not None:
+            process.stdout.close()
+
+    def close(self):
+        self.stop()
 
 
 def main(argv=None):

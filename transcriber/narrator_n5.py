@@ -188,10 +188,8 @@ def policy_run(args):
             bound = verify_reference(profile, audio, text)
         except NarratorError:
             raise SynthesisError("B1 reference verification failed") from None
-        loading = time.perf_counter()
         verifier = narrator_verifier.VerifierClient(args.verifier_python, policy["verification"]["model"], ROOT)
         try:
-            verifier_load_s = time.perf_counter() - loading
             adapter_id = narrator_mlx_runtime.adapter_identity(args.model_sha256, verifier.identity)
             renderer = narrator_mlx_runtime.PolicyRenderer(model, audio, text.read_text(encoding="utf-8").strip(),
                                                            policy)
@@ -207,7 +205,7 @@ def policy_run(args):
     result["performance"] = {
         "worker_s": time.perf_counter() - started, "model_hash_s": model_hash_s,
         "model_load_s": renderer.model_load_s, "model_loads": renderer.loads,
-        "verifier_load_s": verifier_load_s, "verify_s": verifier.verify_s, "render_s": result.pop("render_s"),
+        "verifier_load_s": verifier.load_s, "verifier_starts": verifier.starts, "verify_s": verifier.verify_s, "render_s": result.pop("render_s"),
         "swapout_bytes": (swap_after["swapouts_bytes"] - swap_before["swapouts_bytes"]
                           if swap_before and swap_after else None),
         "memory_pressure_free_percent": narrator_mlx_runtime.memory_pressure_free_percent()}

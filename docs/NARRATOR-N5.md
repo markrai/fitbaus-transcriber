@@ -80,7 +80,7 @@ A layout level greater than 0 is a tighter re-layout of the same segment. One ex
 
 ## Verification, retries and fallback (`transcriber/narrator_verifier.py`, `transcriber/narrator_n5.py`)
 
-Verification runs locally on the same machine, after each attempt and never at the same time as rendering. It uses `mlx-whisper` with `whisper-large-v3-turbo` in a separate Python environment: nothing is installed into the narrator's environment. The verifier is started once per run as a JSON-lines subprocess. It works offline, and its identity (model weights hash, package versions, decoding options) is bound into the policy adapter identity, so a different verifier means a different job.
+Verification runs locally on the same machine, after each attempt and never at the same time as rendering. It uses `mlx-whisper` with `whisper-large-v3-turbo` in a separate Python environment: nothing is installed into the narrator's environment. The verifier is a JSON-lines subprocess. It is started for each verification and closed straight afterwards, and the renderer releases its MLX buffer cache before each verification, so the verifier and the renderer never hold memory at the same time. On BOBBY, keeping the verifier resident caused 3.8 GB of swap-out across 8 segments while long prose rendered. Starting it costs about 1.3 s. The verifier works offline, and its identity (model weights hash, package versions, decoding options) is bound into the policy adapter identity, so a different verifier means a different job. A verifier whose identity changes during a run stops the run.
 
 `risk-v1` rejects an attempt for any of these reasons:
 
