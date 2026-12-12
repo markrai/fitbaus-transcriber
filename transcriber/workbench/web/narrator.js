@@ -556,6 +556,31 @@ function formatTime(seconds) {
     return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
 }
 
+const reviewReasons = {
+    omission: "words missing", repetition: "repeated words", mismatch: "wording differs from the text",
+    "duration-short": "too short, possibly cut off", "duration-long": "too long, possibly looping",
+    "token-limit": "stopped at the generation limit", silence: "long silence", "over-cap": "longer than 60 s",
+    unscorable: "could not be checked"};
+
+function showReview(book) {
+    const passages = book.state === "needs_review" && Array.isArray(book.review) ? book.review : [];
+    $("book-review").hidden = !passages.length;
+    $("book-review-summary").textContent = passages.length ?
+        (passages.length === 1 ? "1 passage" : passages.length + " passages") +
+        " did not pass verification after every allowed attempt. No audio was accepted for " +
+        (passages.length === 1 ? "it" : "them") + ", and the audiobook will not be mastered with gaps. All attempts are kept." : "";
+    $("book-review-passages").replaceChildren(...passages.map(passage => {
+        const row = document.createElement("div");
+        const name = document.createElement("span");
+        const reasons = document.createElement("small");
+        const excerpt = passage.text.length > 140 ? passage.text.slice(0, 140) + "…" : passage.text;
+        name.textContent = passage.section_title + " · passage " + (passage.index + 1) + ": " + excerpt;
+        reasons.textContent = passage.reasons.map(reason => reviewReasons[reason] || reason).join(", ");
+        row.append(name, reasons);
+        return row;
+    }));
+}
+
 function deliveryLabel(state) {
     return ({pending: "Audiobookshelf delivery pending", transferring: "Transferring to Audiobookshelf…",
         transferred: "Transferred to Audiobookshelf",
@@ -681,7 +706,7 @@ function showBook(book) {
     activeBook = book;
     $("book-output").hidden = false;
     showBookProgress(book);
-    const stateText = {interrupted: "Saved progress · verify before continuing", checking: "Checking saved audio", running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled"}[book.state] || book.state;
+    const stateText = {interrupted: "Saved progress · verify before continuing", checking: "Checking saved audio", running: "Narrating", pausing: "Pausing after current segment", paused: "Paused", cancelling: "Cancelling after current segment", assembling: "Mastering M4B", ready: "Audiobook ready", failed: "Failed", cancelled: "Cancelled", needs_review: "Needs passage review"}[book.state] || book.state;
     $("book-status").textContent = (book.delivery === "transferring" ? "Delivering audiobook" : stateText) + (book.error ? " · " + book.error : "");
     $("book-job-title").textContent = current?.title || "Audiobook";
     $("elapsed").textContent = formatTime(book.elapsed_s);
@@ -698,6 +723,7 @@ function showBook(book) {
         row.append(name, status);
         return row;
     }));
+    showReview(book);
     const indexEntry = book.book && indexRows.get(book.book.book_id);
     const verifiedLink = indexEntry && !indexEntry.link.hidden && indexAuthState === "connected";
     const indexDetail = indexEntry?.note.textContent;
@@ -1239,7 +1265,7 @@ async function refresh() {
             const bookState = status.audiobook?.state;
             activity.textContent = ({checking: "Checking", running: "Narrating", pausing: "Pausing", paused: "Paused",
                 cancelling: "Stopping", assembling: "Mastering", ready: "Ready", failed: "Failed",
-                cancelled: "Stopped"})[bookState] || (working ? "Working" : configured ? "Idle" : "Not configured");
+                cancelled: "Stopped", needs_review: "Needs review"})[bookState] || (working ? "Working" : configured ? "Idle" : "Not configured");
         }
         $("configuration").textContent = status.configuration_error || "";
         $("configuration").hidden = configured;

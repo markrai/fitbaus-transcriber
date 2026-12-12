@@ -30,6 +30,7 @@ from .audiobook_index import check_delivery_index
 from . import audiobook_api_delivery as api_delivery
 from . import audiobook_cleanup as cleanup
 from . import audiobook_lifecycle as lifecycle
+from . import narrator_routes
 from transcriber.audiobookshelf import SourceError
 from transcriber import gpu_ownership
 
@@ -72,7 +73,9 @@ def read_config():
         if len(raw) > MAX_CONFIG_BYTES:
             raise ValueError()
         value = json.loads(raw)
-        if not isinstance(value, dict) or set(value) != (MLX_CONFIG_KEYS if native_mlx else CONFIG_KEYS):
+        optional = narrator_routes.POLICY_KEYS if native_mlx else frozenset()
+        if (not isinstance(value, dict)
+                or set(value) - optional != (MLX_CONFIG_KEYS if native_mlx else CONFIG_KEYS)):
             raise ValueError()
         if any(not isinstance(v, str) or not v or len(v) > 4096 or "\x00" in v
                or "\n" in v or "\r" in v for v in value.values()):
@@ -80,6 +83,7 @@ def read_config():
         if native_mlx:
             if value["backend"] != "mlx":
                 raise ValueError()
+            narrator_routes.checked_policy_settings(value)
         elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value["distribution"]):
             raise ValueError()
         if not is_digest(value["model_sha256"]):
@@ -247,6 +251,8 @@ def stop_request_path(config, plan):
 
 
 def command_for(config, directory, max_new=1, progress=False):
+    if config.get("narration_policy"):
+        return narrator_routes.policy_command(config, directory, max_new, progress, directory / STOP_REQUEST, ROOT)
     if config.get("backend") == "mlx":
         prefix = ["/usr/bin/env", "PYTHONPATH=" + str(ROOT),
                   "HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1"]
@@ -299,6 +305,12 @@ def write_failure_tail(path, tail, returncode):
 def breeze_failure(tail, returncode):
     if b"Saved narration job identity changed; resume refused" in tail:
         return NarratorUIError("Saved narration job identity changed; restore the original model, reference and runtime to resume.", 409)
+    if b"Local verification unavailable" in tail:
+        return NarratorUIError("Local verification is unavailable, so narration paused. Accepted audio is retained. "
+                               "Check the configured verifier_python and its offline model, then resume.", 409)
+    if b"already has saved narration under" in tail:
+        return NarratorUIError("This book already has saved narration under another generation route. "
+                               "Existing audio is retained; continue it with its original settings.", 409)
     if b"GPU is reserved by" in tail or b"Narration job is already owned by another runner" in tail:
         return NarratorUIError("GPU or narration job is reserved by another workload. Wait for it to finish.", 409)
     causes = (
@@ -453,10 +465,19 @@ def render_preview(config, source, review, plan, max_new=1, progress=None):
     directory.mkdir(parents=True, exist_ok=True)
     for name, value in (("source", source), ("review", review), ("plan", plan)):
         persist(directory / (name + ".json"), canonical(value))
+    try:
+        policy = narrator_routes.policy_for(config, plan)
+    except narrator_routes.RouteError as error:
+        raise NarratorUIError(str(error), 409) from None
+    if policy:
+        config = {**config, "narration_policy": policy}
     started = time.perf_counter()
     result = run_command(command_for(config, directory, max_new, progress is not None), progress,
                          failure_log=directory / "breeze-last-failure.log")
     subprocess_s = time.perf_counter() - started
+    if policy:
+        state = narrator_routes.checked_result(root, plan, config, result)
+        return root, {**result, "accepted_segments": state["accepted"]}
     completed = result.get("completed_segments")
     if (result.get("research_only") is not True or result.get("synthesis_qualified") is not False
             or result.get("model_sha256") != config["model_sha256"]
@@ -646,13 +667,15 @@ def restored_progress(config, plan, source, titles):
                                    "adapter_sha256": job["adapter_sha256"], "sections": sections,
                                    "eta_s": None, "elapsed_s": None, "book": None, "delivery": "local",
                                    "selection": sorted(counts), "route": job_route(job),
-                                   "needs_review_segments": review})
+                                   "needs_review_segments": review,
+                                   "accepted_segments": sorted(done_set) if job["schema"] != JOB_SCHEMA else None})
     if len(candidates) > 1:
         raise SynthesisError("Multiple saved narration identities match this project")
     return candidates[0] if candidates else None
 
 
-BOOK_STATES = ("checking", "running", "pausing", "paused", "cancelling", "assembling", "ready", "failed", "cancelled")
+BOOK_STATES = ("checking", "running", "pausing", "paused", "cancelling", "assembling", "ready", "failed", "cancelled",
+               "needs_review")
 
 
 def synthesis_active_seconds(book, now):
@@ -664,7 +687,7 @@ def synthesis_active_seconds(book, now):
 def synthesis_metrics(book, now):
     sample = book.get("synthesis_sample")
     active = synthesis_active_seconds(book, now)
-    remaining = book["plan"]["segment_count"] - book["completed"]
+    remaining = book["plan"]["segment_count"] - book["completed"] - len(book.get("flagged", ()))
     output = {"eta_s": None, "synthesis_active_s": round(active, 1),
               "segments_per_minute": None, "audio_realtime_factor": None,
               "eta_state": "inactive"}
@@ -710,11 +733,12 @@ class NarratorWorkbench:
             return None
         plan = book["plan"]
         completed = book["completed"]
+        accepted = book.get("accepted")
         counts = {}
         for segment in plan["segments"]:
             total, done = counts.get(segment["section_index"], (0, 0))
-            counts[segment["section_index"]] = (
-                total + 1, done + (1 if segment["index"] < completed else 0))
+            finished = segment["index"] in accepted if accepted is not None else segment["index"] < completed
+            counts[segment["section_index"]] = (total + 1, done + int(finished))
         words = {row["index"]: row["word_count"] for row in book["source"]["sections"]}
         sections = [{"index": index, "word_count": words.get(index, 0),
                      "title": self.titles.get(index, "Section %d" % (index + 1)),
@@ -729,7 +753,9 @@ class NarratorWorkbench:
                   "audio_seconds": round(book.get("audio_frames", 0) / 24000, 1),
                   "book": book["assembled"], "delivery": book.get("delivery", "local"),
                   "mastering_progress": book.get("mastering_progress"),
-                  "delivery_progress": book.get("delivery_progress")}
+                  "delivery_progress": book.get("delivery_progress"),
+                  "policy": book.get("policy"), "needs_review_segments": len(book.get("flagged", ())),
+                  "review": book.get("review_passages")}
         return output
 
     def status(self):
@@ -756,7 +782,8 @@ class NarratorWorkbench:
                          "pausing": "Pausing after current segment", "cancelling": "Cancelling after current segment",
                          "assembling": "Mastering audiobook", "ready": "Audiobook ready",
                          "failed": "Audiobook failed",
-                         "cancelled": "Audiobook cancelled"}[audiobook["state"]]
+                         "cancelled": "Audiobook cancelled",
+                         "needs_review": "Audiobook needs passage review"}[audiobook["state"]]
                 if audiobook["delivery"] == "transferring":
                     state = "Delivering audiobook"
                 error = audiobook["error"]
@@ -834,6 +861,11 @@ class NarratorWorkbench:
         error = None
         try:
             root, report = render_preview(config, source, review, plan, max_new)
+            accepted = report.get("accepted_segments")
+            if accepted is not None and (report["needs_review_segments"] or not accepted
+                                         or accepted != list(range(len(accepted)))):
+                raise NarratorUIError("The preview passage did not pass verification and needs review. "
+                                      "Its attempts are kept; no audio was accepted for it.")
             result = (root, plan, report)
         except NarratorUIError as failure:
             error = str(failure)
@@ -1002,6 +1034,44 @@ class NarratorWorkbench:
             book["audio_frames"] = event["audio_frames"]
         return completed if baseline is None else baseline
 
+    def observe_policy_progress(self, book, event, generated_before):
+        plan, config = book["plan"], book["config"]
+        narrator_routes.checked_event(event, plan, {**config, "narration_policy": book["policy"]}, AUDIOBOOK_BUDGET)
+        with self.lock:
+            if (self.book is not book
+                    or book.get("job_id") not in (None, event["job_id"])
+                    or book.get("adapter_sha256") not in (None, event["adapter_sha256"])
+                    or event["completed_segments"] < book["completed"]
+                    or event["needs_review_segments"] < len(book["flagged"])
+                    or event["audio_frames"] < book.get("audio_frames", 0)
+                    or generated_before + event["generated_segments"] < book.get("generated", 0)):
+                raise SynthesisError("Live checkpoint progress changed identity or regressed")
+        index, outcome = event.get("last_segment"), event.get("last_outcome")
+        if outcome == "accepted":
+            narrator_routes.verified_policy_audio(Path(config["work_dir"]), plan, event["job_id"],
+                                                  event["adapter_sha256"], index)
+        with self.lock:
+            if index is not None:
+                if index in book["accepted"] or index in book["flagged"]:
+                    raise SynthesisError("Live checkpoint progress repeated a passage")
+                (book["accepted"] if outcome == "accepted" else book["flagged"]).add(index)
+            if (len(book["accepted"]) != event["completed_segments"]
+                    or len(book["flagged"]) != event["needs_review_segments"]):
+                raise SynthesisError("Live checkpoint progress disagrees with observed passages")
+            new_segments = generated_before + event["generated_segments"] - book.get("generated", 0)
+            if new_segments > 0:
+                sample = book.get("synthesis_sample") or {"segments": 0, "frames": 0}
+                book["synthesis_sample"] = {
+                    "segments": sample["segments"] + new_segments,
+                    "frames": sample["frames"] + event["audio_frames"] - book.get("audio_frames", 0),
+                    "active_s": synthesis_active_seconds(book, time.monotonic()),
+                }
+            book["job_id"] = event["job_id"]
+            book["adapter_sha256"] = event["adapter_sha256"]
+            book["completed"] = event["completed_segments"]
+            book["generated"] = generated_before + event["generated_segments"]
+            book["audio_frames"] = event["audio_frames"]
+
     def run_book(self):
         with self.lock:
             book = self.book
@@ -1029,6 +1099,21 @@ class NarratorWorkbench:
                     raise NarratorUIError("Completed-chapter recovery could not verify or copy the selected checkpoints; original audio retained.") from None
             elif saved:
                 config = {**config, "expected_job_id": saved["job_id"]}
+            try:
+                policy = None if report is not None else narrator_routes.policy_for(config, plan)
+            except narrator_routes.RouteError as error:
+                raise NarratorUIError(str(error), 409) from None
+            if policy:
+                with self.lock:
+                    book["policy"] = policy
+                    book["accepted"] = set(saved["accepted_segments"] or ()) if saved else set()
+                    book["flagged"] = set(saved["needs_review_segments"]) if saved else set()
+                    if saved:
+                        book["job_id"] = saved["job_id"]
+                        book["adapter_sha256"] = saved["adapter_sha256"]
+                        book["completed"] = saved["completed_segments"]
+                        book["audio_frames"] = saved["audio_frames"]
+                    book["generated"] = 0
             if report is not None:
                 with self.lock:
                     book["job_id"] = report["job_id"]
@@ -1050,6 +1135,10 @@ class NarratorWorkbench:
                         book["state"] = "assembling"
                         finished = True
                         break
+                    elif policy and book["completed"] + len(book["flagged"]) == plan["segment_count"]:
+                        book["state"] = "needs_review"
+                        finished = False
+                        break
                     else:
                         book["state"] = "running"
                         wait = False
@@ -1065,13 +1154,34 @@ class NarratorWorkbench:
 
                 def progress(event):
                     nonlocal baseline
-                    baseline = self.observe_progress(book, event, baseline, generated_before)
+                    if policy:
+                        self.observe_policy_progress(book, event, generated_before)
+                    else:
+                        baseline = self.observe_progress(book, event, baseline, generated_before)
 
                 try:
                     _, report = render_preview(config, source, review, plan, AUDIOBOOK_BUDGET, progress)
                 finally:
                     with self.lock:
                         book["active_seconds"] = book.get("active_seconds", 0) + time.monotonic() - book.pop("batch_started")
+                if policy:
+                    with self.lock:
+                        stopped = book["paused"] or book["cancelled"]
+                        if ((book["job_id"] is not None and report["job_id"] != book["job_id"])
+                                or report["adapter_sha256"] != book.get("adapter_sha256", report["adapter_sha256"])
+                                or report["completed_segments"] < previous
+                                or (report["generated_segments"] < 1 and not stopped)
+                                or not set(report["accepted_segments"]) >= book["accepted"]
+                                or not set(report["needs_review_segments"]) >= book["flagged"]):
+                            raise SynthesisError("Audiobook checkpoint progress did not advance or disagreed")
+                        book["job_id"] = report["job_id"]
+                        book["adapter_sha256"] = report["adapter_sha256"]
+                        book["accepted"] = set(report["accepted_segments"])
+                        book["flagged"] = set(report["needs_review_segments"])
+                        book["completed"] = report["completed_segments"]
+                        book["audio_frames"] = report["audio_frames"]
+                        book["generated"] = generated_before + report["generated_segments"]
+                    continue
                 with self.lock:
                     # A pause/cancel requested before the worker's first new segment
                     # legitimately ends the invocation without progress.
@@ -1097,6 +1207,12 @@ class NarratorWorkbench:
                         book["generated"] = generated_before + generated
                         if generated:
                             book.pop("synthesis_sample", None)
+            if policy and not finished and book["state"] == "needs_review":
+                passages = narrator_routes.review_passages(Path(config["work_dir"]), plan, book["job_id"],
+                                                           book["adapter_sha256"], sorted(book["flagged"]),
+                                                           self.titles)
+                with self.lock:
+                    book["review_passages"] = passages
             if finished:
                 directory = Path(config["work_dir"]) / "audiobooks" / report["job_id"]
                 if any((directory / name).exists() or (directory / name).is_symlink()

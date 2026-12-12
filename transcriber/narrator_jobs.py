@@ -16,6 +16,7 @@ JOB_SCHEMA_V2 = "fitbaus.narrator-job/v2"
 CHECKPOINT_SCHEMA_V2 = "fitbaus.narrator-segment-checkpoint/v2"
 ATTEMPT_SCHEMA = "fitbaus.narrator-piece-attempt/v1"
 REVIEW_SCHEMA = "fitbaus.narrator-segment-review/v1"
+RUN_SCHEMA = "fitbaus.narrator-policy-run/v1"
 V1_KEYS = {"schema", "plan_sha256", "reference_profile_sha256", "adapter_sha256", "segment_count",
            "research_only", "synthesis_qualified", "job_id"}
 V2_KEYS = V1_KEYS | {"policy_sha256", "policy", "checkpoint_schema"}
