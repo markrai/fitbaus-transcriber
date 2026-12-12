@@ -6,9 +6,10 @@ import time
 from uuid import uuid4
 
 from transcriber.narrator_synthesis import (
-    JOB_SCHEMA, MAX_JSON_BYTES, SynthesisError, atomic_bytes, canonical, is_digest,
+    MAX_JSON_BYTES, SynthesisError, atomic_bytes, canonical, is_digest,
     job_lock, read_object, seal, sha,
 )
+from transcriber import narrator_jobs
 from .audiobook_projects import list_projects
 from .audiobook_library import record_for, list_books, metadata_for, retained_record, release_proof
 from . import audiobook_api_delivery as api_delivery
@@ -65,12 +66,10 @@ def inventory(root, kind):
 
 def sealed_job(path):
     safe_info(path / "job.json")
-    row = read_object(path / "job.json", 16384)
-    if (not isinstance(row, dict) or row.get("schema") != JOB_SCHEMA
-            or row.get("job_id") != path.name or not is_digest(row.get("plan_sha256"))
-            or seal({k: v for k, v in row.items() if k != "job_id"}, "job_id") != row):
-        raise SynthesisError("Narration job ownership cannot be verified.")
-    return row
+    try:
+        return narrator_jobs.sealed_job(read_object(path / "job.json", 16384), path.name)
+    except narrator_jobs.JobIdentityError:
+        raise SynthesisError("Narration job ownership cannot be verified.") from None
 
 
 def target_path(root, kind, ident):

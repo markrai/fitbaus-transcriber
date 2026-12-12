@@ -428,3 +428,7 @@ The candidate uses affine weight-only Q8, group size 64, targeting 196 backbone 
 Retain the original experiment code, private report.json, six paired WAVs and runtime dependency inventory separately from Q4. The raw evidence remains on the operator's machine; it is not included in this public repository. Q4 must use a separate branch, worktree and output directory and must not overwrite Q8 evidence or change the pinned checkpoint. If Q4 fails listening or performance qualification, use the Q8 candidate for the next integration experiment.
 
 Before production promotion, qualify complete audiobook generation, precision-specific checkpoint identity and resumption, restart recovery, memory behavior, text fidelity, and platform isolation. Existing BF16 jobs must not mix precision modes. Any future macOS default change must be isolated to Apple Silicon MLX; Windows/CUDA behavior must remain unchanged. Neither the experiment nor this checkpoint changes production defaults or the production adapter.
+
+### N5: versioned generation policies
+
+N5 integrates the qualified B8D4 configuration behind explicit, versioned generation policies and v2 transactional checkpoints. Existing v1 jobs, the BF16 adapter, the Q8 checkpoint branch and TITAN's CUDA path are unchanged. See [NARRATOR-N5.md](NARRATOR-N5.md).
