@@ -17,7 +17,7 @@ A policy is canonical JSON (`fitbaus.narrator-generation-policy/v1`) that names 
 |---|---|
 | precision | `bf16`, `q8` or `b8d4` (affine, group size 64, transformer linear layers) |
 | presentation | `pause-v1` |
-| segmentation | `sentence-cap-v1`: 60 s continuous-generation cap, speaking-rate estimate, structured entry group of 3 |
+| segmentation | `sentence-cap-v1`: 60 s continuous-generation cap. Planned with 10 letters/s for prose and 5 letters/s for structured text (digits count 4), and enforced on actual audio by re-layout. Structured entries are grouped in threes |
 | classification | `structured-blocks-v1` |
 | generation | per content class: prose temperature 0.9, structured temperature 0.6; top-k 50, top-p 1.0, repetition penalty 1.1, 1500 tokens |
 | seeds | `derived-v1`: attempt *k* uses seed 7 + 1000·*k*; at most 3 attempts |
@@ -59,3 +59,21 @@ Guarantees:
 N5.1 adds readers for v2 jobs to cleanup, the collection inventory, saved-progress discovery and audio verification. A build without those readers treats any v2 job directory as an invalid checkpoint identity. Before rolling back, finish or remove v2 jobs. v1 jobs are unaffected either way.
 
 A layout level greater than 0 is a tighter re-layout of the same segment. One example is an accepted piece whose actual audio exceeded the continuous-generation cap. Attempts made under earlier levels stay on disk as evidence.
+
+## Presentation, classification and the generation cap (`transcriber/narrator_presentation.py`)
+
+- **`pause-v1`** is byte-for-byte the qualified lab presentation. A line break becomes `. `, or a space after existing punctuation, and a terminal period is added. Every edit is recorded, and a check refuses any change to source words.
+- **`structured-blocks-v1`** is a generic line-structure classifier, not a fixture rule:
+  - a run of at least six non-sentence lines with at least two locator lines (a bare page number, or a short line ending in a page reference) is structured;
+  - everything else is prose, including verse;
+  - a segment may contain both.
+
+  The rule detects the Clockmaker catalogue and the holdout index, which the earlier catalogue detector missed because of the index heading. On the three retained books (1,461 segments) it marks only the poetry-anthology contents pages as structured.
+- **Layout.**
+  - Structured regions are split into entries ending at locator lines, and grouped in threes.
+  - Prose regions stay whole unless the estimate exceeds 60 s. They are then split with the fewest, most balanced cuts: at sentence boundaries first, then clause boundaries, then whitespace.
+  - The layout is always lossless: the pieces concatenate exactly to the segment.
+- **Calibration.**
+  - The prose rate of 10 letters/s separates exactly the 6 of 98 N4 prose pieces that ran over 60 s.
+  - On the complete 544-segment BF16 book, 84 segments (15 %) ran over 60 s, with a maximum of 68 s. At 10 letters/s the plan splits 247 segments and leaves 4 overruns, none above 66 s.
+  - The text estimate cannot be exact, so the cap is enforced on actual audio. An accepted piece longer than 60 s causes a re-layout of its segment at the next level, where each level multiplies the rates by 0.85. Earlier attempts are kept.
