@@ -211,17 +211,29 @@ def attempt_seed(policy, attempt):
     return (seeds["base"] + attempt * seeds["stride"]) % 2 ** 31
 
 
-def route(policy, content_class, attempt):
+MAX_REGENERATION_ROUNDS = 3
+
+
+def round_size(policy, content_class):
     if content_class not in CONTENT_CLASSES:
         raise SynthesisError("Unknown content class")
-    bound = policy["seeds"]["max_attempts"]
     fallback = policy["fallback"]
     fallback_classes = fallback.get("classes", []) if fallback["name"] != "review-only-v1" else []
-    total = bound * (2 if content_class in fallback_classes else 1)
-    if type(attempt) is not int or not 0 <= attempt < total:
+    return policy["seeds"]["max_attempts"] * (2 if content_class in fallback_classes else 1)
+
+
+def route(policy, content_class, attempt, rounds=0):
+    size = round_size(policy, content_class)
+    if type(rounds) is not int or not 0 <= rounds <= MAX_REGENERATION_ROUNDS:
+        raise SynthesisError("Invalid regeneration round count")
+    if type(attempt) is not int or not 0 <= attempt < size * (rounds + 1):
         return None
-    primary = attempt < bound
+    bound = policy["seeds"]["max_attempts"]
+    fallback = policy["fallback"]
+    current, position = divmod(attempt, size)
+    primary = position < bound
+    seeds = policy["seeds"]
+    seed = (seeds["base"] + (position % bound + current * bound) * seeds["stride"]) % 2 ** 31
     return {"attempt": attempt, "route": "primary" if primary else "fallback",
             "precision": policy["precision"] if primary else fallback["precision"],
-            "seed": attempt_seed(policy, attempt % bound),
-            "generation": policy["generation"][content_class], "content_class": content_class}
+            "seed": seed, "generation": policy["generation"][content_class], "content_class": content_class}

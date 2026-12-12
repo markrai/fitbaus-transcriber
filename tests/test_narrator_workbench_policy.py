@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from transcriber import gpu_worker, narrator_jobs, narrator_n5
+from transcriber import gpu_worker, narrator_jobs, narrator_n5, narrator_policy
 from transcriber.narrator_synthesis import JOB_SCHEMA, canonical, seal
 from transcriber.workbench import narrator, narrator_routes
 from transcriber.workbench.narrator import NarratorWorkbench, audiobook_plan
@@ -140,11 +141,8 @@ class PolicyBookTests(unittest.TestCase):
                        "python": sys.executable, "profile": "/p", "reference_audio": "/a", "reference_text": "/t",
                        "model": "/m", "policy": POLICY, "verifier_python": "/v/bin/python"}
 
-    def book(self, fail=""):
-        app = NarratorWorkbench()
-        app.source = fixture()
-        app.epub_raw = b"epub"
-
+    @contextmanager
+    def patched(self, fail):
         def command(config, directory, max_new=1, progress=False):
             self.assertEqual(config["narration_policy"], POLICY)
             return [sys.executable, str(self.worker), str(directory), str(max_new), fail, str(ROOT), POLICY]
@@ -160,6 +158,13 @@ class PolicyBookTests(unittest.TestCase):
                 patch("transcriber.workbench.narrator.assemble_audiobook",
                       return_value=(None, {"book_id": "b" * 64, "title": "Fixture", "seconds": 1.0,
                                            "chapters": [], "m4b_bytes": 1})) as assemble:
+            yield assemble
+
+    def book(self, fail=""):
+        app = NarratorWorkbench()
+        app.source = fixture()
+        app.epub_raw = b"epub"
+        with self.patched(fail) as assemble:
             app.create(request(app.source, [0, 1]))
             app.run_book()
         return app, assemble
@@ -212,6 +217,72 @@ class PolicyBookTests(unittest.TestCase):
         attempts = sorted(path.name for path in first.parent.glob("000000.l*.json"))
         self.assertTrue(attempts and all(name.endswith(".a00.json") for name in attempts), attempts)
         assemble.assert_called_once()
+
+
+class PassageReviewTests(PolicyBookTests):
+    def test_review_accept_regenerate_and_continue_to_a_complete_book(self):
+        app, _ = self.book(fail="Second chapter")
+        job_id = app.book["job_id"]
+        flagged = [p["index"] for p in app.book_status()["review"]]
+        self.assertGreaterEqual(len(flagged), 2)
+        first, *rest = flagged
+        detail = app.review_detail(job_id, first)
+        self.assertEqual((detail["state"], detail["regeneration_rounds_left"]), ("needs_review", 3))
+        attempts = detail["pieces"][0]["attempts"]
+        self.assertEqual([a["precision"] for a in attempts], ["b8d4"] * 3 + ["q8"] * 3)
+        self.assertTrue(all(a["outcome"] == "rejected" and "omission" in a["reasons"] for a in attempts))
+        self.assertTrue(app.attempt_audio(job_id, first, 0, 5).startswith(b"RIFF"))
+        choices = [len(piece["attempts"]) - 1 for piece in detail["pieces"]]
+        for broken in ({"job_id": job_id, "index": first, "choices": choices, "note": " "},
+                       {"job_id": job_id, "index": first, "choices": choices[:-1] + [99], "note": "ok"},
+                       {"job_id": job_id, "index": first, "choices": choices + [0], "note": "ok"}):
+            with self.assertRaises(narrator.NarratorUIError):
+                app.accept_passage(broken)
+        with self.assertRaises(narrator.NarratorUIError):
+            app.continue_review()
+        accepted = app.accept_passage({"job_id": job_id, "index": first, "choices": choices,
+                                       "note": "Listened: the omission is a recognition error, audio is complete."})
+        self.assertEqual(accepted["decision"], "human-accepted")
+        marker = json.loads((self.root / narrator_jobs.STORE / job_id / f"{first:06d}.json").read_text())
+        self.assertEqual((marker["decision"], marker["listening_qualified"]), ("human-accepted", False))
+        self.assertTrue(marker["review"]["note"].startswith("Listened"))
+        for index in rest:
+            self.assertEqual(app.regenerate_passage({"job_id": job_id, "index": index})["regeneration_rounds_used"], 1)
+        self.assertTrue((self.root / narrator_jobs.STORE / job_id / f"{rest[0]:06d}.review.r0.json").is_file())
+        status = app.book_status()
+        self.assertEqual((status["review"], status["regenerating"], status["reviewed"]), ([], rest, [first]))
+        with self.patched("") as assemble:
+            app.continue_review()
+            app.run_book()
+        self.assertEqual(app.book["state"], "ready", app.book["error"])
+        assemble.assert_called_once()
+        record = json.loads((self.root / narrator_jobs.STORE / job_id / f"{rest[0]:06d}.l0.p00.a06.json").read_text())
+        self.assertEqual((record["seed"], record["precision"], record["outcome"]), (3007, "b8d4", "passed"))
+        self.assertFalse((self.root / narrator_jobs.STORE / job_id / f"{rest[0]:06d}.l0.p00.a07.json").exists())
+
+    def test_review_is_unavailable_while_running_or_for_other_jobs(self):
+        app, _ = self.book(fail="Second chapter")
+        index = app.book_status()["review"][0]["index"]
+        with self.assertRaises(narrator.NarratorUIError):
+            app.review_detail("f" * 64, index)
+        app.running = True
+        with self.assertRaises(narrator.NarratorUIError):
+            app.review_detail(app.book["job_id"], index)
+
+
+class RegenerationRoundTests(unittest.TestCase):
+    def test_rounds_extend_the_bound_with_unique_seeds(self):
+        policy = narrator_policy.registered(POLICY)
+        base = [narrator_policy.route(policy, "prose", a)["seed"] for a in range(6)]
+        self.assertEqual(base, [7, 1007, 2007, 7, 1007, 2007])
+        self.assertIsNone(narrator_policy.route(policy, "prose", 6))
+        second = [narrator_policy.route(policy, "prose", a, 1) for a in range(6, 12)]
+        self.assertEqual([r["seed"] for r in second], [3007, 4007, 5007, 3007, 4007, 5007])
+        self.assertEqual([r["precision"]["name"] for r in second], ["b8d4"] * 3 + ["q8"] * 3)
+        self.assertIsNone(narrator_policy.route(policy, "prose", 12, 1))
+        self.assertEqual(narrator_policy.route(policy, "structured", 3, 1)["seed"], 3007)
+        with self.assertRaises(narrator_jobs.SynthesisError):
+            narrator_policy.route(policy, "prose", 0, narrator_policy.MAX_REGENERATION_ROUNDS + 1)
 
 
 if __name__ == "__main__":

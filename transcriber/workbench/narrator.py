@@ -31,6 +31,7 @@ from . import audiobook_api_delivery as api_delivery
 from . import audiobook_cleanup as cleanup
 from . import audiobook_lifecycle as lifecycle
 from . import narrator_routes
+from transcriber import narrator_jobs, narrator_review
 from transcriber.audiobookshelf import SourceError
 from transcriber import gpu_ownership
 
@@ -755,7 +756,9 @@ class NarratorWorkbench:
                   "mastering_progress": book.get("mastering_progress"),
                   "delivery_progress": book.get("delivery_progress"),
                   "policy": book.get("policy"), "needs_review_segments": len(book.get("flagged", ())),
-                  "review": book.get("review_passages")}
+                  "review": book.get("review_passages"),
+                  "regenerating": sorted(book.get("regenerating", ())),
+                  "reviewed": sorted(book.get("reviewed", ()))}
         return output
 
     def status(self):
@@ -1033,6 +1036,95 @@ class NarratorWorkbench:
             book["generated"] = generated_before + generated
             book["audio_frames"] = event["audio_frames"]
         return completed if baseline is None else baseline
+
+    def review_target(self, job_id, index):
+        book = self.book
+        if (book is None or not book.get("policy") or self.running or book["state"] != "needs_review"
+                or not is_digest(job_id) or book.get("job_id") != job_id
+                or type(index) is not int or not 0 <= index < book["plan"]["segment_count"]):
+            raise NarratorUIError("Passage review is available once narration stops for review.", 409)
+        try:
+            directory, job = narrator_routes.opened_job(Path(book["config"]["work_dir"]), book["plan"], job_id,
+                                                        book["adapter_sha256"])
+            policy = narrator_jobs.read_policy(directory, job)
+        except (OSError, ValueError, SynthesisError):
+            raise NarratorUIError("Saved narration for this passage failed verification. Existing files were retained.",
+                                  409) from None
+        return book, directory, job, policy, book["plan"]["segments"][index]
+
+    @staticmethod
+    def review_request_fields(request, keys):
+        if not isinstance(request, dict) or not keys <= set(request) or not set(request) <= keys | {"note", "choices"}:
+            raise NarratorUIError("Invalid passage review request.")
+        return request
+
+    def review_detail(self, job_id, index):
+        with self.lock:
+            book, directory, job, policy, segment = self.review_target(job_id, index)
+            try:
+                return {**narrator_review.detail(directory, job, policy, segment), "text": segment["text"],
+                        "section_index": segment["section_index"],
+                        "section_title": self.titles.get(segment["section_index"],
+                                                         "Section %d" % (segment["section_index"] + 1))}
+            except (OSError, ValueError, SynthesisError) as error:
+                raise NarratorUIError(str(error), 409) from None
+
+    def attempt_audio(self, job_id, index, piece, attempt):
+        with self.lock:
+            _, directory, job, policy, segment = self.review_target(job_id, index)
+            try:
+                return narrator_review.attempt_audio(directory, job, policy, segment, piece, attempt)
+            except (OSError, ValueError, SynthesisError):
+                raise NarratorUIError("Attempt audio is unavailable or failed verification.", 404) from None
+
+    def accept_passage(self, request):
+        request = self.review_request_fields(request, {"job_id", "index", "choices", "note"})
+        with self.lock:
+            book, directory, job, policy, segment = self.review_target(request["job_id"], request["index"])
+            try:
+                marker = narrator_review.accept(directory, job, policy, segment, request["choices"], request["note"])
+            except (OSError, ValueError, SynthesisError) as error:
+                raise NarratorUIError(str(error), 409) from None
+            index = segment["index"]
+            book["flagged"].discard(index)
+            book["accepted"].add(index)
+            book["completed"] = len(book["accepted"])
+            book["audio_frames"] = book.get("audio_frames", 0) + marker["frames"]
+            book.setdefault("reviewed", set()).add(index)
+            book["review_passages"] = [p for p in book.get("review_passages") or [] if p["index"] != index]
+            return {"index": index, "state": "accepted", "decision": marker["decision"]}
+
+    def regenerate_passage(self, request):
+        request = self.review_request_fields(request, {"job_id", "index"})
+        with self.lock:
+            book, directory, job, policy, segment = self.review_target(request["job_id"], request["index"])
+            try:
+                rounds = narrator_review.regenerate(directory, job, policy, segment)
+            except (OSError, ValueError, SynthesisError) as error:
+                raise NarratorUIError(str(error), 409) from None
+            index = segment["index"]
+            book["flagged"].discard(index)
+            book.setdefault("regenerating", set()).add(index)
+            book["review_passages"] = [p for p in book.get("review_passages") or [] if p["index"] != index]
+            return {"index": index, "state": "pending", "regeneration_rounds_used": rounds}
+
+    def continue_review(self):
+        with self.lock:
+            book = self.book
+            if book is None or not book.get("policy") or self.running or book["state"] != "needs_review":
+                raise NarratorUIError("No audiobook is waiting for passage review.", 409)
+            if book["flagged"] and not book.get("regenerating") and not book.get("reviewed"):
+                raise NarratorUIError("Accept or regenerate at least one passage before continuing.", 409)
+            book.update(state="checking", error=None, review_passages=None, regenerating=set(), reviewed=set(),
+                        cancelled=False, paused=False)
+            self.running = True
+            worker = threading.Thread(target=self.run_book, daemon=False)
+            try:
+                worker.start()
+            except RuntimeError:
+                self.running = False
+                book["state"] = "needs_review"
+                raise NarratorUIError("Cannot start the local audiobook worker.", 500) from None
 
     def observe_policy_progress(self, book, event, generated_before):
         plan, config = book["plan"], book["config"]

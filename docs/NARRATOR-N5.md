@@ -134,3 +134,18 @@ Workbench states:
 Progress is verified as it happens: each accepted passage is checked against its transactional checkpoint as it is reported, and the run's final report must match a full re-verification of the job's checkpoints.
 
 Completed-chapter recovery (copying chapters from an earlier job into a new selection) still supports only v1 jobs.
+
+## Passage review and regeneration
+
+When a book stops in **Needs passage review**, each flagged passage has a **Review** button. The review panel shows:
+- every piece of the passage with its text;
+- every saved attempt with its precision, length and plain-language reasons, plus what the verifier heard;
+- a **Listen** control for each attempt. The audio is served only after its record and hash are verified.
+
+For each passage the operator can do one of two things:
+- **Accept selected attempts.** Choose one attempt per piece and write a note describing what was checked. The note is required. The passage is committed as `human-accepted` with the note and the full attempt history, and `listening_qualified` stays `false`. Choosing a rejected attempt is allowed, because this is an explicit, recorded human decision and never automatic.
+- **Regenerate.** The review record is archived (renamed atomically to `NNNNNN.review.rN.json`, so nothing is lost), and the passage gets one more full round of attempts. Each round uses fresh seeds: round *r* uses seeds 7 + 1000·(3*r* + *k*), with the same primary and fallback precisions as the first round. Each passage gets at most 3 extra rounds, and after that the only remaining action is acceptance.
+
+**Continue narration** resumes the same job. Regenerated passages are rendered and verified, and once every passage is accepted the book is mastered. Review actions are available only while narration is stopped, and they take the job lock, so they cannot race a worker.
+
+Excluding content is not a review action. A section the operator does not want narrated must be left out when the selection is prepared, where the exclusion is recorded in the sealed plan.
