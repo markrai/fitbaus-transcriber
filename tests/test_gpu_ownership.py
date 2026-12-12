@@ -7,8 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from transcriber import gpu_ownership
 from transcriber.gpu_ownership import (
-    GpuOwnershipError, acquire, release, status, supervise, reservation_root, verify_worker,
+    GpuOwnershipError, acquire, recover, release, status, supervise, reservation_root, verify_worker,
 )
 
 
@@ -29,6 +30,39 @@ class GpuOwnershipTests(unittest.TestCase):
         directory, owner = acquire("narrator", self.root)
         release(directory, owner)
         self.assertFalse(status(self.root)["reserved"])
+
+    def test_recover_releases_only_provably_stale_reservations(self):
+        self.assertEqual(recover(self.root), {"recovered": False, "reserved": False})
+        directory, owner = acquire("narrator", self.root)
+        with self.assertRaisesRegex(GpuOwnershipError, "held by narrator"):
+            recover(self.root)
+        self.assertTrue(status(self.root)["reserved"])
+        written = (directory / "owner.json").stat().st_mtime
+        with patch.object(gpu_ownership, "boot_time", return_value=int(written) + 60):
+            self.assertEqual(recover(self.root), {"recovered": True, "role": "narrator", "reason": "restarted"})
+        self.assertFalse(status(self.root)["reserved"])
+
+    def test_recover_refuses_foreign_platforms_and_unreadable_owners(self):
+        directory, owner = acquire("heavy", self.root)
+        foreign = {**owner, "platform": "another-platform"}
+        (directory / "owner.json").write_text(json.dumps(foreign), encoding="utf-8")
+        with patch.object(gpu_ownership, "boot_time", return_value=2 ** 40):
+            with self.assertRaises(GpuOwnershipError):
+                recover(self.root)
+        (directory / "owner.json").write_text("{", encoding="utf-8")
+        with self.assertRaisesRegex(GpuOwnershipError, "unreadable"):
+            recover(self.root)
+        self.assertTrue(directory.exists())
+
+    def test_recover_never_infers_staleness_from_processes(self):
+        directory, owner = acquire("heavy", self.root)
+        (directory / "owner.json").write_text(json.dumps({**owner, "supervisor_pid": 2 ** 22 + 1}), encoding="utf-8")
+        with patch.object(gpu_ownership, "boot_time", return_value=None), \
+                patch.object(gpu_ownership.os, "kill") as kill:
+            with self.assertRaisesRegex(GpuOwnershipError, "nothing was recovered"):
+                recover(self.root)
+            kill.assert_not_called()
+        self.assertTrue(directory.exists())
 
     def test_ambiguous_owner_is_never_stolen(self):
         directory = self.root / "gpu-reservation"
