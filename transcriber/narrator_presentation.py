@@ -18,7 +18,6 @@ SENTENCE_CHARS = 60
 SENTENCE_WORDS = 8
 MAX_PIECES = 32
 MAX_LEVEL = 3
-TIGHTEN = 0.85
 
 
 def present(span_text, presentation=PRESENTATION):
@@ -113,41 +112,45 @@ def entry_spans(text, start, end):
     return [(start + units[i][0], start + units[j - 1][1]) for i, j in entries]
 
 
-def fewest_balanced(cuts, fits, size):
-    best = {0: (0, 0.0, None)}
-    for j in range(1, len(cuts)):
-        for i in range(j):
-            if i in best and fits(cuts[i], cuts[j]):
-                count, cost, _ = best[i]
-                candidate = (count + 1, cost + size(cuts[i], cuts[j]) ** 2, i)
-                if j not in best or candidate[:2] < best[j][:2]:
-                    best[j] = candidate
+def balanced(cuts, fits, size, minimum):
+    best = {(0, 0): (0.0, None)}
     last = len(cuts) - 1
-    if last not in best:
-        return None
-    spans, j = [], last
-    while j:
-        i = best[j][2]
-        spans.append((cuts[i], cuts[j]))
-        j = i
-    return list(reversed(spans))
+    for count in range(1, last + 1):
+        for j in range(1, len(cuts)):
+            for i in range(j):
+                if (count - 1, i) in best and fits(cuts[i], cuts[j]):
+                    cost = best[(count - 1, i)][0] + size(cuts[i], cuts[j]) ** 2
+                    if (count, j) not in best or cost < best[(count, j)][0]:
+                        best[(count, j)] = (cost, i)
+        if count >= minimum and (count, last) in best:
+            spans, j = [], last
+            for k in range(count, 0, -1):
+                i = best[(k, j)][1]
+                spans.append((cuts[i], cuts[j]))
+                j = i
+            return list(reversed(spans))
+    return None
 
 
-def capped(text, start, end, letters_per_s, cap):
+def capped(text, start, end, letters_per_s, cap, minimum=1):
     def fits(a, b):
         return text[a:b].strip() and estimated_seconds(text[a:b], letters_per_s) <= cap
 
     def size(a, b):
         return estimated_seconds(text[a:b], letters_per_s)
-    if estimated_seconds(text[start:end], letters_per_s) <= cap:
+    if minimum == 1 and estimated_seconds(text[start:end], letters_per_s) <= cap:
         return [(start, end)]
+    fallback = None
     for pattern in (SENTENCE_BOUNDARY, CLAUSE_BOUNDARY, WHITESPACE):
         cuts = sorted({start, end, *(start + m.end() for m in pattern.finditer(text[start:end])
                                     if 0 < m.end() < end - start)})
-        spans = fewest_balanced(cuts, fits, size)
-        if spans is not None:
+        spans = balanced(cuts, fits, size, min(minimum, len(cuts) - 1))
+        if spans is not None and len(spans) >= minimum:
             return spans
-    raise SynthesisError("A word is longer than the continuous generation cap")
+        fallback = fallback or spans
+    if fallback is None:
+        raise SynthesisError("A word is longer than the continuous generation cap")
+    return fallback
 
 
 def grouped(text, entries, group, letters_per_s, cap):
@@ -173,7 +176,6 @@ def layout(text, policy, level=0):
     if type(level) is not int or not 0 <= level <= MAX_LEVEL:
         raise SynthesisError("Invalid re-layout level")
     cap = segmentation["max_audio_s"]
-    scale = TIGHTEN ** level
     pieces = []
     blocks = regions(text)
     for index, (start, end, kind) in enumerate(blocks):
@@ -182,10 +184,10 @@ def layout(text, policy, level=0):
         if index == len(blocks) - 1:
             end = len(text)
         if kind == "structured":
-            spans = grouped(text, entry_spans(text, start, end), segmentation["structured_group"],
-                            segmentation["structured_letters_per_s"] * scale, cap)
+            spans = grouped(text, entry_spans(text, start, end), max(1, segmentation["structured_group"] - level),
+                            segmentation["structured_letters_per_s"], cap)
         else:
-            spans = capped(text, start, end, segmentation["letters_per_s"] * scale, cap)
+            spans = capped(text, start, end, segmentation["letters_per_s"], cap, level + 1)
         pieces.extend((a, b, kind) for a, b in spans)
     if (not 1 <= len(pieces) <= MAX_PIECES or "".join(text[a:b] for a, b, _ in pieces) != text
             or any(not text[a:b].strip() for a, b, _ in pieces)):
