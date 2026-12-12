@@ -42,11 +42,12 @@ def plan_for(sections=(0,)):
     return source, review, plan
 
 
-def layout(segment, pieces=1):
+def layout(segment, pieces=1, level=0):
     text = segment["text"]
     cuts = [round(len(text) * i / pieces) for i in range(pieces + 1)]
-    return [{"start": cuts[i], "end": cuts[i + 1], "content_class": "prose",
-             "spoken_sha256": sha(text[cuts[i]:cuts[i + 1]].encode("utf-8"))} for i in range(pieces)]
+    return {"level": level, "pieces": [{"start": cuts[i], "end": cuts[i + 1], "content_class": "prose",
+                                        "spoken_sha256": sha(text[cuts[i]:cuts[i + 1]].encode("utf-8"))}
+                                       for i in range(pieces)]}
 
 
 def verdict(passed):
@@ -209,7 +210,7 @@ class VersionedJobTests(unittest.TestCase):
         with self.open() as (directory, job):
             first, _ = self.attempt(directory, job, segment, pieces, 0, 0, True)
             rejected, _ = self.attempt(directory, job, segment, pieces, 1, 0, False)
-            stray = directory / "000000.p01.a01.wav"
+            stray = directory / "000000.l0.p01.a01.wav"
             stray.write_bytes(wav(5))
             state = jobs.job_state(directory, job, self.plan)
             self.assertEqual((state["accepted"], state["needs_review"]), ([], []))
@@ -233,7 +234,7 @@ class VersionedJobTests(unittest.TestCase):
             self.assertEqual(raw, jobs.join_wavs([records[0][1], records[1][1]])[0])
             self.assertEqual(verified_audio(self.root, self.plan, {"job_id": job["job_id"], "adapter_sha256": "d" * 64,
                                                                    "completed_segments": 1}, 0), raw)
-            record_path = directory / "000000.p01.a00.json"
+            record_path = directory / "000000.l0.p01.a00.json"
             changed = json.loads(record_path.read_text())
             changed["verification"]["passed"] = True
             record_path.write_bytes(canonical(changed))
@@ -255,6 +256,21 @@ class VersionedJobTests(unittest.TestCase):
             records = jobs.piece_attempts(directory, job, segment, pieces, 0, 3)
             jobs.commit_segment(directory, job, segment, pieces, records)
             self.assertEqual(jobs.verified_segment(directory, job, segment)[0], raw)
+
+    def test_relayout_keeps_earlier_attempts_as_evidence(self):
+        segment = self.plan["segments"][0]
+        whole, halves = layout(segment, 1, 0), layout(segment, 2, 1)
+        with self.open() as (directory, job):
+            over, _ = self.attempt(directory, job, segment, whole, 0, 0, False)
+            records = [self.attempt(directory, job, segment, halves, p, 0, True) for p in (0, 1)]
+            self.assertTrue((directory / "000000.l0.p00.a00.json").is_file())
+            self.assertTrue((directory / "000000.l1.p01.a00.json").is_file())
+            marker = jobs.commit_segment(directory, job, segment, halves, records)
+            self.assertEqual(marker["layout"]["level"], 1)
+            self.assertEqual(jobs.piece_attempts(directory, job, segment, whole, 0, 3)[0][0], over)
+            self.assertEqual(jobs.job_state(directory, job, self.plan)["accepted"], [0])
+        with self.assertRaises(SynthesisError):
+            jobs.checked_layout(segment, {"level": 10, "pieces": whole["pieces"]})
 
     def test_fail_closed_review_and_explicit_human_acceptance(self):
         segment = self.plan["segments"][0]
@@ -335,7 +351,7 @@ class LegacyCompatibilityTests(unittest.TestCase):
         first = self.run_legacy(max_new=1)
         directory = self.root / "narrator-research" / first["job_id"]
         job = jobs.sealed_job(json.loads((directory / "job.json").read_text()))
-        (directory / "000001.p00.a00.wav").write_bytes(wav())
+        (directory / "000001.l0.p00.a00.wav").write_bytes(wav())
         with self.assertRaisesRegex(SynthesisError, "Legacy narration job contains versioned"):
             jobs.job_state(directory, job, self.plan)
 

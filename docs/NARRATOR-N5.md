@@ -40,8 +40,8 @@ Files are flat, in the existing `narrator-research/<job_id>/` directory, and eve
 
 | File | Meaning | Commit point |
 |---|---|---|
-| `NNNNNN.pPP.aKK.wav` / `.json` | attempt *K* of piece *P*: seed, route (primary or fallback), precision, piece span and class, audio hash, render facts, completed verification verdict and outcome | the `.json` record; a WAV without a record is an unfinished attempt and is rendered again |
-| `NNNNNN.wav` / `.json` | accepted segment (`fitbaus.narrator-segment-checkpoint/v2`): exact piece layout, the chosen attempt per piece, the hash history of every attempt, decision `verified` or `human-accepted` with a note | the `.json` marker, written after the WAV |
+| `NNNNNN.lL.pPP.aKK.wav` / `.json` | attempt *K* of piece *P* under layout level *L*: seed, route (primary or fallback), precision, piece span and class, audio hash, render facts, completed verification verdict and outcome | the `.json` record; a WAV without a record is an unfinished attempt and is rendered again |
+| `NNNNNN.wav` / `.json` | accepted segment (`fitbaus.narrator-segment-checkpoint/v2`): exact piece layout and its level, the chosen attempt per piece, the hash history of every attempt, decision `verified` or `human-accepted` with a note | the `.json` marker, written after the WAV |
 | `NNNNNN.review.json` | fail-closed segment needing human review, with reasons and attempt hashes | the file itself |
 
 Guarantees:
@@ -57,3 +57,5 @@ Guarantees:
 ## Rollback
 
 N5.1 adds readers for v2 jobs to cleanup, the collection inventory, saved-progress discovery and audio verification. A build without those readers treats any v2 job directory as an invalid checkpoint identity. Before rolling back, finish or remove v2 jobs. v1 jobs are unaffected either way.
+
+A layout level greater than 0 is a tighter re-layout of the same segment. One example is an accepted piece whose actual audio exceeded the continuous-generation cap. Attempts made under earlier levels stay on disk as evidence.

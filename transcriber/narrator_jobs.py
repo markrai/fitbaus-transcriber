@@ -25,7 +25,8 @@ MAX_ATTEMPT_FILES = 100
 DECISIONS = ("verified", "human-accepted")
 OUTCOMES = ("passed", "rejected")
 STORE = "narrator-research"
-ATTEMPT_FILE = re.compile(r"([0-9]{6})\.p([0-9]{2})\.a([0-9]{2})\.(wav|json)")
+ATTEMPT_FILE = re.compile(r"([0-9]{6})\.l([0-9])\.p([0-9]{2})\.a([0-9]{2})\.(wav|json)")
+MAX_LAYOUT_LEVEL = 9
 
 
 class JobIdentityError(SynthesisError):
@@ -131,10 +132,10 @@ def open_policy_job(root, plan, reference_profile_sha256, adapter_id, policy, ex
         yield directory, job
 
 
-def stem(segment_index, piece=None, attempt=None):
+def stem(segment_index, piece=None, attempt=None, level=0):
     value = f"{segment_index:06d}"
     if piece is not None:
-        value += f".p{piece:02d}.a{attempt:02d}"
+        value += f".l{level}.p{piece:02d}.a{attempt:02d}"
     return value
 
 
@@ -143,12 +144,15 @@ def layout_identity(layout):
 
 
 def checked_layout(segment, layout):
-    if (not isinstance(layout, list) or not 1 <= len(layout) <= MAX_PIECES
+    pieces = layout.get("pieces") if isinstance(layout, dict) else None
+    if (set(layout or ()) != {"level", "pieces"} or type(layout["level"]) is not int
+            or not 0 <= layout["level"] <= MAX_LAYOUT_LEVEL
+            or not isinstance(pieces, list) or not 1 <= len(pieces) <= MAX_PIECES
             or any(not isinstance(row, dict) or set(row) != {"start", "end", "content_class", "spoken_sha256"}
-                   for row in layout)):
+                   for row in pieces)):
         raise SynthesisError("Invalid piece layout")
     position = 0
-    for row in layout:
+    for row in pieces:
         if (type(row["start"]) is not int or type(row["end"]) is not int or row["start"] != position
                 or row["end"] <= row["start"] or not is_digest(row["spoken_sha256"])
                 or row["content_class"] not in ("prose", "structured")):
@@ -161,7 +165,7 @@ def checked_layout(segment, layout):
 
 def attempt_record(job, segment, layout, piece, route, raw, render, verification):
     checked_layout(segment, layout)
-    if not 0 <= piece < len(layout) or not isinstance(route, dict) or not isinstance(render, dict):
+    if not 0 <= piece < len(layout["pieces"]) or not isinstance(route, dict) or not isinstance(render, dict):
         raise SynthesisError("Invalid attempt description")
     if (not isinstance(verification, dict) or type(verification.get("passed")) is not bool
             or not isinstance(verification.get("reasons"), list)
@@ -171,7 +175,8 @@ def attempt_record(job, segment, layout, piece, route, raw, render, verification
     info = audio_info(raw)
     return {"schema": ATTEMPT_SCHEMA, "job_id": job["job_id"], "policy_sha256": job["policy_sha256"],
             "segment_index": segment["index"], "text_sha256": segment["text_sha256"],
-            "layout_sha256": layout_identity(layout), "piece": piece, **layout[piece],
+            "layout_sha256": layout_identity(layout), "layout_level": layout["level"], "piece": piece,
+            **layout["pieces"][piece],
             "attempt": route["attempt"], "route": route["route"], "precision": route["precision"]["name"],
             "seed": route["seed"], "audio_sha256": info["audio_sha256"], "frames": info["frames"],
             "render": render, "verification": verification,
@@ -179,7 +184,7 @@ def attempt_record(job, segment, layout, piece, route, raw, render, verification
 
 
 def write_attempt(directory, record, raw):
-    name = stem(record["segment_index"], record["piece"], record["attempt"])
+    name = stem(record["segment_index"], record["piece"], record["attempt"], record["layout_level"])
     audio, marker = directory / (name + ".wav"), directory / (name + ".json")
     for path in (audio, marker):
         ensure_regular_destination(path)
@@ -193,23 +198,24 @@ def write_attempt(directory, record, raw):
 
 
 def read_attempt(directory, job, segment, layout, piece, attempt):
-    name = stem(segment["index"], piece, attempt)
+    name = stem(segment["index"], piece, attempt, layout["level"])
     marker = directory / (name + ".json")
     if not marker.exists() and not marker.is_symlink():
         return None
     record = read_object(marker, MAX_RECORD_BYTES)
     raw = bounded_audio(directory / (name + ".wav"))
     expected_keys = {"schema", "job_id", "policy_sha256", "segment_index", "text_sha256",
-                     "layout_sha256", "piece", "start", "end", "content_class", "spoken_sha256",
+                     "layout_sha256", "layout_level", "piece", "start", "end", "content_class", "spoken_sha256",
                      "attempt", "route", "precision", "seed", "audio_sha256", "frames", "render",
                      "verification", "outcome"}
     if (not isinstance(record, dict) or set(record) != expected_keys
             or record["schema"] != ATTEMPT_SCHEMA or record["job_id"] != job["job_id"]
             or record["policy_sha256"] != job["policy_sha256"]
             or record["segment_index"] != segment["index"] or record["text_sha256"] != segment["text_sha256"]
-            or record["layout_sha256"] != layout_identity(layout) or record["piece"] != piece
+            or record["layout_sha256"] != layout_identity(layout) or record["layout_level"] != layout["level"]
+            or record["piece"] != piece
             or record["attempt"] != attempt
-            or any(record[key] != layout[piece][key] for key in layout[piece])
+            or any(record[key] != layout["pieces"][piece][key] for key in layout["pieces"][piece])
             or record["outcome"] not in OUTCOMES or not isinstance(record["verification"], dict)
             or record["outcome"] != ("passed" if record["verification"].get("passed") is True else "rejected")
             or sha(raw) != record["audio_sha256"] or audio_info(raw)["frames"] != record["frames"]):
@@ -224,7 +230,7 @@ def piece_attempts(directory, job, segment, layout, piece, limit):
         if found is None:
             break
         rows.append(found)
-    if (directory / (stem(segment["index"], piece, len(rows) + 1) + ".json")).exists():
+    if (directory / (stem(segment["index"], piece, len(rows) + 1, layout["level"]) + ".json")).exists():
         raise SynthesisError("Saved attempts are not contiguous")
     return rows
 
@@ -259,7 +265,7 @@ def commit_marker(job, segment, layout, chosen, raw, decision, review):
 
 def commit_segment(directory, job, segment, layout, records, decision="verified", review=None):
     checked_layout(segment, layout)
-    if len(records) != len(layout):
+    if len(records) != len(layout["pieces"]):
         raise SynthesisError("Every piece needs one accepted attempt")
     parts, chosen = [], []
     for piece, (record, raw) in enumerate(records):
@@ -310,7 +316,7 @@ def verified_v2(directory, job, segment):
         raise JobIdentityError("Checkpoint format does not match this versioned job")
     layout = checked_layout(segment, marker.get("layout"))
     rows = marker.get("pieces")
-    if (not isinstance(rows, list) or len(rows) != len(layout)
+    if (not isinstance(rows, list) or len(rows) != len(layout["pieces"])
             or any(not isinstance(row, dict) or row.get("piece") != piece or type(row.get("attempt")) is not int
                    or not 0 <= row["attempt"] < MAX_ATTEMPT_FILES for piece, row in enumerate(rows))):
         raise SynthesisError("Completed audio checkpoint is corrupt")
