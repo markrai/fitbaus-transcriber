@@ -68,7 +68,7 @@ A layout level greater than 0 is a tighter re-layout of the same segment. One ex
   - everything else is prose, including verse;
   - a segment may contain both.
 
-  The rule detects the Clockmaker catalogue and the holdout index, which the earlier catalogue detector missed because of the index heading. On the three retained books (1,461 segments) it marks only the poetry-anthology contents pages as structured.
+  The rule detects the Clockmaker catalogue and the holdout index, which the earlier catalogue detector missed because of the index heading. On the three retained books (1,461 segments) it marks only 4 segments as structured: the anthology's title page and contents list. The short title-page lines join the contents run, which is acceptable because they get the same strict treatment.
 - **Layout.**
   - Structured regions are split into entries ending at locator lines, and grouped in threes.
   - Prose regions stay whole unless the estimate exceeds 60 s. They are then split with the fewest, most balanced cuts: at sentence boundaries first, then clause boundaries, then whitespace.
