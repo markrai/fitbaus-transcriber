@@ -687,7 +687,7 @@ def synthesis_active_seconds(book, now):
 def synthesis_metrics(book, now):
     sample = book.get("synthesis_sample")
     active = synthesis_active_seconds(book, now)
-    remaining = book["plan"]["segment_count"] - book["completed"] - len(book.get("review", ()))
+    remaining = book["plan"]["segment_count"] - book["completed"] - len(book.get("flagged", ()))
     output = {"eta_s": None, "synthesis_active_s": round(active, 1),
               "segments_per_minute": None, "audio_realtime_factor": None,
               "eta_state": "inactive"}
@@ -754,7 +754,7 @@ class NarratorWorkbench:
                   "book": book["assembled"], "delivery": book.get("delivery", "local"),
                   "mastering_progress": book.get("mastering_progress"),
                   "delivery_progress": book.get("delivery_progress"),
-                  "policy": book.get("policy"), "needs_review_segments": len(book.get("review", ())),
+                  "policy": book.get("policy"), "needs_review_segments": len(book.get("flagged", ())),
                   "review": book.get("review_passages")}
         return output
 
@@ -1042,7 +1042,7 @@ class NarratorWorkbench:
                     or book.get("job_id") not in (None, event["job_id"])
                     or book.get("adapter_sha256") not in (None, event["adapter_sha256"])
                     or event["completed_segments"] < book["completed"]
-                    or event["needs_review_segments"] < len(book["review"])
+                    or event["needs_review_segments"] < len(book["flagged"])
                     or event["audio_frames"] < book.get("audio_frames", 0)
                     or generated_before + event["generated_segments"] < book.get("generated", 0)):
                 raise SynthesisError("Live checkpoint progress changed identity or regressed")
@@ -1052,11 +1052,11 @@ class NarratorWorkbench:
                                                   event["adapter_sha256"], index)
         with self.lock:
             if index is not None:
-                if index in book["accepted"] or index in book["review"]:
+                if index in book["accepted"] or index in book["flagged"]:
                     raise SynthesisError("Live checkpoint progress repeated a passage")
-                (book["accepted"] if outcome == "accepted" else book["review"]).add(index)
+                (book["accepted"] if outcome == "accepted" else book["flagged"]).add(index)
             if (len(book["accepted"]) != event["completed_segments"]
-                    or len(book["review"]) != event["needs_review_segments"]):
+                    or len(book["flagged"]) != event["needs_review_segments"]):
                 raise SynthesisError("Live checkpoint progress disagrees with observed passages")
             new_segments = generated_before + event["generated_segments"] - book.get("generated", 0)
             if new_segments > 0:
@@ -1107,7 +1107,7 @@ class NarratorWorkbench:
                 with self.lock:
                     book["policy"] = policy
                     book["accepted"] = set(saved["accepted_segments"] or ()) if saved else set()
-                    book["review"] = set(saved["needs_review_segments"]) if saved else set()
+                    book["flagged"] = set(saved["needs_review_segments"]) if saved else set()
                     if saved:
                         book["job_id"] = saved["job_id"]
                         book["adapter_sha256"] = saved["adapter_sha256"]
@@ -1135,7 +1135,7 @@ class NarratorWorkbench:
                         book["state"] = "assembling"
                         finished = True
                         break
-                    elif policy and book["completed"] + len(book["review"]) == plan["segment_count"]:
+                    elif policy and book["completed"] + len(book["flagged"]) == plan["segment_count"]:
                         book["state"] = "needs_review"
                         finished = False
                         break
@@ -1172,12 +1172,12 @@ class NarratorWorkbench:
                                 or report["completed_segments"] < previous
                                 or (report["generated_segments"] < 1 and not stopped)
                                 or not set(report["accepted_segments"]) >= book["accepted"]
-                                or not set(report["needs_review_segments"]) >= book["review"]):
+                                or not set(report["needs_review_segments"]) >= book["flagged"]):
                             raise SynthesisError("Audiobook checkpoint progress did not advance or disagreed")
                         book["job_id"] = report["job_id"]
                         book["adapter_sha256"] = report["adapter_sha256"]
                         book["accepted"] = set(report["accepted_segments"])
-                        book["review"] = set(report["needs_review_segments"])
+                        book["flagged"] = set(report["needs_review_segments"])
                         book["completed"] = report["completed_segments"]
                         book["audio_frames"] = report["audio_frames"]
                         book["generated"] = generated_before + report["generated_segments"]
@@ -1209,7 +1209,7 @@ class NarratorWorkbench:
                             book.pop("synthesis_sample", None)
             if policy and not finished and book["state"] == "needs_review":
                 passages = narrator_routes.review_passages(Path(config["work_dir"]), plan, book["job_id"],
-                                                           book["adapter_sha256"], sorted(book["review"]),
+                                                           book["adapter_sha256"], sorted(book["flagged"]),
                                                            self.titles)
                 with self.lock:
                     book["review_passages"] = passages

@@ -99,6 +99,13 @@ class PolicyRouteTests(unittest.TestCase):
             self.assertEqual(gpu_worker.main(["narrator", "mlx-policy", "policy-run"]), 0)
             run.assert_called_once_with(["policy-run"])
 
+    def test_eta_counts_only_flagged_passages_not_the_section_review(self):
+        book = {"plan": {"segment_count": 10}, "completed": 4, "review": {"sections": [1], "reviewed": True},
+                "state": "running", "active_seconds": 40, "synthesis_sample": {"segments": 4, "frames": 96000,
+                                                                                "active_s": 40}}
+        self.assertEqual(narrator.synthesis_metrics(book, 0)["eta_s"], 60)
+        self.assertEqual(narrator.synthesis_metrics({**book, "flagged": {7}}, 0)["eta_s"], 50)
+
     def test_actionable_worker_failures(self):
         error = narrator.breeze_failure(b"Local verification unavailable; narration paused", 3)
         self.assertIn("verifier_python", str(error))
