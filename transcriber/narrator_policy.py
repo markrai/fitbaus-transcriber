@@ -19,7 +19,7 @@ COMPONENTS = {
     "verification": {"risk-v1"},
     "fallback": {"q8-then-review-v1", "review-only-v1"},
 }
-IMPLEMENTED = {"seeds": {"derived-v1"}}
+IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}}
 MAX_ATTEMPTS = 4
 SEED_STRIDE = 1000
 

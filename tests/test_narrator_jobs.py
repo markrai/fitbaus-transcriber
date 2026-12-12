@@ -114,7 +114,7 @@ class PolicyIdentityTests(unittest.TestCase):
     def test_components_must_be_implemented_before_use(self):
         policy = policies.registered("mlx-b8d4-pause-v1-r1")
         with self.assertRaisesRegex(SynthesisError, "decode:bounded-chunked-v1"):
-            policies.require_runnable(policy)
+            policies.require_runnable(policy, {})
         self.assertIs(policies.require_runnable(policy, EVERYTHING), policy)
         with self.assertRaises(SynthesisError):
             policies.registered("mlx-b8d4-pause-v1-r9")
