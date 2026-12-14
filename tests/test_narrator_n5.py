@@ -63,6 +63,13 @@ class FakeRenderer:
                      "peak_mlx_bytes": 1, "active_mlx_bytes": 1, "cache_mlx_bytes": 1, "swapout_delta_bytes": 0}
 
 
+def fixture_context(adapter="d" * 64, model="e" * 64):
+    from transcriber import narrator_provenance
+    implementation = narrator_provenance.implementation(
+        Path(__file__).resolve().parents[1], adapter, revision={"commit": None, "commit_state": "unavailable"})
+    return narrator_provenance.worker_context(implementation, model, {"engine": "fixture", "model": "fixture"})
+
+
 class FakeVerifier:
     def __init__(self, renderer, fail_after=None):
         self.renderer = renderer
@@ -131,7 +138,7 @@ class OrchestrationTests(unittest.TestCase):
         self.policy = policies.registered("mlx-b8d4-pause-v1-r1")
 
     def run_job(self, plan, renderer, fake=None, **kwargs):
-        options = {"max_new": 64}
+        options = {"max_new": 64, "context": fixture_context()}
         options.update(kwargs)
         return narrator_n5.run_policy_job(self.root, plan, "c" * 64, "d" * 64, self.policy, renderer,
                                           fake or FakeVerifier(renderer), **options)
