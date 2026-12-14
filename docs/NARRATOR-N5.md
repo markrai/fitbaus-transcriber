@@ -256,3 +256,20 @@ Measured on the retained plans, counting later pieces that start inside a senten
 | Independent book | v2 | 6 | 1 (a clause cut) |
 
 The planner module is bound in the runtime contract, so a planner change requires a new job.
+
+## Single-word edge review (policy `mlx-b8d4-pause-v1-r4`, experimental)
+
+Policy `mlx-b8d4-pause-v1-r3` accepts one missing word at a sentence-aligned opening or at a closing, because the rejection floor is two words. Policy `mlx-b8d4-pause-v1-r4` is `r3` plus `word_review_deletions: 1` in the edge checks:
+
+- A single missing leading or trailing word now raises a flag and gets the second reading.
+- If the second reading hears the word, the attempt is accepted.
+- If both readings lack it, the attempt goes to review as `edge-word-missing`. It is neither accepted nor regenerated.
+- Two or more words missing in both readings are still rejected (`edge-omission`) and regenerated.
+- Inside a sentence, `r3` rejected a single confirmed missing word. `r4` reviews it instead, so the rejection floor of two words applies everywhere.
+- Misrecognised words (substitutions) are not counted as missing. They keep `edge-uncertain`.
+
+`edge-word-missing` means the words are probably missing. `edge-uncertain` means they are probably misrecognised. Neither covers pronunciation, which needs a listener.
+
+`word_review_deletions` must stay below both rejection floors, so it can never reject. The r1 to r3 identities are unchanged.
+
+The Phase 4A research records hold the offline measurements. They include a fixture authored and frozen before the rule was run. The main cost is review volume on books with footnote markers and chapter numerals. The ASR does not read those, so a reviewer will see them flagged.

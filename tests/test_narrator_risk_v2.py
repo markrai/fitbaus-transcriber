@@ -1,3 +1,4 @@
+import copy
 import json
 from pathlib import Path
 import tempfile
@@ -114,6 +115,47 @@ class EdgeVerdictTests(unittest.TestCase):
     def test_risk_v2_requires_edge_context(self):
         with self.assertRaises(SynthesisError):
             verifier.verdict(self.policy, "prose", SOURCE, SOURCE, wav(5.0), {"audio_s": 5.0})
+
+
+class WordReviewTests(EdgeVerdictTests):
+    """Policy r4: a word missing in both readings below the rejection floor goes to review, not to
+    acceptance or regeneration; everything else keeps its r2/r3 disposition."""
+
+    def setUp(self):
+        super().setUp()
+        self.policy = policies.registered("mlx-b8d4-pause-v1-r4")
+
+    def test_single_missing_words_are_reviewed_not_accepted_or_regenerated(self):
+        for heard in ("keeper climbed the stair and trimmed the lamp before the storm arrived",
+                      "The keeper climbed the stair and trimmed the lamp before the storm"):
+            self.calls = 0
+            result = self.judge(heard, heard)
+            self.assertEqual((result["disposition"], result["reasons"], result["passed"], self.calls),
+                             ("review", ["edge-word-missing"], False, 1))
+
+    def test_single_words_the_second_reading_hears_are_accepted(self):
+        result = self.judge("keeper climbed the stair and trimmed the lamp before the storm arrived", SOURCE)
+        self.assertEqual((result["disposition"], self.calls), ("accept", 1))
+
+    def test_single_words_missing_inside_sentences_are_reviewed_instead_of_regenerated(self):
+        heard = "keeper climbed the stair and trimmed the lamp before the storm arrived"
+        result = self.judge(heard, heard, inside=True)
+        self.assertEqual((result["disposition"], result["reasons"]), ("review", ["edge-word-missing"]))
+        dropped = "climbed the stair and trimmed the lamp before the storm arrived"
+        self.assertEqual(self.judge(dropped, dropped, inside=True)["reasons"], ["edge-omission"])
+
+    def test_misrecognised_edges_stay_uncertain_not_missing(self):
+        garbled = "Tha keepa climbed the stair and trimmed the lamp before the storm arrived"
+        self.assertEqual(self.judge(garbled)["disposition"], "accept")
+        self.assertEqual(self.judge(garbled, garbled, inside=True)["reasons"], ["edge-uncertain"])
+
+    def test_policy_rejects_a_review_floor_that_could_reject(self):
+        policy = copy.deepcopy(self.policy)
+        policy["verification"]["edges"]["word_review_deletions"] = 2
+        with self.assertRaises(SynthesisError):
+            policies.checked_policy(policy)
+        self.assertNotIn("word_review_deletions",
+                         policies.registered("mlx-b8d4-pause-v1-r3")["verification"]["edges"])
 
 
 class EdgeRenderer(FakeRenderer):

@@ -561,7 +561,8 @@ const reviewReasons = {
     "duration-short": "too short, possibly cut off", "duration-long": "too long, possibly looping",
     "token-limit": "stopped at the generation limit", silence: "long silence", "over-cap": "longer than 60 s",
     unscorable: "could not be checked", "edge-omission": "first or last words missing (confirmed twice)",
-    "edge-uncertain": "first or last words unclear; listen before accepting"};
+    "edge-uncertain": "first or last words unclear; listen before accepting",
+    "edge-word-missing": "a first or last word seems missing (heard twice); listen before accepting"};
 
 let reviewSignature = "";
 let reviewOpen = null;

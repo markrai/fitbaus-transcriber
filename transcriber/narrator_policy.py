@@ -61,6 +61,7 @@ def candidate(name, precision_name, fallback):
 
 
 EDGE_KEYS = ("opening_deletions", "closing_deletions", "inside_opening_edits", "context_s", "pad_s")
+WORD_REVIEW_EDGE_KEYS = EDGE_KEYS + ("word_review_deletions",)
 VERIFICATION_KEYS = ("engine", "model", "prose", "structured", "max_run_words", "min_duration_ratio",
                      "max_duration_ratio", "max_silence_s")
 
@@ -84,6 +85,17 @@ def sentence_layout(policy):
     return policy
 
 
+def word_review(policy):
+    """Missing-word evidence below the rejection floor goes to human review: a single word missing at an
+    opening or closing in both readings is neither accepted nor regenerated. Two or more missing words in
+    both readings are still rejected and regenerated. Experimental."""
+    policy = copy.deepcopy(policy)
+    policy["revision"] = 4
+    policy["verification"] = {**policy["verification"],
+                              "edges": {**policy["verification"]["edges"], "word_review_deletions": 1}}
+    return policy
+
+
 REVIEW_ONLY = {"name": "review-only-v1"}
 REGISTRY = {
     "mlx-b8d4-pause-v1-r1": candidate("mlx-b8d4-pause-v1", "b8d4", {
@@ -93,6 +105,7 @@ REGISTRY = {
 }
 REGISTRY["mlx-b8d4-pause-v1-r2"] = boundary_aware(REGISTRY["mlx-b8d4-pause-v1-r1"])
 REGISTRY["mlx-b8d4-pause-v1-r3"] = sentence_layout(REGISTRY["mlx-b8d4-pause-v1-r2"])
+REGISTRY["mlx-b8d4-pause-v1-r4"] = word_review(REGISTRY["mlx-b8d4-pause-v1-r3"])
 
 
 def exact(value, keys, label):
@@ -174,9 +187,14 @@ def checked_policy(policy):
     verification = component(policy, "verification",
                              VERIFICATION_KEYS + (("edges",) if named == "risk-v2" else ()))
     if named == "risk-v2":
-        edges = exact(verification["edges"], EDGE_KEYS, "edge checks")
+        edges = verification["edges"]
+        if not isinstance(edges, dict) or set(edges) not in (set(EDGE_KEYS), set(WORD_REVIEW_EDGE_KEYS)):
+            raise SynthesisError("Invalid narrator policy edge checks")
         for key in ("opening_deletions", "closing_deletions", "inside_opening_edits"):
             positive_int(edges[key], "edge threshold", 16)
+        if "word_review_deletions" in edges:
+            positive_int(edges["word_review_deletions"], "edge review threshold",
+                         min(edges["opening_deletions"], edges["closing_deletions"]) - 1)
         finite(edges["context_s"], "corroboration context", 0, 30)
         finite(edges["pad_s"], "corroboration padding", 0.1, 5)
     if (verification["engine"] != "mlx-whisper" or not isinstance(verification["model"], str)
