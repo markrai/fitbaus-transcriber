@@ -31,38 +31,92 @@ class GpuOwnershipTests(unittest.TestCase):
         release(directory, owner)
         self.assertFalse(status(self.root)["reserved"])
 
-    def test_recover_releases_only_provably_stale_reservations(self):
+    def rewrite(self, directory, owner):
+        (directory / "owner.json").write_text(json.dumps(owner), encoding="utf-8")
+
+    @unittest.skipIf(gpu_ownership.fcntl is None, "recovery needs POSIX file locks")
+    def test_recover_releases_only_reservations_from_an_earlier_start_of_this_host(self):
         self.assertEqual(recover(self.root), {"recovered": False, "reserved": False})
-        directory, owner = acquire("narrator", self.root)
-        with self.assertRaisesRegex(GpuOwnershipError, "held by narrator"):
-            recover(self.root)
+        with patch.object(gpu_ownership, "boot_identity", return_value="boot-a"):
+            directory, owner = acquire("narrator", self.root)
+            self.assertEqual((owner["boot_id"], owner["host"]), ("boot-a", gpu_ownership.host_identity()))
+            with self.assertRaisesRegex(GpuOwnershipError, "held by narrator"):
+                recover(self.root)
         self.assertTrue(status(self.root)["reserved"])
-        written = (directory / "owner.json").stat().st_mtime
-        with patch.object(gpu_ownership, "boot_time", return_value=int(written) + 60):
+        with patch.object(gpu_ownership, "boot_identity", return_value="boot-b"):
             self.assertEqual(recover(self.root), {"recovered": True, "role": "narrator", "reason": "restarted"})
         self.assertFalse(status(self.root)["reserved"])
 
-    def test_recover_refuses_foreign_platforms_and_unreadable_owners(self):
-        directory, owner = acquire("heavy", self.root)
-        foreign = {**owner, "platform": "another-platform"}
-        (directory / "owner.json").write_text(json.dumps(foreign), encoding="utf-8")
-        with patch.object(gpu_ownership, "boot_time", return_value=2 ** 40):
-            with self.assertRaises(GpuOwnershipError):
+    @unittest.skipIf(gpu_ownership.fcntl is None, "recovery needs POSIX file locks")
+    def test_recover_ignores_clocks_entirely(self):
+        with patch.object(gpu_ownership, "boot_identity", return_value="boot-a"):
+            directory, owner = acquire("heavy", self.root)
+            os.utime(directory / "owner.json", (1, 1))  # written "before" any plausible boot time
+            with self.assertRaisesRegex(GpuOwnershipError, "nothing was recovered"):
+                recover(self.root)
+        self.assertTrue(directory.exists())
+
+    @unittest.skipIf(gpu_ownership.fcntl is None, "recovery needs POSIX file locks")
+    def test_recover_refuses_other_hosts_platforms_legacy_and_unknown_boots(self):
+        with patch.object(gpu_ownership, "boot_identity", return_value="boot-a"):
+            directory, owner = acquire("heavy", self.root)
+        legacy = {key: owner[key] for key in ("role", "supervisor_pid", "platform", "token")}
+        cases = [{**owner, "host": "another-host"}, {**owner, "platform": "another-platform"},
+                 {**owner, "boot_id": None}, legacy]
+        for value in cases:
+            with self.subTest(value=sorted(value.items())):
+                self.rewrite(directory, value)
+                self.assertTrue(status(self.root)["reserved"])
+                with patch.object(gpu_ownership, "boot_identity", return_value="boot-b"):
+                    with self.assertRaisesRegex(GpuOwnershipError, "nothing was recovered"):
+                        recover(self.root)
+                self.assertTrue(directory.exists())
+        self.rewrite(directory, owner)
+        with patch.object(gpu_ownership, "boot_identity", return_value=None):
+            with self.assertRaisesRegex(GpuOwnershipError, "cannot prove"):
                 recover(self.root)
         (directory / "owner.json").write_text("{", encoding="utf-8")
         with self.assertRaisesRegex(GpuOwnershipError, "unreadable"):
             recover(self.root)
+        for bad in ({**owner, "boot_id": 7}, {**owner, "host": ""}, {**owner, "boot_id": "x" * 65}):
+            self.rewrite(directory, bad)
+            self.assertIsNone(status(self.root)["owner"])
         self.assertTrue(directory.exists())
 
-    def test_recover_never_infers_staleness_from_processes(self):
+    @unittest.skipIf(gpu_ownership.fcntl is None, "recovery needs POSIX file locks")
+    def test_concurrent_recoveries_are_serialised(self):
+        with patch.object(gpu_ownership, "boot_identity", return_value="boot-a"):
+            directory, owner = acquire("heavy", self.root)
+        lock = os.open(self.root / "recovery.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, lock)
+        gpu_ownership.fcntl.flock(lock, gpu_ownership.fcntl.LOCK_EX)
+        with patch.object(gpu_ownership, "boot_identity", return_value="boot-b"):
+            with self.assertRaisesRegex(GpuOwnershipError, "in progress"):
+                recover(self.root)
+            self.assertTrue(directory.exists())
+            gpu_ownership.fcntl.flock(lock, gpu_ownership.fcntl.LOCK_UN)
+            self.assertTrue(recover(self.root)["recovered"])
+
+    def test_recover_never_infers_staleness_from_processes_or_unsupported_systems(self):
         directory, owner = acquire("heavy", self.root)
-        (directory / "owner.json").write_text(json.dumps({**owner, "supervisor_pid": 2 ** 22 + 1}), encoding="utf-8")
-        with patch.object(gpu_ownership, "boot_time", return_value=None), \
+        self.rewrite(directory, {**owner, "supervisor_pid": 2 ** 22 + 1})
+        with patch.object(gpu_ownership, "boot_identity", return_value=None), \
                 patch.object(gpu_ownership.os, "kill") as kill:
             with self.assertRaisesRegex(GpuOwnershipError, "nothing was recovered"):
                 recover(self.root)
             kill.assert_not_called()
+        with patch.object(gpu_ownership, "fcntl", None), patch.object(gpu_ownership, "boot_identity",
+                                                                       return_value="boot-b"):
+            with self.assertRaisesRegex(GpuOwnershipError, "cannot prove"):
+                recover(self.root)
         self.assertTrue(directory.exists())
+
+    def test_boot_identity_is_clock_free_and_validated(self):
+        value = gpu_ownership.boot_identity()
+        if sys.platform in ("darwin", "linux"):
+            self.assertRegex(value, r"^[0-9A-Za-z-]{1,64}$")
+        else:
+            self.assertIsNone(value)
 
     def test_ambiguous_owner_is_never_stolen(self):
         directory = self.root / "gpu-reservation"

@@ -5,13 +5,22 @@ import os
 from pathlib import Path
 import platform
 import secrets
+import socket
 import subprocess
 import sys
+
+try:
+    import fcntl
+except ImportError:  # Windows: recovery is unsupported there, so no recovery lock is needed
+    fcntl = None
 
 
 ROLES = frozenset(("heavy", "narrator"))
 RESERVATION = "gpu-reservation"
 OWNER = "owner.json"
+RECOVERY_LOCK = "recovery.lock"
+LEGACY_OWNER_KEYS = frozenset(("role", "supervisor_pid", "platform", "token"))
+OWNER_KEYS = LEGACY_OWNER_KEYS | {"boot_id", "host"}
 
 
 class GpuOwnershipError(RuntimeError):
@@ -71,10 +80,14 @@ def read_owner(directory):
         if len(raw) > 4096:
             return None
         value = json.loads(raw)
-        if (not isinstance(value, dict) or set(value) != {"role", "supervisor_pid", "platform", "token"}
+        if (not isinstance(value, dict) or set(value) not in (LEGACY_OWNER_KEYS, OWNER_KEYS)
                 or value["role"] not in ROLES or type(value["supervisor_pid"]) is not int
                 or value["supervisor_pid"] <= 0 or not isinstance(value["platform"], str)
                 or not isinstance(value["token"], str) or len(value["token"]) != 64):
+            return None
+        if set(value) == OWNER_KEYS and not (
+                (value["boot_id"] is None or (isinstance(value["boot_id"], str) and 0 < len(value["boot_id"]) <= 64))
+                and isinstance(value["host"], str) and 0 < len(value["host"]) <= 255):
             return None
         return value
     except (OSError, ValueError, TypeError, RecursionError):
@@ -110,8 +123,8 @@ def acquire(role, root=None):
                                 "run: python -m transcriber.gpu_ownership recover") from None
     except OSError:
         raise GpuOwnershipError("Cannot acquire shared GPU reservation") from None
-    owner = {"role": role, "supervisor_pid": os.getpid(),
-             "platform": current_platform(), "token": secrets.token_hex(32)}
+    owner = {"role": role, "supervisor_pid": os.getpid(), "platform": current_platform(),
+             "token": secrets.token_hex(32), "boot_id": boot_identity(), "host": host_identity()}
     try:
         with (directory / OWNER).open("x", encoding="utf-8") as stream:
             json.dump(owner, stream, sort_keys=True)
@@ -163,33 +176,39 @@ def current_platform():
     return "wsl" if is_wsl() else sys.platform
 
 
-def boot_time():
+def boot_identity():
+    """An identifier of the current system start that does not depend on any clock: macOS
+    kern.bootsessionuuid, or the Linux (and WSL virtual machine) kernel boot_id. None elsewhere, including
+    native Windows, where recovery is therefore never possible."""
     try:
         if sys.platform == "darwin":
-            text = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True,
-                                  timeout=5, check=True).stdout
-            return int(text.split("sec =", 1)[1].split(",", 1)[0])
-        if sys.platform == "linux":
-            with open("/proc/stat", encoding="ascii") as stream:
-                for line in stream:
-                    if line.startswith("btime "):
-                        return int(line.split()[1])
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            value = subprocess.run(["sysctl", "-n", "kern.bootsessionuuid"], capture_output=True, text=True,
+                                   timeout=5, check=True).stdout.strip()
+        elif sys.platform == "linux":
+            with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as stream:
+                value = stream.read(128).strip()
+        else:
+            return None
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    return None
+    return value if 0 < len(value) <= 64 and all(c.isalnum() or c == "-" for c in value) else None
 
 
-def stale_reason(directory, owner):
-    if owner["platform"] != current_platform():
+def host_identity():
+    value = socket.gethostname().strip().lower()
+    return value[:255] or "unknown-host"
+
+
+def stale_reason(owner):
+    """A reservation is provably stale only when it records the start of this same host and platform, and
+    that start has since ended. Timestamps and process IDs are never used: clocks can be stepped (WSL steps
+    its clock after host sleep) and PID spaces differ between Windows and WSL."""
+    if set(owner) != OWNER_KEYS or owner["platform"] != current_platform() or owner["host"] != host_identity():
         return None
-    try:
-        written = (directory / OWNER).stat().st_mtime
-    except OSError:
+    current = boot_identity()
+    if owner["boot_id"] is None or current is None or owner["boot_id"] == current:
         return None
-    booted = boot_time()
-    if booted is not None and written < booted:
-        return "restarted"
-    return None
+    return "restarted"
 
 
 def recover(root=None):
@@ -197,15 +216,35 @@ def recover(root=None):
     directory = root / RESERVATION
     if not directory.exists() and not directory.is_symlink():
         return {"recovered": False, "reserved": False}
+    if root.is_symlink():
+        raise GpuOwnershipError("GPU reservation root must not be a symlink")
     owner = read_owner(directory) if directory.is_dir() and not directory.is_symlink() else None
     if owner is None:
         raise GpuOwnershipError("GPU reservation metadata is unreadable; manual inspection required")
-    reason = stale_reason(directory, owner)
-    if reason is None:
-        raise GpuOwnershipError(f"The GPU reservation held by {owner['role']} was made since this system last "
-                                "started, so it may still be in use; nothing was recovered. Follow the manual "
-                                "inspection steps in docs/NARRATOR.md")
-    release(directory, owner)
+    if fcntl is None or boot_identity() is None:
+        raise GpuOwnershipError("This system cannot prove that the GPU reservation predates its last start; "
+                                "nothing was recovered. Follow the manual inspection steps in docs/NARRATOR.md")
+    try:
+        lock = os.open(root / RECOVERY_LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError:
+        raise GpuOwnershipError("Cannot open the GPU recovery lock; nothing was recovered") from None
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise GpuOwnershipError("Another GPU reservation recovery is in progress; nothing was recovered") from None
+        except OSError:
+            raise GpuOwnershipError("Cannot lock GPU reservation recovery; nothing was recovered") from None
+        if read_owner(directory) != owner:
+            raise GpuOwnershipError("GPU reservation changed during recovery; nothing was recovered")
+        reason = stale_reason(owner)
+        if reason is None:
+            raise GpuOwnershipError(f"The GPU reservation held by {owner['role']} cannot be shown to predate this "
+                                    "system's last start, so it may still be in use; nothing was recovered. Follow "
+                                    "the manual inspection steps in docs/NARRATOR.md")
+        release(directory, owner)
+    finally:
+        os.close(lock)
     return {"recovered": True, "role": owner["role"], "reason": reason}
 
 

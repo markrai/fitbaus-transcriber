@@ -143,7 +143,18 @@ python -m transcriber.gpu_ownership status
 
 A killed parent/supervisor or ambiguous reservation remains locked. Never infer staleness from a PID alone (Windows and WSL PID spaces differ). Inspect both environments and GPU activity, ensure the old supervisor and all inference processes have exited, then manually remove only the reported gpu-reservation directory after verifying its contents. No automatic stale-lock stealing.
 
-One case is provable: a reservation written before the current system start cannot belong to a running process. `python -m transcriber.gpu_ownership recover` releases a reservation only when it was written by the same platform (macOS, native Linux, WSL or Windows) before the current boot. Otherwise it changes nothing and refers to the manual steps above. It never infers staleness from a process ID, and it is never automatic.
+One case is provable: a reservation made during an earlier start of this system cannot belong to a running process. Each reservation records the platform, the host name and a boot identifier that no clock affects: macOS `kern.bootsessionuuid`, or the Linux kernel `boot_id`, which under WSL identifies the WSL virtual machine's start.
+
+`python -m transcriber.gpu_ownership recover` releases a reservation only when all three hold:
+- it records the same platform and host as the system running the command;
+- it records a boot identifier;
+- that identifier differs from the current one.
+
+Recoveries are serialised by a lock. Timestamps are not used, because clocks can be stepped (WSL steps its clock after the host sleeps), and neither are process IDs. Recovery is never automatic.
+
+In every other case the command changes nothing and refers to the manual steps above. That includes:
+- reservations written before boot identifiers were recorded;
+- native Windows, which has no boot identifier here.
 
 The repository tests exercise spawned fake-worker reuse, contention, normal exit, failure and a blocked-request timeout. Actual Windows/WSL atomicity, real Whisper exit and VRAM reclamation, B1 CUDA execution and voice continuity still need physical qualification on Titan. A completed fake-worker test is not physical GPU evidence.
 
