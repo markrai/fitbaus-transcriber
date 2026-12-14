@@ -14,7 +14,7 @@ from .narrator_qualification import MAX_JSON_BYTES, QualificationError, canonica
 from .narrator_reference import (
     MAX_PROFILE_BYTES, MAX_TEXT_BYTES, MAX_WAV_BYTES, NarratorError, bounded_read, verify_reference,
 )
-from .narrator_synthesis import MAX_REVIEW_BYTES, SynthesisError, atomic_bytes, verify_plan
+from .narrator_synthesis import MAX_REVIEW_BYTES, PLANNERS, SynthesisError, atomic_bytes, verify_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -186,7 +186,7 @@ def policy_run(args):
     source = read_json(args.source, MAX_JSON_BYTES)
     review = read_json(args.review, MAX_REVIEW_BYTES)
     plan = read_json(args.plan, MAX_JSON_BYTES)
-    verify_plan(source, review, plan)
+    verify_plan(source, review, plan, PLANNERS)
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     swap_before = narrator_mlx_runtime.swap_counters()
