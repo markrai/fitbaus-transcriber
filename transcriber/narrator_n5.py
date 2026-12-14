@@ -8,7 +8,7 @@ import traceback
 
 from . import narrator_jobs as jobs
 from . import narrator_mlx, narrator_mlx_runtime, narrator_policy as policies, narrator_presentation, narrator_verifier
-from . import narrator_edges, narrator_provenance
+from . import narrator_contract, narrator_edges, narrator_provenance
 from .narrator_breeze import model_identity
 from .narrator_qualification import MAX_JSON_BYTES, QualificationError, canonical, is_digest, read_json, sha
 from .narrator_reference import (
@@ -159,11 +159,12 @@ def stop_path():
 
 
 def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, verifier, *, max_new, context,
-                   expected_job=None, progress=None, stop=None):
+                   expected_job=None, progress=None, stop=None, contract=None):
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
     with tempfile.TemporaryDirectory(prefix="fitbaus-n5-verify-") as scratch, \
-            jobs.open_policy_job(root, plan, profile_sha256, adapter_id, policy, expected_job) as (directory, job):
+            jobs.open_policy_job(root, plan, profile_sha256, adapter_id, policy, expected_job,
+                                 contract) as (directory, job):
         if context is None or context["implementation"]["adapter_sha256"] != adapter_id:
             raise SynthesisError("Attempt provenance does not belong to this worker")
         run = PolicyRun(policy, renderer, verifier, scratch, plan, context)
@@ -212,6 +213,16 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
                 "peak_mlx_bytes": run.peak_mlx_bytes, "research_only": True, "synthesis_qualified": False}
 
 
+def job_identity(root, plan, model_sha256, verifier_identity):
+    """New jobs are sealed under an explicit synthesis runtime contract. A plan whose saved job predates
+    contracts (fitbaus.narrator-job/v2) keeps its whole-file adapter identity, exactly as before."""
+    saved = jobs.plan_jobs(root, plan["plan_sha256"])
+    if saved and saved[0]["schema"] == jobs.JOB_SCHEMA_V2:
+        return None, narrator_mlx_runtime.adapter_identity(model_sha256, verifier_identity)
+    contract = narrator_contract.contract(model_sha256, verifier_identity)
+    return contract, narrator_contract.identity(contract)
+
+
 def policy_run(args):
     started = time.perf_counter()
     narrator_mlx.require_platform()
@@ -241,7 +252,7 @@ def policy_run(args):
             raise SynthesisError("B1 reference verification failed") from None
         verifier = narrator_verifier.VerifierClient(args.verifier_python, policy["verification"]["model"], ROOT)
         try:
-            adapter_id = narrator_mlx_runtime.adapter_identity(args.model_sha256, verifier.identity)
+            contract, adapter_id = job_identity(args.work_dir, plan, args.model_sha256, verifier.identity)
             renderer = narrator_mlx_runtime.PolicyRenderer(model, audio, text.read_text(encoding="utf-8").strip(),
                                                            policy)
             context = narrator_provenance.worker_context(
@@ -249,7 +260,7 @@ def policy_run(args):
             result = run_policy_job(args.work_dir, plan, sha(canonical(bound)), adapter_id, policy, renderer,
                                     verifier, max_new=args.max_new, context=context,
                                     expected_job=os.environ.get("FITBAUS_NARRATOR_EXPECTED_JOB"),
-                                    progress=progress_printer(), stop=stop_path())
+                                    progress=progress_printer(), stop=stop_path(), contract=contract)
         finally:
             verifier.close()
     swap_after = narrator_mlx_runtime.swap_counters()

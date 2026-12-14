@@ -15,7 +15,7 @@ from transcriber.narrator_synthesis import (
     checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal, sha,
 )
 from transcriber.narrator_jobs import (
-    JOB_SCHEMA_V2, JobIdentityError, job_route, job_state, sealed_job, verified_segment,
+    VERSIONED_JOB_SCHEMAS, JobIdentityError, job_route, job_state, sealed_job, verified_segment,
 )
 from .audiobook import (
     BITRATE, MASTERED_BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
@@ -412,7 +412,7 @@ def verified_audio(root, plan, result, index):
             or job.get("research_only") is not True
             or seal({k: v for k, v in job.items() if k != "job_id"}, "job_id") != job):
         raise SynthesisError("Preview job metadata changed")
-    if job.get("schema") == JOB_SCHEMA_V2:
+    if job.get("schema") in VERSIONED_JOB_SCHEMAS:
         try:
             found = verified_segment(directory, sealed_job(job, job_id), plan["segments"][index])
         except SynthesisError:
