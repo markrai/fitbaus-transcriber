@@ -45,6 +45,8 @@ VERIFICATION = {
     "narrator_verifier.py": ("PROTOCOL", "SILENCE_DBFS", "WINDOW_S", "MAX_LEADING_SILENCE_S", "edit_runs",
                              "silences", "pcm", "edge_verdict", "verdict", "serve"),
     "narrator_edges.py": WHOLE,
+    # risk-v2 judges unrecorded piece starts with planner v2's sentence detector.
+    "narrator_planner.py": WHOLE,
     "narrator_lab_text.py": WHOLE,
     "narrator_fidelity.py": ("normalized_words", "align_words"),
 }

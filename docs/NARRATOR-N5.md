@@ -165,7 +165,7 @@ So an edit that cannot change a sample still strands the job, and so does a pack
 | Part | Bound content |
 |---|---|
 | synthesis | `narrator_mlx.py`, `narrator_mlx_quantize.py` and `narrator_presentation.py`, each as a whole; in `narrator_mlx_runtime.py`: the renderer, the decode binding and the qualified decode pin; in `narrator_policy.py`: precision, generation, seed and route derivation; in `narrator_segmentation.py`: `join_wavs`; in `narrator_n5.py`: `PolicyRun`; plus the model and the synthesis packages |
-| verification | the verdict, edge, silence and equivalence code, the verifier service, and the verifier's identity (model hash, packages, options) |
+| verification | the verdict, edge, silence and equivalence code, planner v2's sentence detector (used by the edge checks), the verifier service, and the verifier's identity (model hash, packages, options) |
 | runtime | Python major.minor, operating system and major release, machine |
 
 **How code is bound.** Bound code is hashed as its normalised syntax tree. Comments, docstrings, formatting and line endings do not count. A bound symbol that disappears fails closed.
@@ -225,6 +225,7 @@ Provenance is cross-checked against its own record, job and source text on every
 
 **What raises a flag.**
 - **Opening:** two or more missing leading words. When the piece starts inside a sentence, any leading edit is enough.
+  Whether a piece starts inside a sentence is taken from the planner v2 boundary recorded in the plan. Planner v1 plans and sub-segment pieces record nothing, so the planner v2 sentence detector judges it from the surrounding source text. An abbreviation, initial or date before the piece ("(d. 390", "J. Smith") is therefore not mistaken for a sentence end.
 - **Closing:** two or more missing trailing words.
 
 **What happens after a flag.** A flag never rejects on its own. The piece is transcribed again with the preceding accepted audio (or silence) before it and silence after it. There are three outcomes:
