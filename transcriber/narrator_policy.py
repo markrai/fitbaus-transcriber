@@ -16,12 +16,12 @@ COMPONENTS = {
     "classification": {"structured-blocks-v1"},
     "seeds": {"derived-v1"},
     "decode": {"bounded-chunked-v1"},
-    "verification": {"risk-v1"},
+    "verification": {"risk-v1", "risk-v2"},
     "fallback": {"q8-then-review-v1", "review-only-v1"},
 }
 IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, "presentation": {"pause-v1"},
                "segmentation": {"sentence-cap-v1"}, "classification": {"structured-blocks-v1"},
-               "verification": {"risk-v1"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
+               "verification": {"risk-v1", "risk-v2"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
 MAX_ATTEMPTS = 4
 SEED_STRIDE = 1000
 
@@ -60,6 +60,21 @@ def candidate(name, precision_name, fallback):
     }
 
 
+EDGE_KEYS = ("opening_deletions", "closing_deletions", "inside_opening_edits", "context_s", "pad_s")
+VERIFICATION_KEYS = ("engine", "model", "prose", "structured", "max_run_words", "min_duration_ratio",
+                     "max_duration_ratio", "max_silence_s")
+
+
+def boundary_aware(policy):
+    """risk-v2: risk-v1 plus opening and closing word checks with contextual corroboration. Experimental."""
+    policy = copy.deepcopy(policy)
+    policy["revision"] = 2
+    policy["verification"] = {**policy["verification"], "name": "risk-v2",
+                              "edges": {"opening_deletions": 2, "closing_deletions": 2, "inside_opening_edits": 1,
+                                        "context_s": 6.0, "pad_s": 1.0}}
+    return policy
+
+
 REVIEW_ONLY = {"name": "review-only-v1"}
 REGISTRY = {
     "mlx-b8d4-pause-v1-r1": candidate("mlx-b8d4-pause-v1", "b8d4", {
@@ -67,6 +82,7 @@ REGISTRY = {
     "mlx-q8-pause-v1-r1": candidate("mlx-q8-pause-v1", "q8", REVIEW_ONLY),
     "mlx-bf16-pause-v1-r1": candidate("mlx-bf16-pause-v1", "bf16", REVIEW_ONLY),
 }
+REGISTRY["mlx-b8d4-pause-v1-r2"] = boundary_aware(REGISTRY["mlx-b8d4-pause-v1-r1"])
 
 
 def exact(value, keys, label):
@@ -144,9 +160,15 @@ def checked_policy(policy):
     if runtime["compile"] is not False:
         raise SynthesisError("Compiled generation is not qualified")
     positive_int(runtime["mlx_cache_limit_bytes"], "cache limit", 8 << 30)
-    verification = component(policy, "verification", ("engine", "model", "prose", "structured",
-                                                       "max_run_words", "min_duration_ratio",
-                                                       "max_duration_ratio", "max_silence_s"))
+    named = policy["verification"].get("name") if isinstance(policy["verification"], dict) else None
+    verification = component(policy, "verification",
+                             VERIFICATION_KEYS + (("edges",) if named == "risk-v2" else ()))
+    if named == "risk-v2":
+        edges = exact(verification["edges"], EDGE_KEYS, "edge checks")
+        for key in ("opening_deletions", "closing_deletions", "inside_opening_edits"):
+            positive_int(edges[key], "edge threshold", 16)
+        finite(edges["context_s"], "corroboration context", 0, 30)
+        finite(edges["pad_s"], "corroboration padding", 0.1, 5)
     if (verification["engine"] != "mlx-whisper" or not isinstance(verification["model"], str)
             or not verification["model"] or verification["prose"] != "structural"
             or verification["structured"] != "strict"):

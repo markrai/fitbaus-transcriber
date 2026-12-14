@@ -8,7 +8,7 @@ import traceback
 
 from . import narrator_jobs as jobs
 from . import narrator_mlx, narrator_mlx_runtime, narrator_policy as policies, narrator_presentation, narrator_verifier
-from . import narrator_provenance
+from . import narrator_edges, narrator_provenance
 from .narrator_breeze import model_identity
 from .narrator_qualification import MAX_JSON_BYTES, QualificationError, canonical, is_digest, read_json, sha
 from .narrator_reference import (
@@ -37,7 +37,39 @@ class PolicyRun:
         self.peak_mlx_bytes = 0
         self.reasons = {}
 
-    def attempt(self, directory, job, segment, layout, piece, route):
+    def preceding(self, directory, job, segment, layout, piece, chosen):
+        """Text before the piece in its section and the latest accepted audio before it, if any."""
+        span = layout["pieces"][piece]
+        if piece:
+            before = layout["pieces"][piece - 1]
+            return (segment["text"][:span["start"]], segment["text"][before["start"]:before["end"]],
+                    chosen[piece - 1][1] if len(chosen) >= piece else None, "previous-piece")
+        index = segment["index"]
+        if index == 0 or self.plan["segments"][index - 1]["section_index"] != segment["section_index"]:
+            return None, "", None, "silence"
+        previous = self.plan["segments"][index - 1]
+        found = jobs.verified_segment(directory, job, previous)
+        return previous["text"], previous["text"], found[0] if found else None, "previous-segment"
+
+    def edge_context(self, directory, job, segment, layout, piece, chosen, raw):
+        if self.policy["verification"]["name"] != "risk-v2":
+            return None
+        before, context_text, context_audio, kind = self.preceding(directory, job, segment, layout, piece, chosen)
+        boundary = segment.get("start_boundary") if piece == 0 else None
+        if piece == 0 and boundary is None and before is None:
+            boundary = "section"
+        limits = self.policy["verification"]["edges"]
+
+        def corroborate():
+            probe = self.scratch / "corroborate.wav"
+            atomic_bytes(probe, narrator_edges.corroboration_probe(raw, context_audio, limits["context_s"],
+                                                                   limits["pad_s"]))
+            return {"transcript": self.verifier.transcribe(probe),
+                    "context": kind if context_audio is not None else "silence"}
+        return {"inside": narrator_edges.opens_inside_sentence(before, boundary),
+                "context_text": context_text if context_audio is not None else "", "corroborate": corroborate}
+
+    def attempt(self, directory, job, segment, layout, piece, route, chosen=()):
         span = layout["pieces"][piece]
         source = segment["text"][span["start"]:span["end"]]
         spoken, _ = narrator_presentation.present(source)
@@ -45,7 +77,8 @@ class PolicyRun:
         probe = self.scratch / "verify.wav"
         atomic_bytes(probe, raw)
         transcript = self.verifier.transcribe(probe)
-        verdict = narrator_verifier.verdict(self.policy, span["content_class"], source, transcript, raw, render)
+        verdict = narrator_verifier.verdict(self.policy, span["content_class"], source, transcript, raw, render,
+                                            self.edge_context(directory, job, segment, layout, piece, chosen, raw))
         provenance = narrator_provenance.attempt(self.context, job, self.plan, self.policy, segment, layout, piece,
                                                  route, raw, verdict)
         record = jobs.attempt_record(job, segment, layout, piece, route, raw, render, verdict, provenance)
@@ -68,7 +101,12 @@ class PolicyRun:
             for piece, span in enumerate(layout["pieces"]):
                 history = jobs.piece_attempts(directory, job, segment, layout, piece, jobs.MAX_ATTEMPT_FILES)
                 passed = next((row for row in history if row[0]["outcome"] == "passed"), None)
+                size = policies.round_size(self.policy, span["content_class"])
                 while passed is None:
+                    if (history and history[-1][0]["verification"].get("disposition") == "review"
+                            and history[-1][0]["attempt"] // size >= rounds):
+                        exhausted.append(piece)
+                        break
                     if (level < narrator_presentation.MAX_LEVEL and history
                             and "over-cap" in history[-1][0]["verification"]["reasons"]):
                         relayout = True
@@ -77,7 +115,7 @@ class PolicyRun:
                     if route is None:
                         exhausted.append(piece)
                         break
-                    history.append(self.attempt(directory, job, segment, layout, piece, route))
+                    history.append(self.attempt(directory, job, segment, layout, piece, route, chosen))
                     if history[-1][0]["outcome"] == "passed":
                         passed = history[-1]
                 if relayout:
