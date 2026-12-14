@@ -66,7 +66,9 @@ class PolicyRun:
                                                                    limits["pad_s"]))
             return {"transcript": self.verifier.transcribe(probe),
                     "context": kind if context_audio is not None else "silence"}
-        return {"inside": narrator_edges.opens_inside_sentence(before, boundary),
+        span = layout["pieces"][piece]
+        return {"inside": narrator_edges.opens_inside_sentence(before, boundary,
+                                                               segment["text"][span["start"]:span["end"]]),
                 "context_text": context_text if context_audio is not None else "", "corroborate": corroborate}
 
     def attempt(self, directory, job, segment, layout, piece, route, chosen=()):
