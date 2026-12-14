@@ -34,13 +34,22 @@ class EdgeMeasureTests(unittest.TestCase):
                                        "arrived.", context)
         self.assertEqual(counts["opening_deletions"], 2)
 
-    def test_inside_sentence_starts_use_recorded_planner_boundaries_or_the_preceding_text(self):
-        self.assertTrue(edges.opens_inside_sentence(None, "clause"))
-        self.assertFalse(edges.opens_inside_sentence("anything", "sentence"))
-        self.assertTrue(edges.opens_inside_sentence("they would have sought a path to the ", None))
-        self.assertFalse(edges.opens_inside_sentence("It ended there. ", None))
-        self.assertFalse(edges.opens_inside_sentence("A heading\n\n", None))
-        self.assertFalse(edges.opens_inside_sentence(None, None))
+    def test_inside_sentence_starts_use_recorded_planner_boundaries_or_the_sentence_detector(self):
+        inside = edges.opens_inside_sentence
+        self.assertTrue(inside(None, "clause"))
+        self.assertFalse(inside("anything", "sentence"))
+        self.assertTrue(inside("they would have sought a path to the ", None, "master of the house."))
+        self.assertFalse(inside("It ended there. ", None, "Morning came."))
+        self.assertFalse(inside("A heading\n\n", None, "the body of the chapter"))
+        self.assertFalse(inside(None, None, "Morning came."))
+        # Abbreviations, dates and initials before the unit do not end a sentence (planner v2 detector).
+        self.assertTrue(inside("He died at Rome (d. ", None, "390) after a long illness."))
+        self.assertTrue(inside("He was born in Jan. ", None, "Smith's house by the river."))
+        self.assertTrue(inside("The letter was signed by J. ", None, "Smith of Bristol."))
+        self.assertTrue(inside("It ended there. ", None, "and then it began again."))
+        self.assertFalse(inside("It cost 3.5 million in 300 B.C. ", None, "The war ended."))
+        self.assertFalse(inside("“Stop!” ", None, "He ran."))
+        self.assertFalse(inside("trailing text ", None, ""))
 
     def test_corroboration_probe_pads_and_prefixes_context(self):
         piece, context = wav(1.0), wav(10.0)

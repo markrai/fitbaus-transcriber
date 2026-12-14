@@ -9,15 +9,15 @@ pronunciation disagreements are not mistaken for missing content.
 All functions are pure. Thresholds come from the policy.
 """
 import io
-import re
 import wave
 
 from .narrator_fidelity import align_words
 from .narrator_lab_text import equivalence_words
+from .narrator_planner import sentence_starts
 from .narrator_synthesis import SynthesisError
 
 
-TERMINAL_END = re.compile(r"(?:[.!?…][\"'”’)\]»]*\s+|\n[ \t]*\n\s*)$")
+JUDGE_WINDOW = 200
 SAMPLE_RATE = 24000
 MAX_CONTEXT_WORDS = 400
 
@@ -54,14 +54,21 @@ def measure(expected, transcript, context=""):
     return edge_counts(changes, len(prefix), len(prefix) + len(reference))
 
 
-def opens_inside_sentence(previous_text, start_boundary=None):
+def opens_inside_sentence(previous_text, start_boundary=None, text=""):
     """Whether a unit starts inside a sentence: recorded by planner v2, otherwise judged from the
-    preceding text of the same section (planner v1 plans record nothing)."""
+    preceding text of the same section and the unit's own text (planner v1 plans and sub-segment pieces
+    record nothing). The judgement uses planner v2's sentence detector, so an abbreviation, initial or
+    date such as "(d. 390" before the unit is not mistaken for the end of a sentence."""
     if start_boundary is not None:
         return start_boundary in ("line", "clause", "word")
     if previous_text is None:
         return False
-    return not TERMINAL_END.search(previous_text[-80:])
+    tail = previous_text[-JUDGE_WINDOW:]
+    head = text[:JUDGE_WINDOW]
+    start = len(tail) + len(head) - len(head.lstrip())
+    if not head.strip():
+        return False
+    return start not in sentence_starts(tail + head)
 
 
 def flags(counts, rules, inside):
