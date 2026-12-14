@@ -34,6 +34,8 @@ SYNTHESIS = {
     "narrator_mlx.py": WHOLE,
     "narrator_mlx_quantize.py": WHOLE,
     "narrator_presentation.py": WHOLE,
+    # sentence-cap-v2 piece layout uses planner v2's sentence detector.
+    "narrator_planner.py": WHOLE,
     "narrator_mlx_runtime.py": ("QUALIFIED_CHUNKED_DECODE", "FIXED_OPTIONS", "decoder_of", "bound_decode",
                                 "PolicyRenderer"),
     "narrator_policy.py": ("PRECISIONS", "SEED_STRIDE", "MAX_REGENERATION_ROUNDS", "precision", "generation",

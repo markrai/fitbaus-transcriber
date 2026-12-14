@@ -12,7 +12,7 @@ PRECISIONS = {"bf16": None, "q8": (8, 8), "b8d4": (8, 4)}
 GENERATION_KEYS = {"temperature", "top_k", "top_p", "repetition_penalty", "max_tokens", "cfg_scale"}
 COMPONENTS = {
     "presentation": {"pause-v1"},
-    "segmentation": {"sentence-cap-v1"},
+    "segmentation": {"sentence-cap-v1", "sentence-cap-v2"},
     "classification": {"structured-blocks-v1"},
     "seeds": {"derived-v1"},
     "decode": {"bounded-chunked-v1"},
@@ -20,7 +20,7 @@ COMPONENTS = {
     "fallback": {"q8-then-review-v1", "review-only-v1"},
 }
 IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, "presentation": {"pause-v1"},
-               "segmentation": {"sentence-cap-v1"}, "classification": {"structured-blocks-v1"},
+               "segmentation": {"sentence-cap-v1", "sentence-cap-v2"}, "classification": {"structured-blocks-v1"},
                "verification": {"risk-v1", "risk-v2"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
 MAX_ATTEMPTS = 4
 SEED_STRIDE = 1000
@@ -75,6 +75,15 @@ def boundary_aware(policy):
     return policy
 
 
+def sentence_layout(policy):
+    """sentence-cap-v2: split over-long segments into pieces at sentence boundaries found by planner v2's
+    detector, so an abbreviation, initial or date is never taken for a sentence end. Experimental."""
+    policy = copy.deepcopy(policy)
+    policy["revision"] = 3
+    policy["segmentation"] = {**policy["segmentation"], "name": "sentence-cap-v2"}
+    return policy
+
+
 REVIEW_ONLY = {"name": "review-only-v1"}
 REGISTRY = {
     "mlx-b8d4-pause-v1-r1": candidate("mlx-b8d4-pause-v1", "b8d4", {
@@ -83,6 +92,7 @@ REGISTRY = {
     "mlx-bf16-pause-v1-r1": candidate("mlx-bf16-pause-v1", "bf16", REVIEW_ONLY),
 }
 REGISTRY["mlx-b8d4-pause-v1-r2"] = boundary_aware(REGISTRY["mlx-b8d4-pause-v1-r1"])
+REGISTRY["mlx-b8d4-pause-v1-r3"] = sentence_layout(REGISTRY["mlx-b8d4-pause-v1-r2"])
 
 
 def exact(value, keys, label):
