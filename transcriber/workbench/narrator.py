@@ -297,7 +297,9 @@ def breeze_failure(tail, returncode):
     if b"Saved narration job identity changed; resume refused" in tail:
         return NarratorUIError("Saved narration job identity changed; restore the original model, reference and runtime to resume.", 409)
     if b"GPU is reserved by" in tail or b"Narration job is already owned by another runner" in tail:
-        return NarratorUIError("GPU or narration job is reserved by another workload. Wait for it to finish.", 409)
+        return NarratorUIError("GPU or narration job is reserved by another workload. Wait for it to finish. If the "
+                               "reservation was left behind by a restart, release it with "
+                               "python -m transcriber.gpu_ownership recover.", 409)
     causes = (
         ((b"Breeze reached a generation limit; segment not committed",
           b"Breeze generation ended at an unsupported token limit",

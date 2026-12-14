@@ -106,11 +106,12 @@ def acquire(role, root=None):
         owner = existing.get("owner")
         workload = owner["role"] if owner else "unknown workload"
         raise GpuOwnershipError(f"FitBaus GPU is reserved by {workload}; close it before continuing. "
-                                "If stale, inspect GPU status and recover manually.") from None
+                                "If it was left behind by a restart, "
+                                "run: python -m transcriber.gpu_ownership recover") from None
     except OSError:
         raise GpuOwnershipError("Cannot acquire shared GPU reservation") from None
     owner = {"role": role, "supervisor_pid": os.getpid(),
-             "platform": "wsl" if is_wsl() else sys.platform, "token": secrets.token_hex(32)}
+             "platform": current_platform(), "token": secrets.token_hex(32)}
     try:
         with (directory / OWNER).open("x", encoding="utf-8") as stream:
             json.dump(owner, stream, sort_keys=True)
@@ -158,6 +159,56 @@ def supervise(role, command, *, root=None):
             release(directory, owner)
 
 
+def current_platform():
+    return "wsl" if is_wsl() else sys.platform
+
+
+def boot_time():
+    try:
+        if sys.platform == "darwin":
+            text = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True,
+                                  timeout=5, check=True).stdout
+            return int(text.split("sec =", 1)[1].split(",", 1)[0])
+        if sys.platform == "linux":
+            with open("/proc/stat", encoding="ascii") as stream:
+                for line in stream:
+                    if line.startswith("btime "):
+                        return int(line.split()[1])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+def stale_reason(directory, owner):
+    if owner["platform"] != current_platform():
+        return None
+    try:
+        written = (directory / OWNER).stat().st_mtime
+    except OSError:
+        return None
+    booted = boot_time()
+    if booted is not None and written < booted:
+        return "restarted"
+    return None
+
+
+def recover(root=None):
+    root = reservation_root() if root is None else Path(root)
+    directory = root / RESERVATION
+    if not directory.exists() and not directory.is_symlink():
+        return {"recovered": False, "reserved": False}
+    owner = read_owner(directory) if directory.is_dir() and not directory.is_symlink() else None
+    if owner is None:
+        raise GpuOwnershipError("GPU reservation metadata is unreadable; manual inspection required")
+    reason = stale_reason(directory, owner)
+    if reason is None:
+        raise GpuOwnershipError(f"The GPU reservation held by {owner['role']} was made since this system last "
+                                "started, so it may still be in use; nothing was recovered. Follow the manual "
+                                "inspection steps in docs/NARRATOR.md")
+    release(directory, owner)
+    return {"recovered": True, "role": owner["role"], "reason": reason}
+
+
 def verify_worker_token(role, token):
     owner = read_owner(reservation_root() / RESERVATION)
     if not isinstance(token, str) or not token or owner is None or owner["role"] != role or not secrets.compare_digest(owner["token"], token):
@@ -180,11 +231,12 @@ def launch(role, arguments):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Inspect FitBaus GPU reservation (read-only)")
-    parser.add_argument("action", choices=("status",))
-    parser.parse_args(argv)
+    parser = argparse.ArgumentParser(description="Inspect FitBaus GPU reservation, or release one left "
+                                                 "behind by a restart of this system")
+    parser.add_argument("action", choices=("status", "recover"))
+    args = parser.parse_args(argv)
     try:
-        print(json.dumps(status(), indent=2, sort_keys=True))
+        print(json.dumps(recover() if args.action == "recover" else status(), indent=2, sort_keys=True))
     except GpuOwnershipError as error:
         print(str(error), file=sys.stderr)
         return 1

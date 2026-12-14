@@ -143,6 +143,8 @@ python -m transcriber.gpu_ownership status
 
 A killed parent/supervisor or ambiguous reservation remains locked. Never infer staleness from a PID alone (Windows and WSL PID spaces differ). Inspect both environments and GPU activity, ensure the old supervisor and all inference processes have exited, then manually remove only the reported gpu-reservation directory after verifying its contents. No automatic stale-lock stealing.
 
+One case is provable: a reservation written before the current system start cannot belong to a running process. `python -m transcriber.gpu_ownership recover` releases a reservation only when it was written by the same platform (macOS, native Linux, WSL or Windows) before the current boot. Otherwise it changes nothing and refers to the manual steps above. It never infers staleness from a process ID, and it is never automatic.
+
 The repository tests exercise spawned fake-worker reuse, contention, normal exit, failure and a blocked-request timeout. Actual Windows/WSL atomicity, real Whisper exit and VRAM reclamation, B1 CUDA execution and voice continuity still need physical qualification on Titan. A completed fake-worker test is not physical GPU evidence.
 
 
