@@ -231,6 +231,8 @@ def attempt_record(job, segment, layout, piece, route, raw, render, verification
             "seed": route["seed"], "audio_sha256": info["audio_sha256"], "frames": info["frames"],
             "render": render, "verification": verification,
             "outcome": "passed" if verification["passed"] else "rejected"}
+    if job["policy"] == "mlx-b8d4-spoken-v1-r1" and provenance is None:
+        raise SynthesisError("Spoken presentation requires attempt provenance")
     if provenance is not None:
         record.update(schema=ATTEMPT_SCHEMA_V2, provenance=provenance)
         checked_provenance(record, job, segment)
@@ -244,6 +246,8 @@ def checked_provenance(record, job, segment):
         raise SynthesisError("Attempt provenance disagrees with its source text")
     from . import narrator_presentation
     presentation = value["policy"].get("presentation")
+    if job["policy"] == "mlx-b8d4-spoken-v1-r1" and presentation != narrator_presentation.SPOKEN_PRESENTATION:
+        raise SynthesisError("Attempt spoken-text provenance disagrees with the policy")
     if presentation == narrator_presentation.SPOKEN_PRESENTATION:
         spoken, edits = narrator_presentation.present(span, presentation)
         evidence = narrator_presentation.presentation_evidence(span, spoken, edits, presentation)
@@ -289,6 +293,8 @@ def read_attempt(directory, job, segment, layout, piece, attempt):
             or record["outcome"] != ("passed" if record["verification"].get("passed") is True else "rejected")
             or sha(raw) != record["audio_sha256"] or audio_info(raw)["frames"] != record["frames"]):
         raise SynthesisError("Saved attempt record is corrupt or belongs to another identity")
+    if job["policy"] == "mlx-b8d4-spoken-v1-r1" and not versioned:
+        raise SynthesisError("Spoken presentation requires attempt provenance")
     if versioned:
         checked_provenance(record, job, segment)
     return record, raw
