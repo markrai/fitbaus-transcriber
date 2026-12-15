@@ -72,7 +72,7 @@ class PlannerV1CompatibilityTests(unittest.TestCase):
             paths = [Path(directory) / name for name in ("source.json", "review.json")]
             for path, value in zip(paths, (source, review)):
                 path.write_text(json.dumps(value), encoding="utf-8")
-            for name in synthesis.PLANNERS:
+            for name in (synthesis.POLICY, synthesis.PLANNER_V2):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     self.assertEqual(synthesis.main([str(paths[0]), "--review", str(paths[1]),
