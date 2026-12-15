@@ -10,7 +10,7 @@ import wave
 from transcriber import narrator_jobs as jobs
 from transcriber import narrator_n5, narrator_policy as policies, narrator_verifier as verifier
 from transcriber.narrator_qualification import sha
-from transcriber.narrator_synthesis import SynthesisError
+from transcriber.narrator_synthesis import PLANNER_V2, POLICY as PLANNER_V1, SynthesisError
 from transcriber.workbench.narrator import audiobook_plan
 from transcriber.narrator_source import manifest, section
 
@@ -35,12 +35,12 @@ def wav(seconds=2.0, amplitude=3000, silent_tail=0.0, tag=0):
     return stream.getvalue()
 
 
-def book(texts):
+def book(texts, planner=PLANNER_V1):
     source = manifest(b"private source", "epub", "Fixture", "Author", [
         section(i, {"spine_index": i, "member": f"{i}.xhtml", "linear": True}, text, {})
         for i, text in enumerate(texts)], extraction={"engine": "fixture"})
     return audiobook_plan(source, {"manifest_sha256": source["manifest_sha256"],
-                                   "sections": list(range(len(texts))), "reviewed": True, "license": True})[1]
+                                   "sections": list(range(len(texts))), "reviewed": True, "license": True}, planner)[1]
 
 
 class FakeRenderer:
@@ -157,6 +157,37 @@ class OrchestrationTests(unittest.TestCase):
         again = self.run_job(plan, renderer)
         self.assertEqual((again["generated_segments"], renderer.calls), (0, []))
         self.assertEqual(again["job_id"], result["job_id"])
+
+    def test_spoken_policy_verifies_expanded_text_and_retains_edit_evidence(self):
+        source = "Chapter IV\n\nThe king (r. 610) ruled the land."
+        plan = book([source], PLANNER_V2)
+        self.policy = policies.registered("mlx-b8d4-spoken-v1-r1")
+        renderer = FakeRenderer()
+        result = self.run_job(plan, renderer)
+        self.assertEqual(result["state"], "research_complete")
+        self.assertEqual(renderer.calls[0][0], "Chapter four. The king (reigned 610) ruled the land.")
+        directory = self.directory(result)
+        job = jobs.sealed_job(json.loads((directory / "job.json").read_text()))
+        attempt_path = next(directory.glob("000000.l*.json"))
+        record = json.loads(attempt_path.read_text())
+        evidence = record["verification"]["presentation"]
+        self.assertEqual(evidence["spoken_text"], renderer.calls[0][0])
+        self.assertEqual(evidence["spoken_sha256"], record["spoken_sha256"])
+        self.assertEqual(record["provenance"]["input"]["source_sha256"], evidence["source_sha256"])
+        self.assertEqual(record["verification"]["checks"]["word_error_rate"], 0)
+        self.assertEqual(plan["segments"][0]["text"], source)
+        jobs.verified_segment(directory, job, plan["segments"][0])
+        record["verification"]["presentation"]["spoken_text"] = "changed"
+        attempt_path.write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(SynthesisError, "spoken-text evidence"):
+            jobs.verified_segment(directory, job, plan["segments"][0])
+
+    def test_spoken_policy_requires_the_sentence_aware_planner(self):
+        self.policy = policies.registered("mlx-b8d4-spoken-v1-r1")
+        renderer = FakeRenderer()
+        with self.assertRaisesRegex(SynthesisError, "sentence-chunks-v2"):
+            self.run_job(book(["Chapter IV\n\nThe king returned."]), renderer)
+        self.assertEqual(renderer.calls, [])
 
     def test_rejected_prose_retries_with_derived_seeds_then_falls_back_to_q8(self):
         plan = book(["The keeper climbed the long stair and trimmed the lamp before the storm."])
