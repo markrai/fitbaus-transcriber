@@ -14,7 +14,7 @@ from .narrator_qualification import MAX_JSON_BYTES, QualificationError, canonica
 from .narrator_reference import (
     MAX_PROFILE_BYTES, MAX_TEXT_BYTES, MAX_WAV_BYTES, NarratorError, bounded_read, verify_reference,
 )
-from .narrator_synthesis import MAX_REVIEW_BYTES, PLANNERS, SynthesisError, atomic_bytes, verify_plan
+from .narrator_synthesis import MAX_REVIEW_BYTES, PLANNERS, PLANNER_V2, SynthesisError, atomic_bytes, verify_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -178,6 +178,9 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
                    expected_job=None, progress=None, stop=None, contract=None):
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
+    if (policy["presentation"]["name"] == narrator_presentation.SPOKEN_PRESENTATION
+            and plan.get("policy") != PLANNER_V2):
+        raise SynthesisError("Spoken presentation requires sentence-chunks-v2")
     with tempfile.TemporaryDirectory(prefix="fitbaus-n5-verify-") as scratch, \
             jobs.open_policy_job(root, plan, profile_sha256, adapter_id, policy, expected_job,
                                  contract) as (directory, job):
