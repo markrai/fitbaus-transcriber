@@ -15,6 +15,9 @@ code under synthesis. Everything else (workbench, review, storage, provenance, p
 outside the bound symbols) is application code: changing it does not invalidate a job, and each attempt's
 provenance records it.
 
+The v2 contract expands the original v1 dependency manifest and binds import statements in symbol-bound
+modules. V1 remains readable with its original manifest, but new workers do not continue v1 contracts.
+
 Bound code is read with the ast module and hashed as its normalised syntax tree, without comments,
 docstrings, formatting or line endings, so the contract never depends on importing changed code and
 cosmetic edits do not count as behaviour changes. A bound symbol that cannot be found fails closed.
@@ -215,6 +218,8 @@ def consequence(parts):
     """What a contract change permits. Anything not established as compatible fails closed."""
     if not parts:
         return "continue"
+    if parts == ["contract-schema"]:
+        return "schema"
     if parts == ["verification"]:
         return "reverify"
     return "new-job"
