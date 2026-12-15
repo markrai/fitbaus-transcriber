@@ -17,9 +17,12 @@ from .narrator_reference import NarratorError, verify_reference
 
 REVIEW_SCHEMA = "fitbaus.narrator-source-review/v1"
 PLAN_SCHEMA = "fitbaus.narrator-plan/v1"
+PLAN_SCHEMA_V2 = "fitbaus.narrator-plan/v2"
 JOB_SCHEMA = "fitbaus.narrator-research-job/v1"
 CHECKPOINT_SCHEMA = "fitbaus.narrator-audio-checkpoint/v1"
 POLICY = "exact-source-chunks-v1"
+PLANNER_V2 = "sentence-chunks-v2"
+PLANNERS = (POLICY, PLANNER_V2)
 MAX_SEGMENT_CHARS = 800
 MAX_SEGMENTS = 100000
 MAX_REVIEW_BYTES = 4 * 1024 * 1024
@@ -82,7 +85,19 @@ def review_template(source):
     }
 
 
-def create_plan(source, review):
+def planned_segments(text, planner):
+    if planner == POLICY:
+        for start, end, part in chunks(text):
+            yield start, end, part, None
+        return
+    from .narrator_planner import plan_section
+    for start, end, kind in plan_section(text):
+        yield start, end, text[start:end], kind
+
+
+def create_plan(source, review, planner=POLICY):
+    if planner not in PLANNERS:
+        raise SynthesisError("Unknown narration planner")
     expected = review_template(source)
     if (not isinstance(review, dict) or set(review) != set(expected)
             or review.get("schema") != REVIEW_SCHEMA
@@ -107,15 +122,18 @@ def create_plan(source, review):
             continue
         if not row["text"].strip():
             raise SynthesisError("Empty sections must be explicitly omitted")
-        for start, end, text in chunks(row["text"]):
+        for start, end, text, kind in planned_segments(row["text"], planner):
             if len(segments) >= MAX_SEGMENTS:
                 raise SynthesisError("Narration plan exceeds segment limit")
-            segments.append({"index": len(segments), "section_index": row["index"],
-                             "start_char": start, "end_char": end, "text": text,
-                             "text_sha256": sha(text.encode("utf-8"))})
+            segment = {"index": len(segments), "section_index": row["index"],
+                       "start_char": start, "end_char": end, "text": text,
+                       "text_sha256": sha(text.encode("utf-8"))}
+            if kind is not None:
+                segment["start_boundary"] = kind
+            segments.append(segment)
     if not segments:
         raise SynthesisError("Narration plan has no included text")
-    return seal({"schema": PLAN_SCHEMA, "policy": POLICY,
+    return seal({"schema": PLAN_SCHEMA if planner == POLICY else PLAN_SCHEMA_V2, "policy": planner,
                  "source_sha256": source["source_sha256"],
                  "source_manifest_sha256": source["manifest_sha256"],
                  "review_sha256": sha(canonical(review)), "omitted_sections": omitted,
@@ -123,8 +141,13 @@ def create_plan(source, review):
                  "synthesis_qualified": False}, "plan_sha256")
 
 
-def verify_plan(source, review, plan):
-    actual = create_plan(source, review)
+def verify_plan(source, review, plan, planners=(POLICY,)):
+    """Rebuild a plan with its own recorded planner. Only planners the caller accepts are rebuilt; by default
+    that is planner v1 alone, so routes that have not opted in never receive another planner's plan."""
+    planner = plan.get("policy") if isinstance(plan, dict) else None
+    if planner not in PLANNERS or planner not in planners:
+        raise SynthesisError("Narration plan uses a planner this route does not accept")
+    actual = create_plan(source, review, planner)
     if canonical(actual) != canonical(plan):
         raise SynthesisError("Narration plan does not match reviewed source")
     return actual
@@ -339,10 +362,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Prepare an explicitly reviewed local narration plan; no inference")
     parser.add_argument("source", type=Path)
     parser.add_argument("--review", type=Path)
+    parser.add_argument("--planner", choices=PLANNERS, default=POLICY,
+                        help="Segmentation planner; sentence-chunks-v2 is experimental and opt-in")
     args = parser.parse_args(argv)
     try:
         source = read_json(args.source, MAX_JSON_BYTES)
-        result = (create_plan(source, read_json(args.review, MAX_REVIEW_BYTES))
+        result = (create_plan(source, read_json(args.review, MAX_REVIEW_BYTES), args.planner)
                   if args.review else review_template(source))
     except (SynthesisError, QualificationError, OSError, RecursionError):
         print("Narration plan rejected; check source integrity and section review", file=sys.stderr)
