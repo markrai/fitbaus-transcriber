@@ -11,7 +11,7 @@ CONTENT_CLASSES = ("prose", "structured")
 PRECISIONS = {"bf16": None, "q8": (8, 8), "b8d4": (8, 4)}
 GENERATION_KEYS = {"temperature", "top_k", "top_p", "repetition_penalty", "max_tokens", "cfg_scale"}
 COMPONENTS = {
-    "presentation": {"pause-v1"},
+    "presentation": {"pause-v1", "spoken-v1"},
     "segmentation": {"sentence-cap-v1", "sentence-cap-v2"},
     "classification": {"structured-blocks-v1"},
     "seeds": {"derived-v1"},
@@ -19,7 +19,7 @@ COMPONENTS = {
     "verification": {"risk-v1", "risk-v2"},
     "fallback": {"q8-then-review-v1", "review-only-v1"},
 }
-IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, "presentation": {"pause-v1"},
+IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, "presentation": {"pause-v1", "spoken-v1"},
                "segmentation": {"sentence-cap-v1", "sentence-cap-v2"}, "classification": {"structured-blocks-v1"},
                "verification": {"risk-v1", "risk-v2"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
 MAX_ATTEMPTS = 4
@@ -106,6 +106,9 @@ REGISTRY = {
 REGISTRY["mlx-b8d4-pause-v1-r2"] = boundary_aware(REGISTRY["mlx-b8d4-pause-v1-r1"])
 REGISTRY["mlx-b8d4-pause-v1-r3"] = sentence_layout(REGISTRY["mlx-b8d4-pause-v1-r2"])
 REGISTRY["mlx-b8d4-pause-v1-r4"] = word_review(REGISTRY["mlx-b8d4-pause-v1-r3"])
+REGISTRY["mlx-b8d4-spoken-v1-r1"] = {**copy.deepcopy(REGISTRY["mlx-b8d4-pause-v1-r4"]),
+                                     "name": "mlx-b8d4-spoken-v1", "revision": 1,
+                                     "presentation": {"name": "spoken-v1"}}
 
 
 def exact(value, keys, label):
@@ -154,7 +157,7 @@ def checked_policy(policy):
     if exact(policy["voice"], {"mode", "reference"}, "voice") != {"mode": "voice_clone", "reference": "b1"}:
         raise SynthesisError("Narrator policies must use the B1 voice clone")
     checked_precision(policy["precision"], "precision")
-    component(policy, "presentation", ())
+    presentation = component(policy, "presentation", ())
     segmentation = component(policy, "segmentation", ("max_audio_s", "letters_per_s", "structured_letters_per_s",
                                                        "structured_group"))
     finite(segmentation["max_audio_s"], "generation cap", 10, 120)
@@ -186,6 +189,8 @@ def checked_policy(policy):
     named = policy["verification"].get("name") if isinstance(policy["verification"], dict) else None
     verification = component(policy, "verification",
                              VERIFICATION_KEYS + (("edges",) if named == "risk-v2" else ()))
+    if presentation["name"] == "spoken-v1" and (segmentation["name"] != "sentence-cap-v2" or named != "risk-v2"):
+        raise SynthesisError("Spoken presentation requires sentence-cap-v2 and risk-v2")
     if named == "risk-v2":
         edges = verification["edges"]
         if not isinstance(edges, dict) or set(edges) not in (set(EDGE_KEYS), set(WORD_REVIEW_EDGE_KEYS)):

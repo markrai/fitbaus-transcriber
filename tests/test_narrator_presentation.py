@@ -46,6 +46,29 @@ class PresentationTests(unittest.TestCase):
             presentation.present("   ")
 
 
+    def test_spoken_policy_expands_only_supported_contexts_with_exact_edits(self):
+        source = "  CHAPTER IV\n\nA king (r. 610–641), an author (ca. 450) and a scholar (fl. 512). [12]  "
+        spoken, edits = presentation.present(source, presentation.SPOKEN_PRESENTATION)
+        self.assertEqual(spoken, "CHAPTER four. A king (reigned 610–641), an author (circa 450) and a scholar (flourished 512). [12].")
+        self.assertEqual(presentation.apply_spoken_edits(source, edits), spoken)
+        self.assertEqual([e["rule"] for e in edits].count("historical-date"), 3)
+        self.assertEqual([e["rule"] for e in edits].count("chapter-number"), 1)
+        for edit in edits:
+            self.assertEqual(source[edit["source_start"]:edit["source_end"]], edit["source"])
+        evidence = presentation.presentation_evidence(source, spoken, edits, presentation.SPOKEN_PRESENTATION)
+        self.assertEqual(evidence["spoken_sha256"], presentation.sha(spoken.encode("utf-8")))
+
+    def test_ambiguous_numbers_markers_and_units_are_not_removed(self):
+        source = "Mr. R. Smith used ca. 2 litres, paid (r. 1.25), and read [7]."
+        spoken, edits = presentation.present(source, presentation.SPOKEN_PRESENTATION)
+        self.assertEqual(spoken, source)
+        self.assertEqual(edits, [])
+        for source, expected in (("Chapter\n\n12", "Chapter twelve."), ("CHAPTER XCIX", "CHAPTER ninety-nine."),
+                                 ("Chapter IIX", "Chapter IIX."), ("Chapter 100", "Chapter 100."),
+                                 ("[1] This is actual footnote text.", "[1] This is actual footnote text.")):
+            self.assertEqual(presentation.present(source, presentation.SPOKEN_PRESENTATION)[0], expected)
+
+
 class ClassificationTests(unittest.TestCase):
     def test_structured_blocks_are_detected_without_fixture_rules(self):
         for label, text in (("catalogue with heading", CATALOGUE), ("starts mid-entry", MID_ENTRY),
@@ -121,6 +144,20 @@ class LayoutTests(unittest.TestCase):
         first = MID_ENTRY[pieces[0]["start"]:pieces[0]["end"]]
         self.assertEqual(pieces[0]["spoken_sha256"],
                          presentation.sha(presentation.present(first)[0].encode("utf-8")))
+
+    def test_spoken_layout_bounds_expanded_text_and_preserves_source(self):
+        rules = policies.registered("mlx-b8d4-spoken-v1-r1")
+        text = "A king (r. 610–641) ruled for many years. " * 18
+        pieces = self.check(text, rules)
+        self.assertGreater(len(pieces), 1)
+        for piece in pieces:
+            span = text[piece["start"]:piece["end"]]
+            spoken, _ = presentation.present(span, presentation.SPOKEN_PRESENTATION)
+            self.assertLessEqual(len(spoken), 800)
+            self.assertLessEqual(presentation.estimated_seconds(spoken, rules["segmentation"]["letters_per_s"]), 60)
+            self.assertEqual(piece["spoken_sha256"], presentation.sha(spoken.encode("utf-8")))
+        self.assertEqual(sum(presentation.present(text[p["start"]:p["end"]], presentation.SPOKEN_PRESENTATION)[0]
+                             .count("reigned") for p in pieces), 18)
 
     def test_unknown_components_are_refused(self):
         rules = copy.deepcopy(policy())

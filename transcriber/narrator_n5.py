@@ -14,7 +14,7 @@ from .narrator_qualification import MAX_JSON_BYTES, QualificationError, canonica
 from .narrator_reference import (
     MAX_PROFILE_BYTES, MAX_TEXT_BYTES, MAX_WAV_BYTES, NarratorError, bounded_read, verify_reference,
 )
-from .narrator_synthesis import MAX_REVIEW_BYTES, PLANNERS, SynthesisError, atomic_bytes, verify_plan
+from .narrator_synthesis import MAX_REVIEW_BYTES, PLANNERS, PLANNER_V2, SynthesisError, atomic_bytes, verify_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,14 +42,22 @@ class PolicyRun:
         span = layout["pieces"][piece]
         if piece:
             before = layout["pieces"][piece - 1]
-            return (segment["text"][:span["start"]], segment["text"][before["start"]:before["end"]],
+            context_text = segment["text"][before["start"]:before["end"]]
+            if self.policy["presentation"]["name"] == narrator_presentation.SPOKEN_PRESENTATION:
+                context_text = narrator_presentation.present(context_text, narrator_presentation.SPOKEN_PRESENTATION)[0]
+            return (segment["text"][:span["start"]], context_text,
                     chosen[piece - 1][1] if len(chosen) >= piece else None, "previous-piece")
         index = segment["index"]
         if index == 0 or self.plan["segments"][index - 1]["section_index"] != segment["section_index"]:
             return None, "", None, "silence"
         previous = self.plan["segments"][index - 1]
         found = jobs.verified_segment(directory, job, previous)
-        return previous["text"], previous["text"], found[0] if found else None, "previous-segment"
+        context_text = previous["text"]
+        if found and self.policy["presentation"]["name"] == narrator_presentation.SPOKEN_PRESENTATION:
+            context_text = " ".join(narrator_presentation.present(
+                previous["text"][span["start"]:span["end"]], narrator_presentation.SPOKEN_PRESENTATION)[0]
+                for span in found[1]["layout"]["pieces"])
+        return previous["text"], context_text, found[0] if found else None, "previous-segment"
 
     def edge_context(self, directory, job, segment, layout, piece, chosen, raw):
         if self.policy["verification"]["name"] != "risk-v2":
@@ -74,13 +82,19 @@ class PolicyRun:
     def attempt(self, directory, job, segment, layout, piece, route, chosen=()):
         span = layout["pieces"][piece]
         source = segment["text"][span["start"]:span["end"]]
-        spoken, _ = narrator_presentation.present(source)
+        presentation = self.policy["presentation"]["name"]
+        spoken, edits = narrator_presentation.present(source, presentation)
+        if sha(spoken.encode("utf-8")) != span["spoken_sha256"]:
+            raise SynthesisError("Spoken input differs from the sealed layout")
         raw, render = self.renderer.attempt(spoken, route)
         probe = self.scratch / "verify.wav"
         atomic_bytes(probe, raw)
         transcript = self.verifier.transcribe(probe)
-        verdict = narrator_verifier.verdict(self.policy, span["content_class"], source, transcript, raw, render,
+        expected = spoken if presentation == narrator_presentation.SPOKEN_PRESENTATION else source
+        verdict = narrator_verifier.verdict(self.policy, span["content_class"], expected, transcript, raw, render,
                                             self.edge_context(directory, job, segment, layout, piece, chosen, raw))
+        if presentation == narrator_presentation.SPOKEN_PRESENTATION:
+            verdict["presentation"] = narrator_presentation.presentation_evidence(source, spoken, edits, presentation)
         provenance = narrator_provenance.attempt(self.context, job, self.plan, self.policy, segment, layout, piece,
                                                  route, raw, verdict)
         record = jobs.attempt_record(job, segment, layout, piece, route, raw, render, verdict, provenance)
@@ -164,6 +178,9 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
                    expected_job=None, progress=None, stop=None, contract=None):
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
+    if (policy["presentation"]["name"] == narrator_presentation.SPOKEN_PRESENTATION
+            and plan.get("policy") != PLANNER_V2):
+        raise SynthesisError("Spoken presentation requires sentence-chunks-v2")
     with tempfile.TemporaryDirectory(prefix="fitbaus-n5-verify-") as scratch, \
             jobs.open_policy_job(root, plan, profile_sha256, adapter_id, policy, expected_job,
                                  contract) as (directory, job):

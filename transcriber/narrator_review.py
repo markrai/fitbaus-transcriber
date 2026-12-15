@@ -40,6 +40,11 @@ def detail(directory, job, policy, segment):
                                      "transcript": record["verification"].get("transcript", ""),
                                      "audio_s": round(record["frames"] / 24000, 2)}
                                     for record, _ in history]})
+        if policy["presentation"]["name"] == narrator_presentation.SPOKEN_PRESENTATION:
+            source = segment["text"][span["start"]:span["end"]]
+            spoken, edits = narrator_presentation.present(source, narrator_presentation.SPOKEN_PRESENTATION)
+            pieces[-1]["presentation"] = narrator_presentation.presentation_evidence(
+                source, spoken, edits, narrator_presentation.SPOKEN_PRESENTATION)
     state = "accepted" if accepted is not None else "needs_review" if request is not None else "pending"
     return {"index": segment["index"], "state": state, "reasons": request["reasons"] if request else [],
             "decision": accepted[1]["decision"] if accepted else None, "layout_level": layout["level"],

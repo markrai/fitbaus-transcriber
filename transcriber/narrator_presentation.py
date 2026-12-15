@@ -3,10 +3,12 @@ import unicodedata
 
 from .narrator_planner import sentence_starts
 from .narrator_qualification import sha
-from .narrator_synthesis import SynthesisError
+from .narrator_synthesis import MAX_SEGMENT_CHARS, SynthesisError
 
 
 PRESENTATION = "pause-v1"
+SPOKEN_PRESENTATION = "spoken-v1"
+PRESENTATIONS = (PRESENTATION, SPOKEN_PRESENTATION)
 CLASSIFICATION = "structured-blocks-v1"
 SEGMENTATION = "sentence-cap-v1"
 SEGMENTATION_V2 = "sentence-cap-v2"
@@ -24,6 +26,8 @@ MAX_LEVEL = 3
 
 
 def present(span_text, presentation=PRESENTATION):
+    if presentation == SPOKEN_PRESENTATION:
+        return present_spoken(span_text)
     if presentation != PRESENTATION:
         raise SynthesisError("Unknown presentation")
     stripped = span_text.strip()
@@ -47,6 +51,107 @@ def present(span_text, presentation=PRESENTATION):
     if re.sub(r"[\s.]", "", spoken) != re.sub(r"[\s.]", "", stripped):
         raise SynthesisError("Presentation changed source words")
     return spoken, edits
+
+
+HISTORICAL_DATE = re.compile(r"(?<=\()([ \t]*)(r|ca|fl)\.(?=([ \t]+\d{3,4})(?![\d.,]))")
+HISTORICAL_WORDS = {"r": "reigned", "ca": "circa", "fl": "flourished"}
+CHAPTER_HEADING = re.compile(r"(?im)^(?P<heading>chapter)[ \t]*(?:[ \t]+|\n[ \t\n]*)(?P<number>[1-9]\d?|[IVXLCDM]+)(?=[ \t]*(?:$|[:.]))")
+SMALL_NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+                 "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+                 "seventeen", "eighteen", "nineteen")
+TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+ROMAN_TOKENS = ((90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"))
+
+
+def chapter_number(value):
+    if value.isdecimal():
+        number = int(value)
+    else:
+        if value != value.upper():
+            return None
+        remainder, number = value, 0
+        for amount, token in ROMAN_TOKENS:
+            while remainder.startswith(token):
+                remainder = remainder[len(token):]
+                number += amount
+        if remainder or not 1 <= number <= 99:
+            return None
+        canonical, remaining = "", number
+        for amount, token in ROMAN_TOKENS:
+            count, remaining = divmod(remaining, amount)
+            canonical += token * count
+        if canonical != value:
+            return None
+    if not 1 <= number <= 99:
+        return None
+    if number < 20:
+        return SMALL_NUMBERS[number]
+    tens, ones = divmod(number, 10)
+    return TENS[tens] + ("-" + SMALL_NUMBERS[ones] if ones else "")
+
+
+def protected_spans(text):
+    spans = [(match.start() - 1, match.end(3)) for match in HISTORICAL_DATE.finditer(text)]
+    spans.extend((match.start(), match.end()) for match in CHAPTER_HEADING.finditer(text)
+                 if chapter_number(match.group("number")) is not None)
+    return spans
+
+
+def apply_spoken_edits(source, edits):
+    parts, previous = [], 0
+    for edit in edits:
+        start, end = edit["source_start"], edit["source_end"]
+        if not previous <= start <= end <= len(source) or source[start:end] != edit["source"]:
+            raise SynthesisError("Invalid spoken-text transformation")
+        parts.extend((source[previous:start], edit["spoken"]))
+        previous = end
+    parts.append(source[previous:])
+    return "".join(parts)
+
+
+def present_spoken(span_text):
+    stripped = span_text.strip()
+    if not stripped:
+        raise SynthesisError("Cannot present an empty piece")
+    offset = len(span_text) - len(span_text.lstrip())
+    end = offset + len(stripped)
+    edits = []
+
+    def add(start, stop, spoken, rule):
+        edits.append({"source_start": start, "source_end": stop,
+                      "source": span_text[start:stop], "spoken": spoken, "rule": rule})
+
+    if offset:
+        add(0, offset, "", "trim")
+    if end < len(span_text):
+        add(end, len(span_text), "", "trim")
+    for match in HISTORICAL_DATE.finditer(stripped):
+        start = match.start(2)
+        add(offset + start, offset + match.end(), HISTORICAL_WORDS[match.group(2)], "historical-date")
+    for match in CHAPTER_HEADING.finditer(stripped):
+        number = chapter_number(match.group("number"))
+        if number is not None:
+            add(offset + match.start(), offset + match.end(), match.group("heading") + " " + number,
+                "chapter-number")
+    for match in re.finditer(r"[ \t]*\n\s*", stripped):
+        start, stop = offset + match.start(), offset + match.end()
+        if any(start < edit["source_end"] and stop > edit["source_start"] for edit in edits):
+            continue
+        before = stripped[:match.start()].rstrip()
+        add(start, stop, " " if before and before[-1] in ".,;:!?" else ". ", "paragraph-pause")
+    if stripped[-1] not in ".!?\"'”’)":
+        add(end, end, ".", "terminal-pause")
+    edits.sort(key=lambda edit: (edit["source_start"], edit["source_end"]))
+    return apply_spoken_edits(span_text, edits), edits
+
+
+def presentation_evidence(source, spoken, edits, presentation):
+    if presentation != SPOKEN_PRESENTATION:
+        raise SynthesisError("Spoken-text evidence requires the explicit presentation policy")
+    if apply_spoken_edits(source, edits) != spoken:
+        raise SynthesisError("Spoken text does not match the recorded edits")
+    return {"policy": presentation, "source_sha256": sha(source.encode("utf-8")),
+            "spoken_sha256": sha(spoken.encode("utf-8")), "spoken_text": spoken, "edits": edits}
 
 
 def spoken_length(text):
@@ -143,19 +248,28 @@ def sentence_cuts(text, start, end, segmentation):
     return [start + m.end() for m in SENTENCE_BOUNDARY.finditer(text[start:end])]
 
 
-def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENTATION):
+def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENTATION,
+           presentation=PRESENTATION):
+    def rendered(a, b):
+        source = text[a:b]
+        return present(source, presentation)[0] if presentation == SPOKEN_PRESENTATION and source.strip() else source
+
     def fits(a, b):
-        return text[a:b].strip() and estimated_seconds(text[a:b], letters_per_s) <= cap
+        value = rendered(a, b)
+        return (value.strip() and estimated_seconds(value, letters_per_s) <= cap
+                and (presentation == PRESENTATION or len(value) <= MAX_SEGMENT_CHARS))
 
     def size(a, b):
-        return estimated_seconds(text[a:b], letters_per_s)
-    if minimum == 1 and estimated_seconds(text[start:end], letters_per_s) <= cap:
+        return estimated_seconds(rendered(a, b), letters_per_s)
+    if minimum == 1 and fits(start, end):
         return [(start, end)]
     fallback = None
+    protected = protected_spans(text) if presentation == SPOKEN_PRESENTATION else ()
     for pattern in ("sentences", CLAUSE_BOUNDARY, WHITESPACE):
         found = (sentence_cuts(text, start, end, segmentation) if pattern == "sentences"
                  else [start + m.end() for m in pattern.finditer(text[start:end])])
-        cuts = sorted({start, end, *(cut for cut in found if start < cut < end)})
+        cuts = sorted({start, end, *(cut for cut in found if start < cut < end
+                                     and not any(a < cut < b for a, b in protected))})
         spans = balanced(cuts, fits, size, min(minimum, len(cuts) - 1))
         if spans is not None and len(spans) >= minimum:
             return spans
@@ -165,7 +279,7 @@ def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENT
     return fallback
 
 
-def grouped(text, entries, group, letters_per_s, cap):
+def grouped(text, entries, group, letters_per_s, cap, presentation=PRESENTATION):
     spans, position = [], 0
     while position < len(entries):
         width = min(group, len(entries) - position)
@@ -173,14 +287,15 @@ def grouped(text, entries, group, letters_per_s, cap):
                 text[entries[position][0]:entries[position + width - 1][1]], letters_per_s) > cap:
             width -= 1
         a, b = entries[position][0], entries[position + width - 1][1]
-        spans.extend(capped(text, a, b, letters_per_s, cap))
+        spans.extend(capped(text, a, b, letters_per_s, cap, presentation=presentation))
         position += width
     return spans
 
 
 def layout(text, policy, level=0):
     segmentation = policy["segmentation"]
-    if (policy["presentation"]["name"] != PRESENTATION or policy["classification"]["name"] != CLASSIFICATION
+    presentation = policy["presentation"]["name"]
+    if (presentation not in PRESENTATIONS or policy["classification"]["name"] != CLASSIFICATION
             or segmentation["name"] not in SEGMENTATIONS):
         raise SynthesisError("Unsupported presentation, classification or segmentation policy")
     if not isinstance(text, str) or not text.strip():
@@ -197,13 +312,18 @@ def layout(text, policy, level=0):
             end = len(text)
         if kind == "structured":
             spans = grouped(text, entry_spans(text, start, end), max(1, segmentation["structured_group"] - level),
-                            segmentation["structured_letters_per_s"], cap)
+                            segmentation["structured_letters_per_s"], cap, presentation)
         else:
-            spans = capped(text, start, end, segmentation["letters_per_s"], cap, level + 1, segmentation["name"])
+            spans = capped(text, start, end, segmentation["letters_per_s"], cap, level + 1, segmentation["name"],
+                           presentation)
         pieces.extend((a, b, kind) for a, b in spans)
     if (not 1 <= len(pieces) <= MAX_PIECES or "".join(text[a:b] for a, b, _ in pieces) != text
             or any(not text[a:b].strip() for a, b, _ in pieces)):
         raise SynthesisError("Invalid lossless piece layout")
+    if presentation == SPOKEN_PRESENTATION:
+        protected = protected_spans(text)
+        if any(a < cut < b for a, b in protected for cut, _, _ in pieces):
+            raise SynthesisError("Piece layout would split a spoken-text transformation")
     return {"level": level, "pieces": [{"start": a, "end": b, "content_class": kind,
-                                        "spoken_sha256": sha(present(text[a:b])[0].encode("utf-8"))}
+                                        "spoken_sha256": sha(present(text[a:b], presentation)[0].encode("utf-8"))}
                                        for a, b, kind in pieces]}
