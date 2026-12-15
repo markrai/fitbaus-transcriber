@@ -19,7 +19,8 @@ COMPONENTS = {
     "verification": {"risk-v1"},
     "fallback": {"q8-then-review-v1", "review-only-v1"},
 }
-IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}}
+IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, "presentation": {"pause-v1"},
+               "segmentation": {"sentence-cap-v1"}, "classification": {"structured-blocks-v1"}}
 MAX_ATTEMPTS = 4
 SEED_STRIDE = 1000
 
@@ -43,8 +44,8 @@ def candidate(name, precision_name, fallback):
         "voice": {"mode": "voice_clone", "reference": "b1"},
         "precision": precision(precision_name),
         "presentation": {"name": "pause-v1"},
-        "segmentation": {"name": "sentence-cap-v1", "max_audio_s": 60, "letters_per_s": 13.0,
-                         "structured_group": 3},
+        "segmentation": {"name": "sentence-cap-v1", "max_audio_s": 60, "letters_per_s": 10.0,
+                         "structured_letters_per_s": 5.0, "structured_group": 3},
         "classification": {"name": "structured-blocks-v1"},
         "generation": {"prose": generation(0.9), "structured": generation(0.6)},
         "seeds": {"name": "derived-v1", "base": 7, "stride": SEED_STRIDE, "max_attempts": 3},
@@ -114,9 +115,11 @@ def checked_policy(policy):
         raise SynthesisError("Narrator policies must use the B1 voice clone")
     checked_precision(policy["precision"], "precision")
     component(policy, "presentation", ())
-    segmentation = component(policy, "segmentation", ("max_audio_s", "letters_per_s", "structured_group"))
+    segmentation = component(policy, "segmentation", ("max_audio_s", "letters_per_s", "structured_letters_per_s",
+                                                       "structured_group"))
     finite(segmentation["max_audio_s"], "generation cap", 10, 120)
-    finite(segmentation["letters_per_s"], "speaking rate", 5, 30)
+    finite(segmentation["letters_per_s"], "speaking rate", 2, 30)
+    finite(segmentation["structured_letters_per_s"], "structured speaking rate", 2, 30)
     positive_int(segmentation["structured_group"], "entry group", 16)
     component(policy, "classification", ())
     classes = exact(policy["generation"], CONTENT_CLASSES, "content classes")

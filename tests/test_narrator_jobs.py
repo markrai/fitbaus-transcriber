@@ -18,9 +18,9 @@ from tests.test_narrator_workbench import fixture
 
 
 PINNED = {
-    "mlx-b8d4-pause-v1-r1": "17aae8817fd94f389d8639048578b59f6874f3482a29a2fb36cb2cfbdee0aff1",
-    "mlx-q8-pause-v1-r1": "98fb4695776360027fed3c58d449f53c258d7233b76e73bccf8f3f2d0959ba6e",
-    "mlx-bf16-pause-v1-r1": "a114c9d0b941e637b3f552eed2172cb698626fbdf4123df728b2cb3d6420595b",
+    "mlx-b8d4-pause-v1-r1": "6733ee08f7204d297346fa99d972651328bf5727b517b16b4e7514d5af37af83",
+    "mlx-q8-pause-v1-r1": "5a05ed12ce0fa9fe1887d678d4ce77aa8ad5793ecc77583656db6fb12e53858a",
+    "mlx-bf16-pause-v1-r1": "a0b0abdbf4b04a02d4bde9bab60f632dc640903aa71240fe4a2d4a5b31fb2f90",
 }
 EVERYTHING = {key: set(names) for key, names in policies.COMPONENTS.items()}
 

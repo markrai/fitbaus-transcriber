@@ -14,7 +14,7 @@ from .narrator_synthesis import MAX_SEGMENT_CHARS, SynthesisError, audio_info
 
 
 SCHEMA = "fitbaus.breeze-mlx-policy-adapter/v1"
-SOURCES = ("narrator_mlx.py", "narrator_mlx_quantize.py", "narrator_mlx_runtime.py")
+SOURCES = ("narrator_mlx.py", "narrator_mlx_quantize.py", "narrator_mlx_runtime.py", "narrator_presentation.py")
 QUALIFIED_CHUNKED_DECODE = "5b637fa83fdd6282a13b71c259f2fbbf1eca5ba348fa3f335d5ce17ee0d7f451"
 FIXED_OPTIONS = {"voice": "S0", "stream": False, "split_pattern": None}
 PAGE_BYTES = 16384
