@@ -1,3 +1,4 @@
+import gc
 import hashlib
 import importlib.metadata
 import inspect
@@ -107,11 +108,47 @@ class PolicyRenderer:
         self.base = None
         self.model_load_s = 0.0
         self.loads = 0
+        self.releases = 0
+        self.release_s = 0.0
+        self.last_release = None
+        self.verification_active = False
+
+    def release(self):
+        import mlx.core as mx
+
+        started = time.perf_counter()
+        mx.synchronize()
+        had_model = self.base is not None
+        self.base = None
+        self.precision = None
+        gc.collect()
+        mx.clear_cache()
+        mx.synchronize()
+        elapsed = time.perf_counter() - started
+        self.releases += int(had_model)
+        self.release_s += elapsed
+        self.last_release = {"had_model": had_model, "release_s": elapsed,
+                             "active_mlx_bytes": mx.get_active_memory(),
+                             "cache_mlx_bytes": mx.get_cache_memory()}
+        return dict(self.last_release)
+
+    def begin_verification(self):
+        if self.verification_active:
+            raise SynthesisError("An exclusive verification window is already active")
+        self.release()
+        self.verification_active = True
+
+    def end_verification(self):
+        if not self.verification_active:
+            raise SynthesisError("No exclusive verification window is active")
+        self.verification_active = False
 
     def load(self, precision):
         import mlx.core as mx
         import mlx.nn as nn
 
+        if self.verification_active:
+            raise SynthesisError("Cannot load Breeze during an exclusive verification window")
         if precision["name"] not in PRECISIONS:
             raise SynthesisError("Unsupported precision")
         if self.precision == precision["name"]:
