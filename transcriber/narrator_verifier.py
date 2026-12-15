@@ -236,13 +236,16 @@ class VerifierClient:
         self.load_s = 0.0
         self.verify_s = 0.0
         self._batch_remaining = None
+        self._batch_started = False
         self.batches = 0
         self.identity = self.start()
         self.stop()
 
     def start(self):
-        if self.process is not None:
-            raise VerificationUnavailable("Local verifier is already running.")
+        if self.process is not None or (self._batch_remaining is not None and self._batch_started):
+            raise VerificationUnavailable("Local verifier session cannot be restarted.")
+        if self._batch_remaining is not None:
+            self._batch_started = True
         started = time.perf_counter()
         try:
             self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -298,6 +301,7 @@ class VerifierClient:
             raise VerificationUnavailable("A local verifier session is already active.")
         renderer.begin_verification()
         self._batch_remaining = max_requests
+        self._batch_started = False
         try:
             self.start()
             self.batches += 1
@@ -307,6 +311,7 @@ class VerifierClient:
                 self.stop()
             finally:
                 self._batch_remaining = None
+                self._batch_started = False
             renderer.end_verification()
 
     def transcribe(self, path):
