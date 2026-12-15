@@ -185,6 +185,29 @@ class BatchTests(unittest.TestCase):
         self.assertGreater(len(marker["pieces"]), 1)
         self.assertEqual(self.stages(), [])
 
+    def test_contextual_verification_has_committed_preceding_audio(self):
+        from transcriber.narrator_synthesis import PLANNER_V2
+        self.policy = policies.registered("mlx-b8d4-pause-v1-r4")
+        text = "The keeper watched the storm and wrote in the log before the ship returned. " * 25
+        self.plan = book([text], PLANNER_V2)
+        self.assertGreater(self.plan["segment_count"], 1)
+        observed = []
+        original = narrator_n5.PolicyRun.preceding
+
+        def preceding(run, directory, job, segment, layout, piece, chosen):
+            result = original(run, directory, job, segment, layout, piece, chosen)
+            if segment["index"] and piece == 0:
+                previous = self.plan["segments"][segment["index"] - 1]
+                self.assertIsNotNone(jobs.verified_segment(directory, job, previous))
+                self.assertIsNotNone(result[2])
+                observed.append(segment["index"])
+            return result
+
+        with patch.object(narrator_n5.PolicyRun, "preceding", preceding):
+            result = self.run_job(Renderer())
+        self.assertEqual(result["state"], "research_complete")
+        self.assertEqual(observed, list(range(1, self.plan["segment_count"])))
+
     def test_batch_contract_is_explicit_and_cannot_use_serial_mode(self):
         renderer = Renderer()
         for size in (0, 8, True, None):
