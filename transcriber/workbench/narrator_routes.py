@@ -1,7 +1,7 @@
 from pathlib import Path, PurePosixPath
 
 from transcriber import narrator_contract, narrator_jobs, narrator_policy
-from transcriber.narrator_synthesis import PLANNERS, PLANNER_V2, POLICY, SynthesisError, is_digest, read_object
+from transcriber.narrator_synthesis import PLANNER_NOTES, PLANNER_V2, POLICY, SynthesisError, is_digest, read_object
 
 
 POLICY_KEYS = frozenset({"policy", "verifier_python"})
@@ -16,14 +16,16 @@ class RouteError(SynthesisError):
 
 def checked_policy_settings(value):
     present = POLICY_KEYS & set(value)
-    if "planner" in value and (value["planner"] not in PLANNERS or present != POLICY_KEYS):
+    if "planner" in value and (value["planner"] not in (POLICY, PLANNER_V2) or present != POLICY_KEYS):
         raise ValueError()
     if not present:
         return
     if present != POLICY_KEYS:
         raise ValueError()
     try:
-        narrator_policy.require_runnable(narrator_policy.registered(value["policy"]))
+        policy = narrator_policy.require_runnable(narrator_policy.registered(value["policy"]))
+        if policy["presentation"]["name"] == "spoken-notes-v1":
+            raise ValueError()
     except SynthesisError:
         raise ValueError() from None
     if not PurePosixPath(value["verifier_python"]).is_absolute():
@@ -41,6 +43,8 @@ def saved_job(config, plan):
 
 
 def policy_for(config, plan):
+    if plan.get("policy") == PLANNER_NOTES or config.get("policy") == "mlx-b8d4-spoken-notes-v1-r1":
+        raise RouteError("Note-aware synthesis is currently a CLI research route requiring the original EPUB.")
     modern = plan.get("policy", POLICY) == PLANNER_V2
     if config.get("backend") != "mlx":
         if modern:
@@ -52,6 +56,8 @@ def policy_for(config, plan):
             raise RouteError("Sentence-aware plans cannot use legacy narration checkpoints.")
         return None
     if job is not None:
+        if job["policy"] == "mlx-b8d4-spoken-notes-v1-r1":
+            raise RouteError("Note-aware synthesis requires its original EPUB and CLI research route.")
         try:
             narrator_policy.require_runnable(narrator_policy.registered(job["policy"]))
         except SynthesisError:
