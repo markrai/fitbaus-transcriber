@@ -216,8 +216,20 @@ Provenance is cross-checked against its own record, job and source text on every
 
 **Compatibility.**
 - Planner v1 is unchanged and remains the default; a golden test pins its output.
-- `verify_plan` rebuilds a plan with its own recorded planner, but only for planners the caller accepts. By default that is v1 alone, so the TITAN CUDA, legacy MLX and workbench routes never receive a v2 plan.
-- Only the verified N5 policy worker accepts both.
+- `verify_plan` rebuilds a plan with its own recorded planner, but only for planners the caller accepts. The default is v1 alone; the TITAN CUDA and legacy MLX workers remain v1-only.
+- The verified N5 policy worker accepts both. The macOS Workbench may explicitly select v2 for new plans through its private configuration:
+
+```json
+{
+  "policy": "mlx-b8d4-pause-v1-r4",
+  "verifier_python": "/Users/<you>/.venvs/narrator-verify/bin/python",
+  "planner": "sentence-chunks-v2"
+}
+```
+
+These are optional additions to the existing private narrator configuration, not a complete configuration file. Neither r4 nor planner v2 is promoted by this change. Without `planner`, new selections default to v1. The planner key requires both verified-policy settings and is not accepted on CUDA.
+
+The Workbench checks both exact plan identities for a selection before choosing a new plan. An existing project or job keeps its original planner regardless of the configured preference; if both versions exist, restore the intended project explicitly. A restored project is reconstructed against its sealed plan hash and segment count, rather than replanned according to current configuration. No existing project records or checkpoints are migrated. Preview jobs likewise retain a matching existing plan. Completed-chapter recovery remains v1-only.
 
 ## Boundary-aware verification (`risk-v2`, policy `mlx-b8d4-pause-v1-r2`, experimental)
 
