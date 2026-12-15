@@ -1,5 +1,6 @@
 import argparse
 from array import array
+from contextlib import contextmanager
 import hashlib
 import json
 from operator import mul
@@ -218,6 +219,8 @@ def serve(model):
 
 
 class VerifierClient:
+    MAX_BATCH_REQUESTS = 64
+
     def __init__(self, python, model, root):
         if not Path(python).is_absolute():
             raise VerificationUnavailable("Configure an absolute local verifier Python.")
@@ -232,10 +235,14 @@ class VerifierClient:
         self.starts = 0
         self.load_s = 0.0
         self.verify_s = 0.0
+        self._batch_remaining = None
+        self.batches = 0
         self.identity = self.start()
         self.stop()
 
     def start(self):
+        if self.process is not None:
+            raise VerificationUnavailable("Local verifier is already running.")
         started = time.perf_counter()
         try:
             self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -283,8 +290,34 @@ class VerifierClient:
             raise VerificationUnavailable("Local verifier returned an invalid response.")
         return value
 
+    @contextmanager
+    def exclusive_batch(self, renderer, max_requests):
+        if type(max_requests) is not int or not 1 <= max_requests <= self.MAX_BATCH_REQUESTS:
+            raise VerificationUnavailable("Invalid local verifier batch request limit.")
+        if self._batch_remaining is not None or self.process is not None:
+            raise VerificationUnavailable("A local verifier session is already active.")
+        renderer.begin_verification()
+        self._batch_remaining = max_requests
+        try:
+            self.start()
+            self.batches += 1
+            yield self
+        finally:
+            try:
+                self.stop()
+            finally:
+                self._batch_remaining = None
+            renderer.end_verification()
+
     def transcribe(self, path):
-        self.start()
+        batched = self._batch_remaining is not None
+        if batched:
+            if self._batch_remaining <= 0 or self.process is None:
+                self.stop()
+                raise VerificationUnavailable("Local verifier batch exhausted or failed; close the session.")
+            self._batch_remaining -= 1
+        else:
+            self.start()
         try:
             self.counter += 1
             try:
@@ -298,11 +331,16 @@ class VerifierClient:
                 raise VerificationUnavailable("Local verifier failed to transcribe a narration piece.")
             self.verify_s += float(response.get("verify_s", 0.0))
             return response["transcript"]
+        except BaseException:
+            if batched:
+                self.stop()
+            raise
         finally:
-            self.stop()
+            if not batched:
+                self.stop()
 
     def stop(self):
-        process, self.process = self.process, None
+        process = self.process
         if process is None:
             return
         if process.poll() is None:
@@ -317,6 +355,7 @@ class VerifierClient:
                 process.wait()
         if process.stdout is not None:
             process.stdout.close()
+        self.process = None
 
     def close(self):
         self.stop()
