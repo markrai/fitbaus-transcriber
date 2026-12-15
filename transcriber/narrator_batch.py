@@ -83,6 +83,7 @@ class BatchScheduler:
         self.store.put(index, pending.layout, pending.piece, pending.route, raw, render)
         self.rendered += 1
         self.render_s += render["render_s"]
+        self.run.peak_mlx_bytes = max(self.run.peak_mlx_bytes, render["peak_mlx_bytes"])
         self.refresh()
 
     def verify(self, directory, job, segment, layout, piece, route, chosen):
