@@ -6,6 +6,7 @@ import stat
 from transcriber.narrator_synthesis import (
     JOB_SCHEMA, SynthesisError, atomic_bytes, canonical, is_digest, read_object, seal, sha,
 )
+from transcriber.narrator_jobs import JobIdentityError, sealed_job
 from .audiobook_projects import project_dir
 
 
@@ -95,12 +96,10 @@ def checkpoint_inventory(config, projects):
             folder = root / entry.name
             if not entry.is_dir(follow_symlinks=False) or getattr(folder, "is_junction", lambda: False)():
                 raise SynthesisError("Invalid saved checkpoint directory")
-            job = read_object(folder / "job.json", 16384)
-            if (not isinstance(job, dict) or job.get("schema") != JOB_SCHEMA
-                    or job.get("job_id") != entry.name
-                    or not is_digest(job.get("plan_sha256"))
-                    or seal({k: v for k, v in job.items() if k != "job_id"}, "job_id") != job):
-                raise SynthesisError("Invalid saved checkpoint identity")
+            try:
+                job = sealed_job(read_object(folder / "job.json", 16384), entry.name)
+            except JobIdentityError:
+                raise SynthesisError("Invalid saved checkpoint identity") from None
             plan = job["plan_sha256"]
             if plan not in plans:
                 continue
@@ -121,7 +120,7 @@ def checkpoint_inventory(config, projects):
                             or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
                         raise SynthesisError("Invalid checkpoint storage")
                     (markers if match.group(2) == "json" else audio).add(number)
-            if not markers <= audio or markers != set(range(len(markers))):
+            if not markers <= audio or (job["schema"] == JOB_SCHEMA and markers != set(range(len(markers)))):
                 raise SynthesisError("Saved checkpoint prefix is incomplete or discontinuous")
             if markers:
                 result.setdefault(plan, []).append(len(markers))
