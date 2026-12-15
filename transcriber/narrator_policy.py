@@ -11,7 +11,7 @@ CONTENT_CLASSES = ("prose", "structured")
 PRECISIONS = {"bf16": None, "q8": (8, 8), "b8d4": (8, 4)}
 GENERATION_KEYS = {"temperature", "top_k", "top_p", "repetition_penalty", "max_tokens", "cfg_scale"}
 COMPONENTS = {
-    "presentation": {"pause-v1", "spoken-v1"},
+    "presentation": {"pause-v1", "spoken-v1", "spoken-notes-v1"},
     "segmentation": {"sentence-cap-v1", "sentence-cap-v2"},
     "classification": {"structured-blocks-v1"},
     "seeds": {"derived-v1"},
@@ -19,7 +19,7 @@ COMPONENTS = {
     "verification": {"risk-v1", "risk-v2"},
     "fallback": {"q8-then-review-v1", "review-only-v1"},
 }
-IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, "presentation": {"pause-v1", "spoken-v1"},
+IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, "presentation": {"pause-v1", "spoken-v1", "spoken-notes-v1"},
                "segmentation": {"sentence-cap-v1", "sentence-cap-v2"}, "classification": {"structured-blocks-v1"},
                "verification": {"risk-v1", "risk-v2"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
 MAX_ATTEMPTS = 4
@@ -109,6 +109,9 @@ REGISTRY["mlx-b8d4-pause-v1-r4"] = word_review(REGISTRY["mlx-b8d4-pause-v1-r3"])
 REGISTRY["mlx-b8d4-spoken-v1-r1"] = {**copy.deepcopy(REGISTRY["mlx-b8d4-pause-v1-r4"]),
                                      "name": "mlx-b8d4-spoken-v1", "revision": 1,
                                      "presentation": {"name": "spoken-v1"}}
+REGISTRY["mlx-b8d4-spoken-notes-v1-r1"] = {**copy.deepcopy(REGISTRY["mlx-b8d4-spoken-v1-r1"]),
+                                           "name": "mlx-b8d4-spoken-notes-v1",
+                                           "presentation": {"name": "spoken-notes-v1"}}
 
 
 def exact(value, keys, label):
@@ -189,7 +192,7 @@ def checked_policy(policy):
     named = policy["verification"].get("name") if isinstance(policy["verification"], dict) else None
     verification = component(policy, "verification",
                              VERIFICATION_KEYS + (("edges",) if named == "risk-v2" else ()))
-    if presentation["name"] == "spoken-v1" and (segmentation["name"] != "sentence-cap-v2" or named != "risk-v2"):
+    if presentation["name"] in ("spoken-v1", "spoken-notes-v1") and (segmentation["name"] != "sentence-cap-v2" or named != "risk-v2"):
         raise SynthesisError("Spoken presentation requires sentence-cap-v2 and risk-v2")
     if named == "risk-v2":
         edges = verification["edges"]
