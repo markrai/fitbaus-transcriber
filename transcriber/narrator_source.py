@@ -56,7 +56,13 @@ def source_bytes(path):
     return raw
 
 
-def xhtml_paragraphs(body):
+def visible_xhtml(node):
+    local = node.tag.removeprefix(XHTML)
+    return ("hidden" not in node.attrib and node.get("aria-hidden") != "true"
+            and node.tag.startswith(XHTML) and local not in VISUAL and local not in EXCLUDED)
+
+
+def xhtml_paragraphs(body, *, replacements=None):
     paragraphs, pieces = [], []
     findings = Counter()
 
@@ -92,7 +98,7 @@ def xhtml_paragraphs(body):
         if local in BLOCK_TAGS:
             flush()
         if node.text:
-            pieces.append(node.text)
+            pieces.append(replacements.get(node, node.text) if replacements is not None else node.text)
         stack.append(("leave", node))
         for child in reversed(node):
             stack.append(("tail", child))
@@ -138,8 +144,12 @@ def manifest(raw, kind, title, author, sections, *, extraction):
     return {**value, "manifest_sha256": sha(encoded)}
 
 
-def prepare_epub(raw):
+def prepare_epub(raw, *, note_references=False):
+    from . import narrator_notes
+
     stream = io.BytesIO(raw)
+    note_documents = []
+    note_candidates = note_targets = 0
     try:
         inventory = inspect_epub(stream)
         sections = []
@@ -166,14 +176,28 @@ def prepare_epub(raw):
                 if not text:
                     findings["no_extractable_text"] = 1
                 sections.append(section(index, locator, text, findings))
-    except EpubError as error:
+                if note_references:
+                    candidates, targets = narrator_notes.document_evidence(
+                        root, body, text, path, xhtml_paragraphs, visible_xhtml, BLOCK_TAGS)
+                    note_candidates += len(candidates)
+                    note_targets += len(targets)
+                    if max(note_candidates, note_targets) > narrator_notes.MAX_REFERENCES:
+                        raise narrator_notes.NoteEvidenceError("EPUB note reference or target limit exceeded")
+                    note_documents.append((index, path, candidates, targets))
+    except (EpubError, narrator_notes.NoteEvidenceError) as error:
         raise SourcePreparationError(str(error)) from None
     except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, NotImplementedError):
         raise SourcePreparationError("Invalid or unsupported EPUB archive") from None
-    return manifest(raw, "epub", inventory["title"], inventory["creator"], sections,
-                    extraction={"engine": "fitbaus-epub", "reading_order": "spine",
-                                "limitations": ["CSS visibility and complex layout not evaluated",
-                                                "visual and excluded elements require review"]})
+    extraction = {"engine": "fitbaus-epub", "reading_order": "spine",
+                  "limitations": ["CSS visibility and complex layout not evaluated",
+                                  "visual and excluded elements require review"]}
+    if note_references:
+        try:
+            extraction["note_references"] = narrator_notes.checked_evidence(
+                narrator_notes.resolve_evidence(note_documents), sections)
+        except narrator_notes.NoteEvidenceError as error:
+            raise SourcePreparationError(str(error)) from None
+    return manifest(raw, "epub", inventory["title"], inventory["creator"], sections, extraction=extraction)
 
 
 def run_pdf_tool(executable, arguments, limit, *, version=False):
@@ -399,18 +423,20 @@ def prepare_pdf_ocr(raw, language="eng"):
                                                 "Reading order, page headers, equations and figures require review"]})
 
 
-def prepare_source(path, *, ocr=False, ocr_language="eng"):
+def prepare_source(path, *, ocr=False, ocr_language="eng", note_references=False):
     path = Path(path)
     kind = path.suffix.lower()
     if kind not in (".epub", ".pdf"):
         raise SourcePreparationError("Only EPUB and PDF inputs are supported")
+    if note_references and kind != ".epub":
+        raise SourcePreparationError("Note reference evidence is supported only for EPUB inputs")
     if ocr and kind != ".pdf":
         raise SourcePreparationError("OCR is supported only for PDF inputs")
     if not ocr and ocr_language != "eng":
         raise SourcePreparationError("OCR language requires --ocr")
     raw = source_bytes(path)
     if kind == ".epub":
-        return prepare_epub(raw)
+        return prepare_epub(raw, note_references=True) if note_references else prepare_epub(raw)
     return prepare_pdf_ocr(raw, ocr_language) if ocr else prepare_pdf(raw)
 
 
@@ -419,9 +445,11 @@ def main(argv=None):
     parser.add_argument("source", type=Path)
     parser.add_argument("--ocr", action="store_true", help="Use local OCRmyPDF for PDF pages without text (Linux/WSL2)")
     parser.add_argument("--ocr-language", default="eng", help="Installed Tesseract language pack(s), e.g. eng+ara")
+    parser.add_argument("--note-references", action="store_true", help="Collect explicit EPUB note-reference spans without removing text")
     args = parser.parse_args(argv)
     try:
-        result = prepare_source(args.source, ocr=args.ocr, ocr_language=args.ocr_language)
+        result = prepare_source(args.source, ocr=args.ocr, ocr_language=args.ocr_language,
+                                note_references=args.note_references)
     except (SourcePreparationError, OSError) as error:
         print(str(error) if isinstance(error, SourcePreparationError) else "Local source preparation failed",
               file=sys.stderr)

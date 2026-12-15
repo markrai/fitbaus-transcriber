@@ -259,6 +259,20 @@ Footnote reference suppression is intentionally deferred: the existing EPUB/PDF 
 
 For a fresh experimental macOS job, select `"policy": "mlx-b8d4-spoken-v1-r1"` and `"planner": "sentence-chunks-v2"` in the private configuration alongside the existing verifier configuration. Existing jobs retain their own policies. Text and fake-worker regression tests are not listening or ASR qualification.
 
+## EPUB note reference evidence (Phase 5B.2A, experimental)
+
+```powershell
+python -m transcriber.narrator_source book.epub --note-references
+```
+
+This opt-in source preparation mode adds `extraction.note_references` to the sealed manifest. All extracted text, section hashes, findings and reading order are identical to the ordinary extractor. The default manifest and Workbench preparation remain unchanged, so old plans keep their identities.
+
+Evidence is limited to explicit EPUB `epub:type="noteref"` or accessibility `role="doc-noteref"` anchors containing a simple one-to-four-digit marker, optionally bracketed. A resolved reference has exact character offsets into the normalized section text, the original marker, the reference semantics, and the target's member, ID, section, exact note-body offsets and footnote/endnote type. The target must be a uniquely identified, explicitly typed, visible block in the linear reading order with an unambiguous extracted body. Both same-document and local cross-document targets are supported. References within note bodies, generic links, external links, missing/duplicate/hidden targets and unsupported markup are not eligible. The unresolved count includes supported numeric local reference candidates whose targets cannot be established; it is not a count of every possible footnote.
+
+The offset mapping is verified by reconstructing the exact ordinary extraction after an internal marker-tagged extraction pass. Manifest validation checks reference ordering, text, target boundaries, consistency and overlap. Evidence is bounded to 4096 references; base overrides and conflicting marker sentinels disable evidence collection for the affected document. CSS visibility remains an extraction limitation. A valid manifest seal alone is not proof of authentic markup: any future omission policy must rederive evidence from the original EPUB bytes and check that the actual note body remains in the selected reading order.
+
+**No text is suppressed by this phase.** PDF and unstructured source markers remain untouched. Phase 5B.2B will need an explicitly versioned plan/presentation integration, selection-aware note-body retention, auditable omission records and verification of the resulting spoken text. Evidence-only manifests are currently CLI research artifacts, not a new Workbench default.
+
 ## Boundary-aware verification (`risk-v2`, policy `mlx-b8d4-pause-v1-r2`, experimental)
 
 `risk-v2` keeps every `risk-v1` check. It adds opening and closing checks on prose pieces (`transcriber/narrator_edges.py`) that count missing words apart from misrecognised ones.
