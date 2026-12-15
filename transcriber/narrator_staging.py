@@ -76,7 +76,8 @@ class StagedAttempts:
         if job["schema"] == jobs.JOB_SCHEMA_V3:
             contract = jobs.read_contract(self.directory, job)
             if (contract["synthesis"]["model_sha256"] != context["model_sha256"]
-                    or contract["verification"]["identity"] != context["verifier"]):
+                    or contract["verification"]["verifier"] != {key: context["verifier"].get(key)
+                                                              for key in contract["verification"]["verifier"]}):
                 raise SynthesisError("Unverified attempt context differs from sealed contract")
 
     def checked_context(self, context):
@@ -101,8 +102,8 @@ class StagedAttempts:
         if (layout != presentation.layout_segment(segment, self.policy, layout["level"])
                 or type(piece) is not int or not 0 <= piece < len(layout["pieces"])
                 or not isinstance(route, dict) or type(route.get("attempt")) is not int
-                or route != policies.route(self.policy, layout["pieces"][piece]["content_class"],
-                                           route["attempt"], rounds)):
+                or canonical(route) != canonical(policies.route(self.policy, layout["pieces"][piece]["content_class"],
+                                                               route["attempt"], rounds))):
             raise SynthesisError("Staged layout or retry route disagrees with the policy")
         span = layout["pieces"][piece]
         spoken, _ = presentation.present_piece(segment, span, self.policy["presentation"]["name"])
