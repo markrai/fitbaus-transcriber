@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import io
 import json
@@ -75,6 +76,87 @@ class NarratorSourceTests(unittest.TestCase):
         value = {k: v for k, v in result.items() if k != "manifest_sha256"}
         self.assertEqual(result["manifest_sha256"], sha(json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")))
         self.assertEqual(result, prepare_epub(raw))
+
+    def test_note_reference_evidence_preserves_text_and_exact_offsets(self):
+        raw = epub([
+            ('<p>One [1], again<a role="doc-noteref" href="#n1"><sup>[1]</sup></a>, '
+             'and two<a xmlns:epub="http://www.idpf.org/2007/ops" epub:type="noteref" href="s1.xhtml#n2">2</a>.</p>'
+             '<aside id="n1" role="doc-footnote"><p>[1] Original footnote body.</p></aside>', "yes"),
+            ('<aside xmlns:epub="http://www.idpf.org/2007/ops" id="n2" epub:type="endnote">'
+             '<p>Second note body, retained.</p></aside>', "yes"),
+        ])
+        plain = prepare_epub(raw)
+        enriched = prepare_epub(raw, note_references=True)
+        self.assertEqual(plain["sections"], enriched["sections"])
+        self.assertEqual(plain["source_sha256"], enriched["source_sha256"])
+        self.assertNotEqual(plain["manifest_sha256"], enriched["manifest_sha256"])
+        self.assertNotIn("note_references", plain["extraction"])
+        self.assertEqual(enriched, prepare_epub(raw, note_references=True))
+        evidence = enriched["extraction"]["note_references"]
+        first, second = evidence["references"]
+        text = enriched["sections"][0]["text"]
+        self.assertEqual(text, "One [1], again[1], and two2.\n\n[1] Original footnote body.")
+        self.assertEqual(first["start"], text.index("again[1]") + len("again"))
+        self.assertEqual(text[first["start"]:first["end"]], "[1]")
+        self.assertEqual(text[second["start"]:second["end"]], "2")
+        target = first["target"]
+        self.assertEqual(text[target["start"]:target["end"]], "[1] Original footnote body.")
+        target = second["target"]
+        self.assertEqual(target["section_index"], 1)
+        self.assertEqual(enriched["sections"][1]["text"][target["start"]:target["end"]],
+                         "Second note body, retained.")
+        self.assertEqual(evidence["unresolved"], 0)
+        from transcriber.narrator_synthesis import checked_source
+        checked_source(enriched)
+
+    def test_note_evidence_excludes_ambiguous_unmarked_and_unread_targets(self):
+        raw = epub([
+            ('<p><a href="#real">1</a> <a role="doc-noteref" href="#missing">2</a> '
+             '<a role="doc-noteref" href="#ordinary">3</a> <a role="doc-noteref" href="#duplicate">4</a> '
+             '<a role="doc-noteref" href="s1.xhtml#offspine">5</a> '
+             '<a role="doc-noteref" href="https://example.org/#real">6</a> '
+             '<a role="doc-noteref" href="#real">See note 7</a> '
+             '<a role="doc-noteref" href="#hidden">8</a> '
+             '<a role="doc-noteref" href="#real" hidden="hidden">9</a></p>'
+             '<p id="ordinary">Ordinary body.</p>'
+             '<aside id="real" role="doc-footnote"><p>Actual note text.</p>'
+             '<p><a role="doc-noteref" href="#real">10</a></p></aside>'
+             '<aside id="duplicate" role="doc-footnote">Duplicate note.</aside><p id="duplicate">Other.</p>'
+             '<div hidden="hidden"><aside id="hidden" role="doc-footnote">Hidden note.</aside></div>', "yes"),
+            ('<aside id="offspine" role="doc-footnote">Nonlinear note.</aside>', "no"),
+        ])
+        result = prepare_epub(raw, note_references=True)
+        self.assertEqual(result["sections"], prepare_epub(raw)["sections"])
+        evidence = result["extraction"]["note_references"]
+        self.assertEqual(evidence["references"], [])
+        self.assertEqual(evidence["unresolved"], 5)
+
+    def test_note_metadata_is_validated_even_after_manifest_is_resealed(self):
+        from transcriber.narrator_synthesis import SynthesisError, checked_source, seal
+        raw = epub([('<p>Text<a role="doc-noteref" href="#n">1</a>.</p>'
+                     '<aside id="n" role="doc-footnote">Note text.</aside>', "yes")])
+        original = prepare_epub(raw, note_references=True)
+        for mutate in (
+            lambda evidence: evidence["references"][0].update(start=0),
+            lambda evidence: evidence["references"][0]["target"].update(section_index=99),
+            lambda evidence: evidence["references"].append(copy.deepcopy(evidence["references"][0])),
+            lambda evidence: evidence.update(unresolved=-1),
+        ):
+            with self.subTest(mutate=mutate):
+                changed = copy.deepcopy(original)
+                mutate(changed["extraction"]["note_references"])
+                changed = seal({k: v for k, v in changed.items() if k != "manifest_sha256"}, "manifest_sha256")
+                with self.assertRaises(SynthesisError):
+                    checked_source(changed)
+
+    def test_note_reference_option_is_epub_only_and_explicit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "book.epub"
+            path.write_bytes(epub([("<p>Text.</p>", "yes")]))
+            self.assertNotIn("note_references", prepare_source(path)["extraction"])
+            self.assertEqual(prepare_source(path, note_references=True)["extraction"]["note_references"]["references"], [])
+            with self.assertRaisesRegex(SourcePreparationError, "only for EPUB"):
+                prepare_source(path.with_suffix(".pdf"), note_references=True)
 
     def test_hidden_script_math_and_layout_are_explicit(self):
         result = prepare_epub(epub([("<p>A<span hidden='hidden'>secret</span> B<script>bad()</script> C.</p>"
