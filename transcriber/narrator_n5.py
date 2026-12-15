@@ -18,7 +18,7 @@ from .narrator_synthesis import MAX_REVIEW_BYTES, SynthesisError, atomic_bytes, 
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = "fitbaus.narrator-policy-run/v1"
+SCHEMA = jobs.RUN_SCHEMA
 MAX_BATCH = 512
 
 
@@ -128,33 +128,44 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
             jobs.open_policy_job(root, plan, profile_sha256, adapter_id, policy, expected_job) as (directory, job):
         run = PolicyRun(policy, renderer, verifier, scratch)
         state = jobs.job_state(directory, job, plan)
-        done = set(state["accepted"]) | set(state["needs_review"])
+        accepted, review = set(state["accepted"]), set(state["needs_review"])
+        frames = state["audio_frames"]
 
-        def report(generated):
-            current = jobs.job_state(directory, job, plan)
+        def report(generated, segment=None, outcome=None):
             if progress is not None:
-                progress({"job_id": job["job_id"], "adapter_sha256": adapter_id, "plan_sha256": plan["plan_sha256"],
-                          "policy": job["policy"], "segment_count": plan["segment_count"],
-                          "completed_segments": len(current["accepted"]),
-                          "needs_review_segments": len(current["needs_review"]),
-                          "generated_segments": generated, "audio_frames": current["audio_frames"]})
-            return current
-        state = report(0)
+                event = {"job_id": job["job_id"], "adapter_sha256": adapter_id, "plan_sha256": plan["plan_sha256"],
+                         "policy": job["policy"], "segment_count": plan["segment_count"],
+                         "completed_segments": len(accepted), "needs_review_segments": len(review),
+                         "generated_segments": generated, "audio_frames": frames}
+                if segment is not None:
+                    event.update(last_segment=segment, last_outcome=outcome)
+                progress(event)
+        report(0)
         generated = 0
         for segment in plan["segments"]:
-            if segment["index"] in done:
+            if segment["index"] in accepted or segment["index"] in review:
                 continue
             if generated >= max_new or (stop is not None and stop.exists()):
                 break
-            run.segment(directory, job, segment)
+            outcome = run.segment(directory, job, segment)
+            if outcome == "accepted":
+                found = jobs.verified_segment(directory, job, segment)
+                if found is None:
+                    raise SynthesisError("Committed narration checkpoint failed verification")
+                accepted.add(segment["index"])
+                frames += found[1]["frames"]
+            else:
+                review.add(segment["index"])
             generated += 1
-            state = report(generated)
-        outcome = ("research_complete" if state["complete"] else
-                   "needs_review" if not state["pending"] else "paused")
+            report(generated, segment["index"], outcome)
+        pending = plan["segment_count"] - len(accepted) - len(review)
+        outcome = ("research_complete" if len(accepted) == plan["segment_count"] else
+                   "needs_review" if not pending else "paused")
+        state = {"accepted": accepted, "needs_review": sorted(review), "pending": pending, "audio_frames": frames}
         return {"schema": SCHEMA, "job_id": job["job_id"], "policy": job["policy"],
                 "policy_sha256": job["policy_sha256"], "adapter_sha256": adapter_id,
                 "segment_count": plan["segment_count"], "completed_segments": len(state["accepted"]),
-                "needs_review_segments": state["needs_review"], "pending_segments": len(state["pending"]),
+                "needs_review_segments": state["needs_review"], "pending_segments": state["pending"],
                 "generated_segments": generated, "audio_frames": state["audio_frames"], "state": outcome,
                 "attempts": run.attempts, "retries": run.retries, "fallback_attempts": run.fallbacks,
                 "relayouts": run.relayouts, "rejection_reasons": run.reasons, "render_s": run.render_s,

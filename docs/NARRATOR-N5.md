@@ -106,3 +106,31 @@ Recovery:
 - A stop request or the segment budget ends the run between segments. The result reports `paused`, `needs_review` or `research_complete`, along with attempt, retry, fallback, re-layout and rejection-reason counts and timings for loading, rendering and verification.
 
 The worker runs under the existing GPU reservation (`gpu_worker narrator mlx-policy …`). The production `mlx` route and `narrator_mlx.py` are unchanged.
+
+## Workbench opt-in (macOS)
+
+The production default is unchanged. The workbench uses a verified policy only when the private macOS `narrator.json` names one, and both keys must be present:
+
+```json
+"policy": "mlx-b8d4-pause-v1-r1",
+"verifier_python": "/Users/<you>/.venvs/narrator-verify/bin/python"
+```
+
+The verifier Python must be absolute, with `mlx-whisper` and the `mlx-community/whisper-large-v3-turbo` model available offline. Windows/WSL (CUDA) configurations do not accept these keys.
+
+How a book is routed:
+
+| Saved narration for this selection | Route |
+|---|---|
+| none, policy not configured | legacy BF16 (`narrator_mlx`), as before |
+| none, policy configured | the configured policy, as a new v2 job |
+| a v1 job | legacy BF16, always: v1 jobs resume with their original adapter and settings |
+| a v2 job | that job's own policy, whatever is configured now. The verifier must be configured, otherwise the run stops with an actionable message and nothing is changed |
+
+Workbench states:
+- **Needs passage review**: no passages are pending, and at least one passage has exhausted its attempts. The book panel lists each such passage with its section, an excerpt and the reasons in plain words. No audio is accepted for these passages, and the audiobook is not mastered, because assembly refuses gaps. All attempts are kept. Reopening the project shows the same state without rendering anything again.
+- **Local verification unavailable**: the run paused because the verifier failed. Accepted audio is retained.
+
+Progress is verified as it happens: each accepted passage is checked against its transactional checkpoint as it is reported, and the run's final report must match a full re-verification of the job's checkpoints.
+
+Completed-chapter recovery (copying chapters from an earlier job into a new selection) still supports only v1 jobs.
