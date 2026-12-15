@@ -95,11 +95,16 @@ def document_evidence(root, body, text, member, extract, visible, block_tags):
         return [], {}
     counts = Counter(node.get("id") for node in root.iter() if node.get("id"))
     candidates, targets, replacements = [], {}, {}
+    note_count = 0
     for node, in_note, in_link in visible_nodes(body, visible):
         kind = note_semantics(node)
         if kind and not in_note and node.tag.removeprefix(XHTML) in block_tags:
+            note_count += 1
+            if note_count > MAX_REFERENCES:
+                raise NoteEvidenceError("EPUB note target limit exceeded")
             ident = node.get("id")
-            if ident and len(ident) <= 256 and counts[ident] == 1:
+            if (ident and len(ident) <= 256 and counts[ident] == 1
+                    and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in ident)):
                 note_text, _ = extract(node)
                 span = unique_body_span(text, note_text)
                 if span:
@@ -184,6 +189,7 @@ def checked_evidence(value, sections):
             or len(value["references"]) + value["unresolved"] > MAX_REFERENCES):
         fail()
     previous = (-1, 0)
+    targets = {}
     for row in value["references"]:
         if (not isinstance(row, dict) or set(row) != {"section_index", "member", "start", "end", "text",
                                                      "semantics", "target"}
@@ -199,7 +205,21 @@ def checked_evidence(value, sections):
                 or target["kind"] not in ("footnote", "endnote") or not isinstance(target["id"], str)
                 or not 1 <= len(target["id"]) <= 256 or not any(c.isalpha() for c in checked_span(target))):
             fail()
-        if (target["section_index"] == row["section_index"]
-                and row["start"] < target["end"] and row["end"] > target["start"]):
+        note_text = sections[target["section_index"]]["text"]
+        if unique_body_span(note_text, checked_span(target)) != (target["start"], target["end"]):
+            fail()
+        identity = (target["member"], target["id"])
+        if identity in targets and targets[identity] != target:
+            fail()
+        targets[identity] = target
+    spans = sorted((t["section_index"], t["start"], t["end"]) for t in targets.values())
+    if any(a[0] == b[0] and a[2] > b[1] for a, b in zip(spans, spans[1:])):
+        fail()
+    position = 0
+    for row in value["references"]:
+        while position < len(spans) and (spans[position][0], spans[position][2]) <= (row["section_index"], row["start"]):
+            position += 1
+        if (position < len(spans) and spans[position][0] == row["section_index"]
+                and spans[position][1] < row["end"]):
             fail()
     return value
