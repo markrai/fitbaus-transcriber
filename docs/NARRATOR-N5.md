@@ -247,6 +247,18 @@ These are optional additions to the existing private narrator configuration, not
 
 The Workbench checks both exact plan identities for a selection before choosing a new plan. An existing project or job keeps its original planner regardless of the configured preference; if both versions exist, restore the intended project explicitly. A restored project is reconstructed against its sealed plan hash and segment count, rather than replanned according to current configuration. No existing project records or checkpoints are migrated. Preview jobs likewise retain a matching existing plan. Completed-chapter recovery remains v1-only.
 
+## Spoken-text presentation (`spoken-v1`, policy `mlx-b8d4-spoken-v1-r1`, experimental)
+
+This opt-in candidate builds on r4 and requires `sentence-chunks-v2`, `sentence-cap-v2` and `risk-v2`. It is not a default or a qualified replacement. In addition to pause punctuation, it expands lowercase `r.`, `ca.` and `fl.` immediately after an opening parenthesis (optionally spaced) when followed by a three- or four-digit integer date: reigned, circa, flourished. It spells explicit chapter-heading numerals 1–99, including canonical uppercase Roman numerals and a chapter label separated from its numeral by line breaks. Other numbers, ambiguous abbreviations, bracketed references and footnote content are preserved. No general number normalization or omission is authorized.
+
+The extracted source and sealed plan are unchanged. The piece layout hashes the actual transformed text; the renderer checks that hash and the verifier compares against the same spoken text rather than treating the expansion as an omission or insertion. Contextual corroboration uses the spoken presentation of the previous accepted piece or segment. Piece sizing accounts for the expanded text, retains the existing generation length limit and refuses a split through a recognized heading or date expression within a segment.
+
+Attempt verification evidence records the presentation name, source and spoken hashes, exact spoken text and ordered edits (source offsets relative to the piece, original text, replacement and rule). Readers validate this evidence against the source and sealed layout. Existing pause-v1 attempt records, generation policies and their policy hashes are unchanged. New behavior changes bound implementation digests, so an old sealed contract must still use its original compatible runtime for synthesis.
+
+Footnote reference suppression is intentionally deferred: the existing EPUB/PDF extraction loses structural reference identity, and a numeric pattern alone cannot establish that it is a footnote marker. A future source-metadata revision must preserve exact reference spans, distinguish note bodies, and support explicit omission provenance before any marker can be skipped. Historical book plans must not be rewritten.
+
+For a fresh experimental macOS job, select `"policy": "mlx-b8d4-spoken-v1-r1"` and `"planner": "sentence-chunks-v2"` in the private configuration alongside the existing verifier configuration. Existing jobs retain their own policies. Text and fake-worker regression tests are not listening or ASR qualification.
+
 ## Boundary-aware verification (`risk-v2`, policy `mlx-b8d4-pause-v1-r2`, experimental)
 
 `risk-v2` keeps every `risk-v1` check. It adds opening and closing checks on prose pieces (`transcriber/narrator_edges.py`) that count missing words apart from misrecognised ones.
