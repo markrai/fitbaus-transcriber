@@ -8,7 +8,9 @@ from .narrator_synthesis import MAX_SEGMENT_CHARS, SynthesisError
 
 PRESENTATION = "pause-v1"
 SPOKEN_PRESENTATION = "spoken-v1"
-PRESENTATIONS = (PRESENTATION, SPOKEN_PRESENTATION)
+NOTES_PRESENTATION = "spoken-notes-v1"
+SPOKEN_PRESENTATIONS = (SPOKEN_PRESENTATION, NOTES_PRESENTATION)
+PRESENTATIONS = (PRESENTATION, *SPOKEN_PRESENTATIONS)
 CLASSIFICATION = "structured-blocks-v1"
 SEGMENTATION = "sentence-cap-v1"
 SEGMENTATION_V2 = "sentence-cap-v2"
@@ -25,7 +27,13 @@ MAX_PIECES = 32
 MAX_LEVEL = 3
 
 
-def present(span_text, presentation=PRESENTATION):
+def present(span_text, presentation=PRESENTATION, *, note_omissions=None):
+    if presentation == NOTES_PRESENTATION:
+        if note_omissions is None:
+            raise SynthesisError("Note presentation requires a sealed omission list")
+        return present_notes(span_text, note_omissions)
+    if note_omissions is not None:
+        raise SynthesisError("Note omissions require the note-aware presentation")
     if presentation == SPOKEN_PRESENTATION:
         return present_spoken(span_text)
     if presentation != PRESENTATION:
@@ -145,8 +153,51 @@ def present_spoken(span_text):
     return apply_spoken_edits(span_text, edits), edits
 
 
+def local_notes(notes, start, end):
+    result = []
+    for row in notes:
+        a, b = row["start"], row["end"]
+        if a < end and b > start:
+            if not start <= a < b <= end:
+                raise SynthesisError("Piece splits a sealed note marker")
+            result.append({**row, "start": a - start, "end": b - start})
+    return result
+
+
+def present_notes(source, notes):
+    _, edits = present_spoken(source)
+    previous = 0
+    for row in notes:
+        a, b = row["start"], row["end"]
+        if (type(a) is not int or type(b) is not int or not previous <= a < b <= len(source)
+                or row["text"] != source[a:b]
+                or not re.fullmatch(r"(?:[0-9]{1,4}|\[[0-9]{1,4}\])", row["text"])):
+            raise SynthesisError("Invalid sealed note marker")
+        if any(a < edit["source_end"] and b > edit["source_start"] for edit in edits):
+            raise SynthesisError("Note marker overlaps a spoken-text transformation")
+        replacement = " " if a and b < len(source) and source[a - 1].isalnum() and source[b].isalnum() else ""
+        edits.append({"source_start": a, "source_end": b, "source": row["text"], "spoken": replacement,
+                      "rule": "selected-note-reference", "target": row["target"], "semantics": row["semantics"]})
+        previous = b
+    edits.sort(key=lambda edit: (edit["source_start"], edit["source_end"]))
+    spoken = apply_spoken_edits(source, edits)
+    if not any(c.isalnum() for c in spoken):
+        raise SynthesisError("Note omission would leave no spoken words")
+    return spoken, edits
+
+
+def present_piece(segment, span, presentation):
+    start, end = span["start"], span["end"]
+    notes = segment.get("note_omissions")
+    if presentation == NOTES_PRESENTATION:
+        if notes is None:
+            raise SynthesisError("Note presentation requires a sealed omission list")
+        notes = local_notes(notes, start, end)
+    return present(segment["text"][start:end], presentation, note_omissions=notes)
+
+
 def presentation_evidence(source, spoken, edits, presentation):
-    if presentation != SPOKEN_PRESENTATION:
+    if presentation not in SPOKEN_PRESENTATIONS:
         raise SynthesisError("Spoken-text evidence requires the explicit presentation policy")
     if apply_spoken_edits(source, edits) != spoken:
         raise SynthesisError("Spoken text does not match the recorded edits")
@@ -249,10 +300,18 @@ def sentence_cuts(text, start, end, segmentation):
 
 
 def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENTATION,
-           presentation=PRESENTATION):
+           presentation=PRESENTATION, note_omissions=None):
     def rendered(a, b):
         source = text[a:b]
-        return present(source, presentation)[0] if presentation == SPOKEN_PRESENTATION and source.strip() else source
+        if not source.strip() or presentation == PRESENTATION:
+            return source
+        try:
+            notes = local_notes(note_omissions, a, b) if note_omissions is not None else None
+            return present(source, presentation, note_omissions=notes)[0]
+        except SynthesisError:
+            if presentation != NOTES_PRESENTATION:
+                raise
+            return ""
 
     def fits(a, b):
         value = rendered(a, b)
@@ -264,7 +323,9 @@ def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENT
     if minimum == 1 and fits(start, end):
         return [(start, end)]
     fallback = None
-    protected = protected_spans(text) if presentation == SPOKEN_PRESENTATION else ()
+    protected = protected_spans(text) if presentation in SPOKEN_PRESENTATIONS else []
+    if note_omissions is not None:
+        protected.extend((row["start"], row["end"]) for row in note_omissions)
     for pattern in ("sentences", CLAUSE_BOUNDARY, WHITESPACE):
         found = (sentence_cuts(text, start, end, segmentation) if pattern == "sentences"
                  else [start + m.end() for m in pattern.finditer(text[start:end])])
@@ -279,7 +340,7 @@ def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENT
     return fallback
 
 
-def grouped(text, entries, group, letters_per_s, cap, presentation=PRESENTATION):
+def grouped(text, entries, group, letters_per_s, cap, presentation=PRESENTATION, note_omissions=None):
     spans, position = [], 0
     while position < len(entries):
         width = min(group, len(entries) - position)
@@ -287,12 +348,13 @@ def grouped(text, entries, group, letters_per_s, cap, presentation=PRESENTATION)
                 text[entries[position][0]:entries[position + width - 1][1]], letters_per_s) > cap:
             width -= 1
         a, b = entries[position][0], entries[position + width - 1][1]
-        spans.extend(capped(text, a, b, letters_per_s, cap, presentation=presentation))
+        spans.extend(capped(text, a, b, letters_per_s, cap, presentation=presentation,
+                            note_omissions=note_omissions))
         position += width
     return spans
 
 
-def layout(text, policy, level=0):
+def layout(text, policy, level=0, *, note_omissions=None):
     segmentation = policy["segmentation"]
     presentation = policy["presentation"]["name"]
     if (presentation not in PRESENTATIONS or policy["classification"]["name"] != CLASSIFICATION
@@ -300,6 +362,8 @@ def layout(text, policy, level=0):
         raise SynthesisError("Unsupported presentation, classification or segmentation policy")
     if not isinstance(text, str) or not text.strip():
         raise SynthesisError("Expected a nonempty segment")
+    if (presentation == NOTES_PRESENTATION) != (note_omissions is not None):
+        raise SynthesisError("Note presentation and sealed omission list must agree")
     if type(level) is not int or not 0 <= level <= MAX_LEVEL:
         raise SynthesisError("Invalid re-layout level")
     cap = segmentation["max_audio_s"]
@@ -312,18 +376,28 @@ def layout(text, policy, level=0):
             end = len(text)
         if kind == "structured":
             spans = grouped(text, entry_spans(text, start, end), max(1, segmentation["structured_group"] - level),
-                            segmentation["structured_letters_per_s"], cap, presentation)
+                            segmentation["structured_letters_per_s"], cap, presentation, note_omissions)
         else:
             spans = capped(text, start, end, segmentation["letters_per_s"], cap, level + 1, segmentation["name"],
-                           presentation)
+                           presentation, note_omissions)
         pieces.extend((a, b, kind) for a, b in spans)
     if (not 1 <= len(pieces) <= MAX_PIECES or "".join(text[a:b] for a, b, _ in pieces) != text
             or any(not text[a:b].strip() for a, b, _ in pieces)):
         raise SynthesisError("Invalid lossless piece layout")
-    if presentation == SPOKEN_PRESENTATION:
+    if presentation in SPOKEN_PRESENTATIONS:
         protected = protected_spans(text)
+        if note_omissions is not None:
+            protected.extend((row["start"], row["end"]) for row in note_omissions)
         if any(a < cut < b for a, b in protected for cut, _, _ in pieces):
             raise SynthesisError("Piece layout would split a spoken-text transformation")
+    segment = {"text": text}
+    if note_omissions is not None:
+        segment["note_omissions"] = note_omissions
     return {"level": level, "pieces": [{"start": a, "end": b, "content_class": kind,
-                                        "spoken_sha256": sha(present(text[a:b], presentation)[0].encode("utf-8"))}
+                                        "spoken_sha256": sha(present_piece(segment, {"start": a, "end": b},
+                                                                             presentation)[0].encode("utf-8"))}
                                        for a, b, kind in pieces]}
+
+
+def layout_segment(segment, policy, level=0):
+    return layout(segment["text"], policy, level, note_omissions=segment.get("note_omissions"))
