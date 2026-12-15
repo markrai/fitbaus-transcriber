@@ -168,13 +168,20 @@ def audiobook_plan(source, request, planner=PLANNER_V1):
 
 
 def workbench_plan(config, source, review, legacy, *, restored=None, book=False, chapter_recovery=False):
-    if chapter_recovery:
+    if chapter_recovery and restored is None:
         return legacy
     if restored == legacy["plan_sha256"]:
         return legacy
     if config.get("backend") != "mlx" and restored is None:
         return legacy
-    modern = create_plan(source, review, PLANNER_V2)
+    try:
+        modern = create_plan(source, review, PLANNER_V2)
+    except SynthesisError:
+        raise NarratorUIError("The selected source could not form a sentence-aware plan.") from None
+    if chapter_recovery:
+        if restored == modern["plan_sha256"]:
+            raise NarratorUIError("Completed-chapter recovery supports legacy plans only.", 409)
+        return legacy
     if restored == modern["plan_sha256"]:
         selected = modern
     elif config.get("backend") != "mlx":
