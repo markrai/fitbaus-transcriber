@@ -160,7 +160,7 @@ Excluding content is not a review action. A section the operator does not want n
 
 So an edit that cannot change a sample still strands the job, and so does a package install or an OS update.
 
-**v3 jobs.** New verified-policy jobs are sealed instead under an explicit runtime contract (`transcriber/narrator_contract.py`, schema `fitbaus.narrator-synthesis-contract/v1`). The job's `adapter_sha256` holds the contract's identity, and `contract.json` keeps the contract itself. The contract binds three parts:
+**v3 jobs.** New verified-policy jobs are sealed instead under an explicit runtime contract (`transcriber/narrator_contract.py`, schema `fitbaus.narrator-synthesis-contract/v2`). The job's `adapter_sha256` holds the contract's identity, and `contract.json` keeps the contract itself. The contract binds three parts:
 
 | Part | Bound content |
 |---|---|
@@ -168,15 +168,11 @@ So an edit that cannot change a sample still strands the job, and so does a pack
 | verification | the verdict, edge, silence and equivalence code, planner v2's sentence detector (used by the edge checks), the verifier service, and the verifier's identity (model hash, packages, options) |
 | runtime | Python major.minor, operating system and major release, machine |
 
+Contract v2 expands the original dependency manifest: audio format and join limits, policy validation and retry bounds, reference/model identity helpers, worker orchestration, checkpoint acceptance and history readers, verifier client, model lookup and digest helpers. Symbol-bound modules also bind their top-level imports to detect changed imported aliases. The explicit manifest is intentionally conservative: changes to bound orchestration or import statements may require a fresh job even if a particular edit would not affect audio. This is not a general Python dependency analyzer or a hash of all third-party package contents.
+
 **How code is bound.** Bound code is hashed as its normalised syntax tree. Comments, docstrings, formatting and line endings do not count. A bound symbol that disappears fails closed.
 
-**What is not bound.** The planner and the presentation policy are bound through the job's plan and policy hashes. Everything else is application code:
-- the workbench and the review;
-- storage and provenance;
-- progress reporting;
-- the rest of the orchestration outside `PolicyRun`.
-
-Changing application code never invalidates a job. Each attempt's provenance records which implementation produced it.
+**What is not bound.** The planner and presentation policy are also bound through the job's plan and policy hashes. Workbench, UI, unrelated storage helpers, provenance reporting and standalone progress reporting are excluded. Changes to the explicit binding manifest require a new contract schema. Each attempt's provenance records which implementation produced it.
 
 **What a change permits.**
 
@@ -185,9 +181,12 @@ Changing application code never invalidates a job. Each attempt's provenance rec
 | Application code only | Synthesis continues in the same job; each attempt's provenance records the new implementation |
 | Verification part only | Synthesis in the job is refused (verdicts must stay homogeneous). The audio stays valid and could be re-verified under the new verifier without regeneration (not implemented yet) |
 | Synthesis or runtime part, the plan (including its planner), the voice or the policy | A new job is required |
+| Different contract schema | Refused; use the original qualified checkout and environment, or create a separate job while retaining the existing audio |
 | Anything that cannot be established as compatible (missing or invalid contract, a symbol that cannot be found, a tampered `contract.json`) | Refused |
 
 A refusal names the part that changed. Existing audio is always retained.
+
+**Existing v3 jobs with contract v1.** Their original manifest, digest, job identity and checkpoint format are preserved. Readers continue to validate their sealed v1 contract using the v1 manifest. New workers compute v2 contracts, so continuing synthesis in a v1-contract job is refused rather than inventing historical dependency hashes. Completed audio remains readable; resume with the original qualified checkout and environment. No automatic migration or continuation record is introduced.
 
 **Jobs made before contracts.** A v2 job made before this change keeps its whole-file adapter identity. It is resumed only under that identity, exactly as before, and it is never migrated. Continuation records for existing v2 jobs are a separate, unimplemented decision.
 
