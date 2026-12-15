@@ -149,6 +149,14 @@ def validate_manifest(value, reference):
             or total_bytes != value["text_bytes"] or type(value.get("word_count")) is not int
             or total_words != value["word_count"]):
         raise QualificationError("Candidate aggregate text counts disagree")
+    if "note_references" in value["extraction"]:
+        from .narrator_notes import NoteEvidenceError, checked_evidence
+        if value["source_format"] != "epub":
+            raise QualificationError("Note reference evidence requires an EPUB source")
+        try:
+            checked_evidence(value["extraction"]["note_references"], value["sections"])
+        except NoteEvidenceError as error:
+            raise QualificationError(str(error)) from None
     total_sample = 0
     for row in reference["sections"]:
         index = row["index"]
