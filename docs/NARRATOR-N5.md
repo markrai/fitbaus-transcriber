@@ -237,3 +237,22 @@ Provenance is cross-checked against its own record, job and source text on every
 | Review (`edge-uncertain`) | The words are misrecognised, or the readings disagree | The current round ends without regeneration and without acceptance |
 
 The r1 policies and their verdicts are unchanged.
+
+## Sentence-aware piece layout (`sentence-cap-v2`, policy `mlx-b8d4-pause-v1-r3`, experimental)
+
+A segment whose estimated audio exceeds the 60 s generation cap is split into pieces. `sentence-cap-v1` cuts after any `.`, `!` or `?` followed by whitespace. That includes "(r. 610–641)", "Adam H. Becker" and "Jan. 1840". The `risk-v2` replay of the qualification book found pieces that start after such a cut and lose their first words in both readings ("610–641", "645–715", "Becker").
+
+`sentence-cap-v2` cuts at the sentence and paragraph starts found by planner v2's detector. If a sentence is still too long, it falls back to clause and then word boundaries, exactly as before.
+
+Policy `mlx-b8d4-pause-v1-r3` is `r2` with this layout. `sentence-cap-v1` layouts are byte-identical to before on every retained plan.
+
+Measured on the retained plans, counting later pieces that start inside a sentence:
+
+| Book | Planner | v1 layout | v2 layout |
+|---|---|---|---|
+| Qualification book | v1 | 5 | 0 |
+| Qualification book | v2 | 6 | 0 |
+| Independent book | v1 | 8 | 3 (all clause cuts in over-long sentences) |
+| Independent book | v2 | 6 | 1 (a clause cut) |
+
+The planner module is bound in the runtime contract, so a planner change requires a new job.

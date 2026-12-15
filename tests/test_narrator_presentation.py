@@ -128,6 +128,31 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaises(SynthesisError):
             presentation.layout(PROSE, rules)
 
+    def test_sentence_cap_v2_never_cuts_after_abbreviations_initials_or_dates(self):
+        text = (" ".join(f"Herakleios (r. 610–641) wrote to Adam H. Becker and to Dr. Morgan in Jan. {year}, and "
+                         f"the reply reached St. Catherine's by the {n}th." for n, year in
+                         enumerate(range(1840, 1852), 4)) + " The archive closed at 5 p.m. That was all.")
+        v1 = presentation.sentence_cuts(text, 0, len(text), presentation.SEGMENTATION)
+        v2 = presentation.sentence_cuts(text, 0, len(text), presentation.SEGMENTATION_V2)
+        self.assertTrue(any(text[:cut].endswith(("(r. ", "H. ", "Dr. ", "Jan. ", "St. ")) for cut in v1))
+        self.assertFalse(any(text[:cut].endswith(("(r. ", "H. ", "Dr. ", "Jan. ", "St. ")) for cut in v2))
+        self.assertTrue(all(text[cut - 2:cut] in (". ",) for cut in v2))
+        rules = policies.registered("mlx-b8d4-pause-v1-r3")
+        for level in range(4):
+            pieces = self.check(text, rules, level)
+            self.assertGreater(len(pieces), level)
+            for piece in pieces[1:]:
+                self.assertIn(piece["start"], v2)
+
+    def test_sentence_cap_v2_keeps_v1_cuts_where_sentences_are_unambiguous(self):
+        text = ("The keeper wrote every evening in the log. " * 18).strip()
+        v1 = presentation.layout(text, policy())
+        v3 = presentation.layout(text, policies.registered("mlx-b8d4-pause-v1-r3"))
+        self.assertEqual(v1, v3)
+        clauses = ", ".join(["the long grey line of the breakwater"] * 30)
+        self.assertEqual(presentation.layout(clauses, policy()),
+                         presentation.layout(clauses, policies.registered("mlx-b8d4-pause-v1-r3")))
+
     def test_components_are_registered_as_implemented(self):
         missing = policies.missing_components(policy())
         for name in ("presentation:pause-v1", "segmentation:sentence-cap-v1",

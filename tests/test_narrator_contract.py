@@ -86,6 +86,7 @@ class ContractSourceTests(unittest.TestCase):
             ("narrator_presentation.py", 'replacement = " " if before', 'replacement = "  " if before'),
             ("narrator_segmentation.py", "writer.setframerate(24000)", "writer.setframerate(22050)"),
             ("narrator_n5.py", "self.retries += route[\"attempt\"] > 0", "self.retries += route[\"attempt\"] > 1"),
+            ("narrator_planner.py", "ff n nn sec art ps mt ft dept est", "ff n nn sec art ps mt ft dept est fwd"),
         ]
         for name, old, new in edits:
             with self.subTest(name=name, old=old):
@@ -110,8 +111,6 @@ class ContractSourceTests(unittest.TestCase):
         self.assertEqual(contracts.consequence(["verification"]), "reverify")
         other = build(self.dir, verifier={**VERIFIER, "model_sha256": "f" * 64})
         self.assertEqual(contracts.changes(build(self.dir), other), ["verification"])
-        self.edit("narrator_planner.py", "ff n nn sec art ps mt ft dept est", "ff n nn sec art ps mt ft dept est fwd")
-        self.assertEqual(contracts.changes(self.base, build(self.dir)), ["verification"])
 
     def test_missing_or_duplicated_bound_symbols_fail_closed(self):
         self.edit("narrator_policy.py", "def route(", "def route_v2(")

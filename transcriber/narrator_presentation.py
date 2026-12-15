@@ -1,6 +1,7 @@
 import re
 import unicodedata
 
+from .narrator_planner import sentence_starts
 from .narrator_qualification import sha
 from .narrator_synthesis import SynthesisError
 
@@ -8,6 +9,8 @@ from .narrator_synthesis import SynthesisError
 PRESENTATION = "pause-v1"
 CLASSIFICATION = "structured-blocks-v1"
 SEGMENTATION = "sentence-cap-v1"
+SEGMENTATION_V2 = "sentence-cap-v2"
+SEGMENTATIONS = (SEGMENTATION, SEGMENTATION_V2)
 SENTENCE_BOUNDARY = re.compile(r"""(?:[.!?]["'”’)]*\s+|\n\s*\n\s*)""")
 CLAUSE_BOUNDARY = re.compile(r"""(?:[,;:—–]["'”’)]*\s+|\n\s*)""")
 WHITESPACE = re.compile(r"\s+")
@@ -132,7 +135,15 @@ def balanced(cuts, fits, size, minimum):
     return None
 
 
-def capped(text, start, end, letters_per_s, cap, minimum=1):
+def sentence_cuts(text, start, end, segmentation):
+    """Sentence and paragraph starts inside text[start:end]: punctuation followed by whitespace for
+    sentence-cap-v1, planner v2's sentence detector for sentence-cap-v2."""
+    if segmentation == SEGMENTATION_V2:
+        return [start + position for position in sentence_starts(text[start:end])]
+    return [start + m.end() for m in SENTENCE_BOUNDARY.finditer(text[start:end])]
+
+
+def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENTATION):
     def fits(a, b):
         return text[a:b].strip() and estimated_seconds(text[a:b], letters_per_s) <= cap
 
@@ -141,9 +152,10 @@ def capped(text, start, end, letters_per_s, cap, minimum=1):
     if minimum == 1 and estimated_seconds(text[start:end], letters_per_s) <= cap:
         return [(start, end)]
     fallback = None
-    for pattern in (SENTENCE_BOUNDARY, CLAUSE_BOUNDARY, WHITESPACE):
-        cuts = sorted({start, end, *(start + m.end() for m in pattern.finditer(text[start:end])
-                                    if 0 < m.end() < end - start)})
+    for pattern in ("sentences", CLAUSE_BOUNDARY, WHITESPACE):
+        found = (sentence_cuts(text, start, end, segmentation) if pattern == "sentences"
+                 else [start + m.end() for m in pattern.finditer(text[start:end])])
+        cuts = sorted({start, end, *(cut for cut in found if start < cut < end)})
         spans = balanced(cuts, fits, size, min(minimum, len(cuts) - 1))
         if spans is not None and len(spans) >= minimum:
             return spans
@@ -169,7 +181,7 @@ def grouped(text, entries, group, letters_per_s, cap):
 def layout(text, policy, level=0):
     segmentation = policy["segmentation"]
     if (policy["presentation"]["name"] != PRESENTATION or policy["classification"]["name"] != CLASSIFICATION
-            or segmentation["name"] != SEGMENTATION):
+            or segmentation["name"] not in SEGMENTATIONS):
         raise SynthesisError("Unsupported presentation, classification or segmentation policy")
     if not isinstance(text, str) or not text.strip():
         raise SynthesisError("Expected a nonempty segment")
@@ -187,7 +199,7 @@ def layout(text, policy, level=0):
             spans = grouped(text, entry_spans(text, start, end), max(1, segmentation["structured_group"] - level),
                             segmentation["structured_letters_per_s"], cap)
         else:
-            spans = capped(text, start, end, segmentation["letters_per_s"], cap, level + 1)
+            spans = capped(text, start, end, segmentation["letters_per_s"], cap, level + 1, segmentation["name"])
         pieces.extend((a, b, kind) for a, b in spans)
     if (not 1 <= len(pieces) <= MAX_PIECES or "".join(text[a:b] for a, b, _ in pieces) != text
             or any(not text[a:b].strip() for a, b, _ in pieces)):
