@@ -204,13 +204,15 @@ def workbench_plan(config, source, review, legacy, *, restored=None, book=False,
         selected = matches[0] if matches else (modern if config.get("planner") == PLANNER_V2 else legacy)
     if selected["policy"] == PLANNER_V2:
         try:
-            terminal = (book and config.get("backend") == "mlx"
-                        and narrator_routes.saved_terminal_job(config, selected) is not None)
+            narrator_routes.policy_for(config, selected)
+        except narrator_routes.RouteError as error:
+            try:
+                terminal = (book and config.get("backend") == "mlx"
+                            and narrator_routes.saved_terminal_job(config, selected) is not None)
+            except (OSError, ValueError, TypeError, RecursionError):
+                raise NarratorUIError("Saved narration could not be verified; existing audio retained.", 409) from None
             if not terminal:
-                narrator_routes.policy_for(config, selected)
-        except (OSError, SynthesisError, ValueError, TypeError, RecursionError) as error:
-            raise NarratorUIError(str(error) if isinstance(error, SynthesisError) else
-                                  "Saved narration could not be verified; existing audio retained.", 409) from None
+                raise NarratorUIError(str(error), 409) from None
     return selected
 
 
