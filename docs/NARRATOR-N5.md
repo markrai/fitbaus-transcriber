@@ -273,6 +273,16 @@ The offset mapping is verified by reconstructing the exact ordinary extraction a
 
 **No text is suppressed by this phase.** PDF and unstructured source markers remain untouched. Phase 5B.2B will need an explicitly versioned plan/presentation integration, selection-aware note-body retention, auditable omission records and verification of the resulting spoken text. Evidence-only manifests are currently CLI research artifacts, not a new Workbench default.
 
+## Selection-aware note presentation (Phase 5B.2B, experimental)
+
+The CLI research candidate `mlx-b8d4-spoken-notes-v1-r1` uses `sentence-notes-v1` (plan schema v3) and `spoken-notes-v1`. It builds on the existing spoken presentation without changing old policy identities. Prepare the source with `--note-references`, explicitly review the sections, and create the plan with `--planner sentence-notes-v1`. Each segment preserves its original source text and hashes and records an explicit `note_omissions` list.
+
+Only structurally resolved markers whose target note body is in an included section may be suppressed. A marker that crosses a segment boundary, overlaps another recognized presentation transformation, or would leave a segment without words stays in the text. Piece layout refuses splits through authorized markers and cannot produce an empty spoken piece. Ordinary bracketed numbers, unresolved references and note bodies remain. The intended spoken text, exact omission spans, reference semantics and target identities are recorded in the attempt's verification evidence. Verification and contextual corroboration use the same intended spoken text as synthesis.
+
+For `policy-run`, supply the original EPUB with `--original-epub <path>` in addition to the existing source, review, plan and model/voice options. The worker checks the EPUB identity, re-extracts the structural evidence and rebuilds the exact reviewed plan before opening the synthesis job. A forged or merely resealed manifest cannot authorize an omission. Retained attempt evidence is reconstructed on read; checkpoints cannot be reused under changed source, plan or policy identity.
+
+This candidate is CLI-only until Workbench integration can retain and reverify the original EPUB across preparation, restart and resume. Its policy and planner are explicitly refused in Workbench configuration. No production default is changed. Actual corpus coverage, pronunciation, verification accuracy and GPU behavior remain to be qualified.
+
 ## Boundary-aware verification (`risk-v2`, policy `mlx-b8d4-pause-v1-r2`, experimental)
 
 `risk-v2` keeps every `risk-v1` check. It adds opening and closing checks on prose pieces (`transcriber/narrator_edges.py`) that count missing words apart from misrecognised ones.
