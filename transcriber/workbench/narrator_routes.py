@@ -1,10 +1,11 @@
 from pathlib import Path, PurePosixPath
 
 from transcriber import narrator_jobs, narrator_policy
-from transcriber.narrator_synthesis import SynthesisError, is_digest, read_object
+from transcriber.narrator_synthesis import PLANNERS, PLANNER_V2, POLICY, SynthesisError, is_digest, read_object
 
 
 POLICY_KEYS = frozenset({"policy", "verifier_python"})
+PLANNER_KEYS = frozenset({"planner"})
 OUTCOMES = ("accepted", "needs_review")
 RUN_STATES = ("research_complete", "needs_review", "paused")
 
@@ -15,6 +16,8 @@ class RouteError(SynthesisError):
 
 def checked_policy_settings(value):
     present = POLICY_KEYS & set(value)
+    if "planner" in value and (value["planner"] not in PLANNERS or present != POLICY_KEYS):
+        raise ValueError()
     if not present:
         return
     if present != POLICY_KEYS:
@@ -38,10 +41,15 @@ def saved_job(config, plan):
 
 
 def policy_for(config, plan):
+    modern = plan.get("policy", POLICY) == PLANNER_V2
     if config.get("backend") != "mlx":
+        if modern:
+            raise RouteError("Sentence-aware plans require the verified macOS MLX route.")
         return None
     job = saved_job(config, plan)
     if job is not None and job["schema"] == narrator_jobs.JOB_SCHEMA:
+        if modern:
+            raise RouteError("Sentence-aware plans cannot use legacy narration checkpoints.")
         return None
     if job is not None:
         try:
@@ -53,6 +61,8 @@ def policy_for(config, plan):
             raise RouteError("This book's saved narration uses verified generation policy %s. Configure the local "
                              "verifier (policy and verifier_python) to continue." % job["policy"])
         return job["policy"]
+    if modern and not POLICY_KEYS <= set(config):
+        raise RouteError("Sentence-aware plans require a configured generation policy and local verifier.")
     return config.get("policy")
 
 
