@@ -33,7 +33,8 @@ from .narrator_synthesis import SynthesisError
 
 SCHEMA_V1 = "fitbaus.narrator-synthesis-contract/v1"
 SCHEMA = "fitbaus.narrator-synthesis-contract/v2"
-SCHEMAS = (SCHEMA_V1, SCHEMA)
+BATCH_SCHEMA = "fitbaus.narrator-synthesis-contract/v3"
+SCHEMAS = (SCHEMA_V1, SCHEMA, BATCH_SCHEMA)
 WHOLE = "*"
 IMPORTS = "@imports"
 SYNTHESIS = {
@@ -84,6 +85,17 @@ VERIFICATION_V2 = {
     **VERIFICATION,
     "narrator_verifier.py": (*VERIFICATION["narrator_verifier.py"], "VERIFIER_PACKAGES",
                              "model_directory", "directory_digest", "VerifierClient"),
+}
+SYNTHESIS_V3 = {
+    **SYNTHESIS_V2,
+    "narrator_batch.py": WHOLE,
+    "narrator_staging.py": WHOLE,
+    "narrator_provenance.py": WHOLE,
+    "narrator_source.py": WHOLE,
+    "narrator_notes.py": WHOLE,
+    "narrator_synthesis.py": WHOLE,
+    "narrator_jobs.py": WHOLE,
+    "narrator_n5.py": (*SYNTHESIS_V2["narrator_n5.py"], "job_identity"),
 }
 SYNTHESIS_PACKAGES = ("mlx", "mlx-metal", "mlx-audio", "mlx-lm", "numpy", "transformers", "tokenizers",
                       "safetensors", "huggingface-hub", "soundfile", "scipy", "librosa", "einops")
@@ -161,6 +173,8 @@ def tables(schema):
         return SYNTHESIS, VERIFICATION
     if schema == SCHEMA:
         return SYNTHESIS_V2, VERIFICATION_V2
+    if schema == BATCH_SCHEMA:
+        return SYNTHESIS_V3, VERIFICATION_V2
     raise SynthesisError("Unsupported synthesis contract schema")
 
 
@@ -171,7 +185,7 @@ def contract(model_sha256, verifier_identity, *, source_dir=None, packages=None,
         raise SynthesisError("The synthesis contract needs the verifier identity")
     directory = Path(source_dir) if source_dir is not None else Path(__file__).resolve().parent
     synthesis, verification = tables(schema)
-    include_imports = schema == SCHEMA
+    include_imports = schema != SCHEMA_V1
     return {"schema": schema,
             "synthesis": {"model_sha256": model_sha256, "bindings": bindings(synthesis, directory, include_imports=include_imports),
                           "packages": installed_packages() if packages is None else packages},
@@ -199,7 +213,7 @@ def checked(value):
         bound = value[part]["bindings"]
         if not isinstance(bound, dict) or set(bound) != set(table) or any(
                 not isinstance(bound[name], dict) or set(bound[name]) != ({WHOLE} if names == WHOLE else
-                                                                        set(names) | ({IMPORTS} if value["schema"] == SCHEMA else set()))
+                                                                        set(names) | ({IMPORTS} if value["schema"] != SCHEMA_V1 else set()))
                 or not all(is_digest(v) for v in bound[name].values()) for name, names in table.items()):
             raise SynthesisError("Synthesis contract bindings are invalid")
     return value

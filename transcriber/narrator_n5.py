@@ -80,14 +80,24 @@ class PolicyRun:
                                                                segment["text"][span["start"]:span["end"]]),
                 "context_text": context_text if context_audio is not None else "", "corroborate": corroborate}
 
+    def render_attempt(self, segment, layout, piece, route):
+        span = layout["pieces"][piece]
+        spoken, _ = narrator_presentation.present_piece(segment, span, self.policy["presentation"]["name"])
+        if sha(spoken.encode("utf-8")) != span["spoken_sha256"]:
+            raise SynthesisError("Spoken input differs from the sealed layout")
+        return self.renderer.attempt(spoken, route)
+
     def attempt(self, directory, job, segment, layout, piece, route, chosen=()):
+        raw, render = self.render_attempt(segment, layout, piece, route)
+        return self.verify_attempt(directory, job, segment, layout, piece, route, raw, render, self.context, chosen)
+
+    def verify_attempt(self, directory, job, segment, layout, piece, route, raw, render, context, chosen=()):
         span = layout["pieces"][piece]
         source = segment["text"][span["start"]:span["end"]]
         presentation = self.policy["presentation"]["name"]
         spoken, edits = narrator_presentation.present_piece(segment, span, presentation)
         if sha(spoken.encode("utf-8")) != span["spoken_sha256"]:
             raise SynthesisError("Spoken input differs from the sealed layout")
-        raw, render = self.renderer.attempt(spoken, route)
         probe = self.scratch / "verify.wav"
         atomic_bytes(probe, raw)
         transcript = self.verifier.transcribe(probe)
@@ -96,7 +106,7 @@ class PolicyRun:
                                             self.edge_context(directory, job, segment, layout, piece, chosen, raw))
         if presentation in narrator_presentation.SPOKEN_PRESENTATIONS:
             verdict["presentation"] = narrator_presentation.presentation_evidence(source, spoken, edits, presentation)
-        provenance = narrator_provenance.attempt(self.context, job, self.plan, self.policy, segment, layout, piece,
+        provenance = narrator_provenance.attempt(context, job, self.plan, self.policy, segment, layout, piece,
                                                  route, raw, verdict)
         record = jobs.attempt_record(job, segment, layout, piece, route, raw, render, verdict, provenance)
         jobs.write_attempt(directory, record, raw)
@@ -109,7 +119,8 @@ class PolicyRun:
             self.reasons[reason] = self.reasons.get(reason, 0) + 1
         return record, raw
 
-    def segment(self, directory, job, segment):
+    def segment(self, directory, job, segment, *, attempt=None, finalize=True):
+        attempt = self.attempt if attempt is None else attempt
         level = jobs.layout_level(directory, segment["index"])
         rounds = jobs.regeneration_rounds(directory, segment["index"])
         while True:
@@ -132,7 +143,7 @@ class PolicyRun:
                     if route is None:
                         exhausted.append(piece)
                         break
-                    history.append(self.attempt(directory, job, segment, layout, piece, route, chosen))
+                    history.append(attempt(directory, job, segment, layout, piece, route, chosen))
                     if history[-1][0]["outcome"] == "passed":
                         passed = history[-1]
                 if relayout:
@@ -141,15 +152,18 @@ class PolicyRun:
                     chosen.append(passed)
             if relayout:
                 level += 1
-                self.relayouts += 1
+                if finalize:
+                    self.relayouts += 1
                 continue
             if exhausted:
                 rows = [record for piece in exhausted for record, _ in
                         jobs.piece_attempts(directory, job, segment, layout, piece, jobs.MAX_ATTEMPT_FILES)]
-                jobs.mark_review(directory, job, segment, layout, rows,
-                                 sorted({reason for row in rows for reason in row["verification"]["reasons"]}))
+                if finalize:
+                    jobs.mark_review(directory, job, segment, layout, rows,
+                                     sorted({reason for row in rows for reason in row["verification"]["reasons"]}))
                 return "needs_review"
-            jobs.commit_segment(directory, job, segment, layout, chosen)
+            if finalize:
+                jobs.commit_segment(directory, job, segment, layout, chosen)
             return "accepted"
 
 
@@ -176,7 +190,11 @@ def stop_path():
 
 
 def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, verifier, *, max_new, context,
-                   expected_job=None, progress=None, stop=None, contract=None, note_epub=None, note_review=None):
+                   expected_job=None, progress=None, stop=None, contract=None, note_epub=None, note_review=None,
+                   batch_size=None):
+    if batch_size is not None or (contract is not None and contract.get("schema") == narrator_contract.BATCH_SCHEMA):
+        from . import narrator_batch
+        narrator_batch.check_mode(batch_size, contract)
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
     presentation = policy["presentation"]["name"]
@@ -200,6 +218,9 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
         if context is None or context["implementation"]["adapter_sha256"] != adapter_id:
             raise SynthesisError("Attempt provenance does not belong to this worker")
         run = PolicyRun(policy, renderer, verifier, scratch, plan, context)
+        scheduler = (narrator_batch.BatchScheduler(run, directory, job, batch_size) if batch_size is not None else None)
+        if scheduler is not None:
+            scheduler.recover()
         state = jobs.job_state(directory, job, plan)
         accepted, review = set(state["accepted"]), set(state["needs_review"])
         frames = state["audio_frames"]
@@ -215,12 +236,9 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
                 progress(event)
         report(0)
         generated = 0
-        for segment in plan["segments"]:
-            if segment["index"] in accepted or segment["index"] in review:
-                continue
-            if generated >= max_new or (stop is not None and stop.exists()):
-                break
-            outcome = run.segment(directory, job, segment)
+
+        def completed(segment, outcome):
+            nonlocal generated, frames
             if outcome == "accepted":
                 found = jobs.verified_segment(directory, job, segment)
                 if found is None:
@@ -231,6 +249,16 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
                 review.add(segment["index"])
             generated += 1
             report(generated, segment["index"], outcome)
+
+        if scheduler is not None:
+            scheduler.execute(accepted, review, max_new, stop, completed)
+        else:
+            for segment in plan["segments"]:
+                if segment["index"] in accepted or segment["index"] in review:
+                    continue
+                if generated >= max_new or (stop is not None and stop.exists()):
+                    break
+                completed(segment, run.segment(directory, job, segment))
         pending = plan["segment_count"] - len(accepted) - len(review)
         outcome = ("research_complete" if len(accepted) == plan["segment_count"] else
                    "needs_review" if not pending else "paused")
@@ -241,17 +269,20 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
                 "needs_review_segments": state["needs_review"], "pending_segments": state["pending"],
                 "generated_segments": generated, "audio_frames": state["audio_frames"], "state": outcome,
                 "attempts": run.attempts, "retries": run.retries, "fallback_attempts": run.fallbacks,
-                "relayouts": run.relayouts, "rejection_reasons": run.reasons, "render_s": run.render_s,
-                "peak_mlx_bytes": run.peak_mlx_bytes, "research_only": True, "synthesis_qualified": False}
+                "relayouts": run.relayouts, "rejection_reasons": run.reasons,
+                "render_s": scheduler.render_s if scheduler is not None else run.render_s,
+                "peak_mlx_bytes": run.peak_mlx_bytes, "research_only": True, "synthesis_qualified": False,
+                **({"batch": scheduler.metrics()} if scheduler is not None else {})}
 
 
-def job_identity(root, plan, model_sha256, verifier_identity):
+def job_identity(root, plan, model_sha256, verifier_identity, batch_size=None):
     """New jobs are sealed under an explicit synthesis runtime contract. A plan whose saved job predates
     contracts (fitbaus.narrator-job/v2) keeps its whole-file adapter identity, exactly as before."""
     saved = jobs.plan_jobs(root, plan["plan_sha256"])
-    if saved and saved[0]["schema"] == jobs.JOB_SCHEMA_V2:
+    if saved and saved[0]["schema"] == jobs.JOB_SCHEMA_V2 and batch_size is None:
         return None, narrator_mlx_runtime.adapter_identity(model_sha256, verifier_identity)
-    contract = narrator_contract.contract(model_sha256, verifier_identity)
+    schema = narrator_contract.SCHEMA if batch_size is None else narrator_contract.BATCH_SCHEMA
+    contract = narrator_contract.contract(model_sha256, verifier_identity, schema=schema)
     return contract, narrator_contract.identity(contract)
 
 
@@ -291,7 +322,8 @@ def policy_run(args):
             raise SynthesisError("B1 reference verification failed") from None
         verifier = narrator_verifier.VerifierClient(args.verifier_python, policy["verification"]["model"], ROOT)
         try:
-            contract, adapter_id = job_identity(args.work_dir, plan, args.model_sha256, verifier.identity)
+            batch_size = getattr(args, "batch_size", None)
+            contract, adapter_id = job_identity(args.work_dir, plan, args.model_sha256, verifier.identity, batch_size)
             renderer = narrator_mlx_runtime.PolicyRenderer(model, audio, text.read_text(encoding="utf-8").strip(),
                                                            policy)
             context = narrator_provenance.worker_context(
@@ -300,7 +332,8 @@ def policy_run(args):
                                     verifier, max_new=args.max_new, context=context,
                                     expected_job=os.environ.get("FITBAUS_NARRATOR_EXPECTED_JOB"),
                                     progress=progress_printer(), stop=stop_path(), contract=contract,
-                                    note_epub=note_epub, note_review=review if note_epub is not None else None)
+                                    note_epub=note_epub, note_review=review if note_epub is not None else None,
+                                    batch_size=batch_size)
         finally:
             verifier.close()
     swap_after = narrator_mlx_runtime.swap_counters()
@@ -314,6 +347,9 @@ def policy_run(args):
         "swapout_bytes": (swap_after["swapouts_bytes"] - swap_before["swapouts_bytes"]
                           if swap_before and swap_after else None),
         "memory_pressure_free_percent": narrator_mlx_runtime.memory_pressure_free_percent()}
+    if batch_size is not None:
+        result["performance"].update(renderer_releases=renderer.releases, renderer_release_s=renderer.release_s,
+                                     last_release=renderer.last_release, verifier_batches=verifier.batches)
     return result
 
 
@@ -328,6 +364,7 @@ def main(argv=None):
     run.add_argument("--policy", required=True)
     run.add_argument("--original-epub", type=Path)
     run.add_argument("--max-new", type=int, required=True)
+    run.add_argument("--batch-size", type=int, choices=range(1, 8))
     run.add_argument("--accept-research-license", action="store_true")
     args = parser.parse_args(argv)
     if not args.accept_research_license:

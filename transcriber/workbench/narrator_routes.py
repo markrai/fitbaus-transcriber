@@ -57,6 +57,8 @@ def policy_for(config, plan):
             raise RouteError("Sentence-aware plans cannot use legacy narration checkpoints.")
         return None
     if job is not None:
+        if job.get("contract_schema") == narrator_contract.BATCH_SCHEMA:
+            raise RouteError("This experimental batch job requires its original CLI runtime and explicit batch size. Existing audio is retained.")
         if (job["policy"] == NOTE_POLICY) != (planner == PLANNER_NOTES):
             raise RouteError("Saved narration policy and note-aware planner disagree.")
         try:
@@ -114,6 +116,8 @@ def saved_terminal_job(config, plan):
 
 
 def regeneration_refusal(config, job):
+    if job.get("contract_schema") == narrator_contract.BATCH_SCHEMA:
+        return "This experimental batch job requires the original CLI runtime for regeneration."
     if job["schema"] == narrator_jobs.JOB_SCHEMA_V3 and job["contract_schema"] != narrator_contract.SCHEMA:
         return "This saved narration uses an older synthesis contract. Restore the original qualified checkout and environment before requesting regeneration."
     if config.get("backend") != "mlx" or not POLICY_KEYS <= set(config):
