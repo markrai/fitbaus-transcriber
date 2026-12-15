@@ -281,7 +281,23 @@ Only structurally resolved markers whose target note body is in an included sect
 
 For `policy-run`, supply the original EPUB with `--original-epub <path>` in addition to the existing source, review, plan and model/voice options. The worker checks the EPUB identity, re-extracts the structural evidence and rebuilds the exact reviewed plan before opening the synthesis job. A forged or merely resealed manifest cannot authorize an omission. Retained attempt evidence is reconstructed on read; checkpoints cannot be reused under changed source, plan or policy identity.
 
-This candidate is CLI-only until Workbench integration can retain and reverify the original EPUB across preparation, restart and resume. Its policy and planner are explicitly refused in Workbench configuration. No production default is changed. Actual corpus coverage, pronunciation, verification accuracy and GPU behavior remain to be qualified.
+### Workbench integration (Phase 5B.3)
+
+The macOS Workbench can now opt into this candidate using both settings in its private narrator configuration:
+
+```json
+{
+  "policy": "mlx-b8d4-spoken-notes-v1-r1",
+  "verifier_python": "/Users/<you>/.venvs/narrator-verify/bin/python",
+  "planner": "sentence-notes-v1"
+}
+```
+
+Upload and source review continue to use the ordinary extraction. When the note planner is selected, the Workbench re-extracts structural evidence from the original EPUB and requires the sections, text and findings to match exactly before sealing the corresponding reviewed note plan. Existing ordinary plans take precedence over the configured preference; ambiguous matching versions require explicit project restoration. Restore saved note projects from the project collection, including after changing the configured planner. Their sealed manifest and plan hashes determine reconstruction, not current defaults.
+
+Before each synthesis invocation, the Workbench validates the original EPUB identity and retains an exact private copy under the plan-specific input directory. The worker receives that file through `--original-epub` and independently re-derives the reviewed plan. A changed retained copy is refused rather than overwritten. A preview cannot suppress a reference whose note body is outside its selected section. Completed-chapter recovery remains restricted to the original planner. No existing project, plan or checkpoint is migrated.
+
+No production default is changed. The opt-in policy's actual corpus coverage, pronunciation, verification accuracy and GPU behavior remain to be qualified.
 
 ## Boundary-aware verification (`risk-v2`, policy `mlx-b8d4-pause-v1-r2`, experimental)
 

@@ -12,7 +12,7 @@ import time
 from transcriber.narrator_source import MAX_SOURCE_BYTES, SourcePreparationError, prepare_epub
 from transcriber.narrator_synthesis import (
     JOB_SCHEMA, MAX_JOB_AUDIO_BYTES, MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
-    POLICY as PLANNER_V1, PLANNER_V2, checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal, sha,
+    POLICY as PLANNER_V1, PLANNER_V2, PLANNER_NOTES, checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal, sha,
 )
 from transcriber.narrator_jobs import (
     VERSIONED_JOB_SCHEMAS, JobIdentityError, job_route, job_state, sealed_job, verified_segment,
@@ -214,6 +214,67 @@ def workbench_plan(config, source, review, legacy, *, restored=None, book=False,
             if not terminal:
                 raise NarratorUIError(str(error), 409) from None
     return selected
+
+
+def workbench_selection(config, source, review, legacy, epub_raw, *, restored=None, book=False, chapter_recovery=False):
+    enriched = "note_references" in source["extraction"]
+    if not enriched and config.get("planner") != PLANNER_NOTES:
+        return source, review, workbench_plan(config, source, review, legacy, restored=restored,
+                                             book=book, chapter_recovery=chapter_recovery)
+    if config.get("backend") != "mlx" and not enriched:
+        raise NarratorUIError("Note-aware plans require the verified macOS MLX route.", 409)
+    try:
+        if not isinstance(epub_raw, bytes) or sha(epub_raw) != source["source_sha256"]:
+            raise SynthesisError("Original EPUB identity changed")
+        ordinary = prepare_epub(epub_raw) if enriched else source
+        notes = prepare_epub(epub_raw, note_references=True)
+        if enriched and notes != source:
+            raise SynthesisError("Saved note reference evidence changed")
+        for candidate in (ordinary, notes):
+            checked_source(candidate)
+            if (candidate["source_sha256"] != source["source_sha256"]
+                    or candidate["sections"] != source["sections"]
+                    or len(canonical(candidate)) > MAX_JSON_BYTES):
+                raise SynthesisError("Source review differs from extracted EPUB")
+        ordinary_review = {**review, "source_manifest_sha256": ordinary["manifest_sha256"]}
+        note_review = {**review, "source_manifest_sha256": notes["manifest_sha256"]}
+        choices = [(ordinary, ordinary_review, create_plan(ordinary, ordinary_review, PLANNER_V1)),
+                   (ordinary, ordinary_review, create_plan(ordinary, ordinary_review, PLANNER_V2)),
+                   (notes, note_review, create_plan(notes, note_review, PLANNER_NOTES))]
+        exact = [choice for choice in choices if choice[2]["plan_sha256"] == restored]
+        if chapter_recovery:
+            if exact and exact[0][2]["policy"] != PLANNER_V1:
+                raise NarratorUIError("Completed-chapter recovery supports legacy plans only.", 409)
+            return choices[0]
+        if exact:
+            selected = exact[0]
+        else:
+            existing = {plan["plan_sha256"] for _, _, plan in choices
+                        if narrator_routes.saved_job(config, plan) is not None}
+            if book:
+                inventory = list_projects(config)
+                if inventory.get("skipped") or inventory.get("truncated"):
+                    raise SynthesisError("Saved project inventory is incomplete")
+                existing.update(row["plan_sha256"] for row in inventory["projects"])
+            matches = [choice for choice in choices if choice[2]["plan_sha256"] in existing]
+            if len(matches) > 1:
+                raise NarratorUIError("Multiple saved planner versions match this selection. Restore the intended project first.", 409)
+            selected = matches[0] if matches else next(
+                choice for choice in choices if choice[2]["policy"] == config.get("planner", PLANNER_V1))
+        if selected[2]["policy"] != PLANNER_V1:
+            try:
+                narrator_routes.policy_for(config, selected[2])
+            except narrator_routes.RouteError:
+                if not (book and config.get("backend") == "mlx"
+                        and narrator_routes.saved_terminal_job(config, selected[2]) is not None):
+                    raise
+        return selected
+    except NarratorUIError:
+        raise
+    except narrator_routes.RouteError as error:
+        raise NarratorUIError(str(error), 409) from None
+    except (OSError, SynthesisError, ValueError, TypeError, KeyError, StopIteration, RecursionError):
+        raise NarratorUIError("Original EPUB or saved narration identities could not be verified; planning refused.", 409) from None
 
 
 def assemble_audiobook(config, source, plan, result, epub_raw, *, progress=None):
@@ -508,7 +569,7 @@ def save_mlx_performance(directory, result, subprocess_s):
         return
 
 
-def render_preview(config, source, review, plan, max_new=1, progress=None):
+def render_preview(config, source, review, plan, max_new=1, progress=None, *, epub_raw=None):
     root = Path(config["work_dir"])
     if root.is_symlink() or root.resolve().is_relative_to(ROOT):
         raise SynthesisError("Invalid private preview workspace")
@@ -516,15 +577,21 @@ def render_preview(config, source, review, plan, max_new=1, progress=None):
     directory = inputs / plan["plan_sha256"]
     if inputs.is_symlink() or directory.is_symlink():
         raise SynthesisError("Invalid preview input directory")
-    directory.mkdir(parents=True, exist_ok=True)
-    for name, value in (("source", source), ("review", review), ("plan", plan)):
-        persist(directory / (name + ".json"), canonical(value))
     try:
         policy = narrator_routes.policy_for(config, plan)
     except narrator_routes.RouteError as error:
         raise NarratorUIError(str(error), 409) from None
     if policy:
         config = {**config, "narration_policy": policy}
+    if policy == narrator_routes.NOTE_POLICY:
+        if (not isinstance(epub_raw, bytes) or not 0 < len(epub_raw) <= MAX_SOURCE_BYTES
+                or sha(epub_raw) != source["source_sha256"] or sha(epub_raw) != plan["source_sha256"]):
+            raise SynthesisError("Note-aware narration requires the original verified EPUB")
+    directory.mkdir(parents=True, exist_ok=True)
+    if policy == narrator_routes.NOTE_POLICY:
+        persist(directory / narrator_routes.ORIGINAL_EPUB, epub_raw)
+    for name, value in (("source", source), ("review", review), ("plan", plan)):
+        persist(directory / (name + ".json"), canonical(value))
     started = time.perf_counter()
     result = run_command(command_for(config, directory, max_new, progress is not None), progress,
                          failure_log=directory / "breeze-last-failure.log")
@@ -898,8 +965,7 @@ class NarratorWorkbench:
                 raise NarratorUIError("The selected source could not form a valid preview plan.") from None
             config = read_config()
             self.require_clean_storage(config)
-            source = self.source
-            plan = workbench_plan(config, source, review, plan)
+            source, review, plan = workbench_selection(config, self.source, review, plan, self.epub_raw)
             self.running = True
             self.state = "running"
             self.error = None
@@ -918,7 +984,8 @@ class NarratorWorkbench:
         result = None
         error = None
         try:
-            root, report = render_preview(config, source, review, plan, max_new)
+            original = {"epub_raw": self.epub_raw} if plan["policy"] == PLANNER_NOTES else {}
+            root, report = render_preview(config, source, review, plan, max_new, **original)
             accepted = report.get("accepted_segments")
             if accepted is not None and (report["needs_review_segments"] or not accepted
                                          or accepted != list(range(len(accepted)))):
@@ -972,14 +1039,15 @@ class NarratorWorkbench:
                 raise NarratorUIError("The selected sections could not form a valid audiobook plan.") from None
             config = read_config()
             self.require_clean_storage(config)
-            plan = workbench_plan(config, self.source, review, plan, restored=self.restored_plan_sha256,
-                                  book=True, chapter_recovery=recovery_job is not None)
+            source, review, plan = workbench_selection(config, self.source, review, plan, self.epub_raw,
+                                                        restored=self.restored_plan_sha256, book=True,
+                                                        chapter_recovery=recovery_job is not None)
             if recovery_job is None and plan["plan_sha256"] == self.restored_plan_sha256:
                 if self.recovery_error:
                     raise NarratorUIError(self.recovery_error, 409)
                 if self.recovery:
                     config = {**config, "expected_job_id": self.recovery["job_id"]}
-            source, epub_raw = self.source, self.epub_raw
+            epub_raw = self.epub_raw
             try:
                 outputs = list_books(config)
                 if outputs["truncated"]:
@@ -1316,7 +1384,8 @@ class NarratorWorkbench:
                         baseline = self.observe_progress(book, event, baseline, generated_before)
 
                 try:
-                    _, report = render_preview(config, source, review, plan, AUDIOBOOK_BUDGET, progress)
+                    original = {"epub_raw": book["epub_raw"]} if plan["policy"] == PLANNER_NOTES else {}
+                    _, report = render_preview(config, source, review, plan, AUDIOBOOK_BUDGET, progress, **original)
                 finally:
                     with self.lock:
                         book["active_seconds"] = book.get("active_seconds", 0) + time.monotonic() - book.pop("batch_started")
@@ -1469,6 +1538,8 @@ class NarratorWorkbench:
             try:
                 record, raw = read_project(config, request["project_id"])
                 source = prepare_epub(raw)
+                if source["manifest_sha256"] != record["manifest_sha256"]:
+                    source = prepare_epub(raw, note_references=True)
                 checked_source(source)
                 if (source["manifest_sha256"] != record["manifest_sha256"]
                         or len(canonical(source)) > MAX_JSON_BYTES):
@@ -1478,6 +1549,9 @@ class NarratorWorkbench:
                                                         "reviewed": True, "license": True})
                 if plan["plan_sha256"] != record["plan_sha256"]:
                     plan = create_plan(source, review, PLANNER_V2)
+                if (plan["plan_sha256"] != record["plan_sha256"]
+                        and "note_references" in source["extraction"]):
+                    plan = create_plan(source, review, PLANNER_NOTES)
                 if (plan["plan_sha256"] != record["plan_sha256"]
                         or plan["segment_count"] != record["segment_count"]):
                     raise SynthesisError("Saved narration plan changed")
