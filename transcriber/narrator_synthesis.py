@@ -18,11 +18,13 @@ from .narrator_reference import NarratorError, verify_reference
 REVIEW_SCHEMA = "fitbaus.narrator-source-review/v1"
 PLAN_SCHEMA = "fitbaus.narrator-plan/v1"
 PLAN_SCHEMA_V2 = "fitbaus.narrator-plan/v2"
+PLAN_SCHEMA_V3 = "fitbaus.narrator-plan/v3"
 JOB_SCHEMA = "fitbaus.narrator-research-job/v1"
 CHECKPOINT_SCHEMA = "fitbaus.narrator-audio-checkpoint/v1"
 POLICY = "exact-source-chunks-v1"
 PLANNER_V2 = "sentence-chunks-v2"
-PLANNERS = (POLICY, PLANNER_V2)
+PLANNER_NOTES = "sentence-notes-v1"
+PLANNERS = (POLICY, PLANNER_V2, PLANNER_NOTES)
 MAX_SEGMENT_CHARS = 800
 MAX_SEGMENTS = 100000
 MAX_REVIEW_BYTES = 4 * 1024 * 1024
@@ -133,12 +135,50 @@ def create_plan(source, review, planner=POLICY):
             segments.append(segment)
     if not segments:
         raise SynthesisError("Narration plan has no included text")
-    return seal({"schema": PLAN_SCHEMA if planner == POLICY else PLAN_SCHEMA_V2, "policy": planner,
+    if planner == PLANNER_NOTES:
+        attach_note_omissions(source, segments, omitted)
+    schema = {POLICY: PLAN_SCHEMA, PLANNER_V2: PLAN_SCHEMA_V2, PLANNER_NOTES: PLAN_SCHEMA_V3}[planner]
+    return seal({"schema": schema, "policy": planner,
                  "source_sha256": source["source_sha256"],
                  "source_manifest_sha256": source["manifest_sha256"],
                  "review_sha256": sha(canonical(review)), "omitted_sections": omitted,
                  "segments": segments, "segment_count": len(segments),
                  "synthesis_qualified": False}, "plan_sha256")
+
+
+def attach_note_omissions(source, segments, omitted):
+    from .narrator_presentation import protected_spans
+
+    evidence = source["extraction"].get("note_references")
+    if source["source_format"] != "epub" or evidence is None:
+        raise SynthesisError("Note-aware plans require sealed EPUB reference evidence")
+    selected = set(range(len(source["sections"]))) - set(omitted)
+    references = {}
+    for row in evidence["references"]:
+        if row["section_index"] in selected and row["target"]["section_index"] in selected:
+            references.setdefault(row["section_index"], []).append(row)
+    positions = {}
+    for segment in segments:
+        index, start, end = segment["section_index"], segment["start_char"], segment["end_char"]
+        text = segment["text"]
+        candidates = references.get(index, ())
+        cursor = positions.get(index, 0)
+        while cursor < len(candidates) and candidates[cursor]["end"] <= start:
+            cursor += 1
+        protected = protected_spans(text)
+        rows = []
+        while cursor < len(candidates) and candidates[cursor]["start"] < end:
+            row = candidates[cursor]
+            a, b = row["start"] - start, row["end"] - start
+            if 0 <= a < b <= len(text) and not any(a < y and b > x for x, y in protected):
+                rows.append({"start": a, "end": b, "text": row["text"], "target": row["target"],
+                             "semantics": row["semantics"]})
+            cursor += 1
+        positions[index] = cursor
+        remaining = text
+        for row in reversed(rows):
+            remaining = remaining[:row["start"]] + remaining[row["end"]:]
+        segment["note_omissions"] = rows if any(c.isalnum() for c in remaining) else []
 
 
 def verify_plan(source, review, plan, planners=(POLICY,)):
