@@ -76,4 +76,33 @@ A layout level greater than 0 is a tighter re-layout of the same segment. One ex
 - **Calibration.**
   - The prose rate of 10 letters/s separates exactly the 6 of 98 N4 prose pieces that ran over 60 s.
   - On the complete 544-segment BF16 book, 84 segments (15 %) ran over 60 s, with a maximum of 68 s. At 10 letters/s the plan splits 247 segments and leaves 4 overruns, none above 66 s.
-  - The text estimate cannot be exact, so the cap is enforced on actual audio. An accepted piece longer than 60 s causes a re-layout of its segment at the next level, where each level multiplies the rates by 0.85. Earlier attempts are kept.
+  - The text estimate cannot be exact, so the cap is enforced on actual audio. An attempt longer than 60 s is rejected as `over-cap`, and its segment is laid out again at the next level, up to level 3. At level *L* every prose region over the cap is cut into at least *L* + 1 pieces, and structured groups shrink to 3 − *L* entries, with a minimum of 1. Earlier attempts are kept. A piece that is still over the cap at level 3 uses up its attempts and goes to review.
+
+## Verification, retries and fallback (`transcriber/narrator_verifier.py`, `transcriber/narrator_n5.py`)
+
+Verification runs locally on the same machine, after each attempt and never at the same time as rendering. It uses `mlx-whisper` with `whisper-large-v3-turbo` in a separate Python environment: nothing is installed into the narrator's environment. The verifier is a JSON-lines subprocess. It is started for each verification and closed straight afterwards, and the renderer releases its MLX buffer cache before each verification, so the verifier and the renderer never hold memory at the same time. On BOBBY, keeping the verifier resident caused 3.8 GB of swap-out across 8 segments while long prose rendered. Starting it costs about 1.3 s. The verifier works offline, and its identity (model weights hash, package versions, decoding options) is bound into the policy adapter identity, so a different verifier means a different job. A verifier whose identity changes during a run stops the run.
+
+`risk-v1` rejects an attempt for any of these reasons:
+
+| Reason | Check |
+|---|---|
+| `omission` | an empty transcript, or 3 or more consecutive source words missing |
+| `repetition` | 3 or more consecutive inserted words (generation loops, repeated stretches) |
+| `mismatch` | structured text only: any material edit under the strict lab judge |
+| `duration-short` / `duration-long` | audio length outside 0.5–2.5× the length expected from the text (truncation, runaway generation) |
+| `token-limit` | generation stopped at the token limit |
+| `silence` | more than 1 s of leading silence, or more than 2.5 s inside or at the end (−45 dBFS, 20 ms windows) |
+| `unscorable` | a transcript too long to align (over 2,000 words) |
+| `over-cap` | more than 60 s of continuous audio; triggers a re-layout instead of a retry |
+
+Prose is checked structurally, so name spellings and small recognition differences do not cause retries. Thresholds were set against the N4 evidence: the longest internal pause across 274 N4 attempts was 3.98 s and the 99th percentile was 1.69 s.
+
+Each piece gets up to 3 primary attempts, with seeds 7, 1007 and 2007. Under `q8-then-review-v1`, prose that still fails gets up to 3 further attempts at Q8 precision, with the same seeds. Structured text never falls back: it uses temperature 0.6 at the primary precision only. When the attempts run out, the segment is written to `NNNNNN.review.json` with every attempt and every reason. No audio is accepted for it, and the run continues with the next segment. The least-bad attempt is never chosen automatically.
+
+Recovery:
+
+- Every attempt is written to disk (WAV, then record) before the next one starts. A restart reuses passed attempts and continues the attempt count, so seeds are never reused and accepted audio is never rendered again.
+- If the verifier fails to start, stops, times out or returns an error, the run stops with exit code 3 and the message *Local verification unavailable; narration paused and accepted audio retained*. No attempt record is written for the unverified audio, so it cannot be taken for a verified result. It is rendered and verified again on resume.
+- A stop request or the segment budget ends the run between segments. The result reports `paused`, `needs_review` or `research_complete`, along with attempt, retry, fallback, re-layout and rejection-reason counts and timings for loading, rendering and verification.
+
+The worker runs under the existing GPU reservation (`gpu_worker narrator mlx-policy …`). The production `mlx` route and `narrator_mlx.py` are unchanged.

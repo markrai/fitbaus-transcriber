@@ -20,7 +20,8 @@ COMPONENTS = {
     "fallback": {"q8-then-review-v1", "review-only-v1"},
 }
 IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, "presentation": {"pause-v1"},
-               "segmentation": {"sentence-cap-v1"}, "classification": {"structured-blocks-v1"}}
+               "segmentation": {"sentence-cap-v1"}, "classification": {"structured-blocks-v1"},
+               "verification": {"risk-v1"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
 MAX_ATTEMPTS = 4
 SEED_STRIDE = 1000
 
@@ -54,7 +55,7 @@ def candidate(name, precision_name, fallback):
         "verification": {"name": "risk-v1", "engine": "mlx-whisper",
                          "model": "mlx-community/whisper-large-v3-turbo",
                          "prose": "structural", "structured": "strict", "max_run_words": 3,
-                         "min_duration_ratio": 0.5, "max_duration_ratio": 2.5},
+                         "min_duration_ratio": 0.5, "max_duration_ratio": 2.5, "max_silence_s": 2.5},
         "fallback": fallback,
     }
 
@@ -145,12 +146,13 @@ def checked_policy(policy):
     positive_int(runtime["mlx_cache_limit_bytes"], "cache limit", 8 << 30)
     verification = component(policy, "verification", ("engine", "model", "prose", "structured",
                                                        "max_run_words", "min_duration_ratio",
-                                                       "max_duration_ratio"))
+                                                       "max_duration_ratio", "max_silence_s"))
     if (verification["engine"] != "mlx-whisper" or not isinstance(verification["model"], str)
             or not verification["model"] or verification["prose"] != "structural"
             or verification["structured"] != "strict"):
         raise SynthesisError("Unsupported narrator verification policy")
     positive_int(verification["max_run_words"], "repetition run", 32)
+    finite(verification["max_silence_s"], "silence limit", 0.5, 30)
     low = finite(verification["min_duration_ratio"], "duration floor", 0, 1)
     if finite(verification["max_duration_ratio"], "duration ceiling", 1.5, 10) <= low:
         raise SynthesisError("Invalid narrator policy duration guard")

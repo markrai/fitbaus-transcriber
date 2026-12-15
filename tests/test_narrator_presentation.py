@@ -109,10 +109,10 @@ class LayoutTests(unittest.TestCase):
 
     def test_relayout_levels_tighten_the_estimate(self):
         text = ("The keeper wrote every evening in the log. " * 16).strip()
-        counts = [len(self.check(text, level=level)) for level in range(4)]
-        self.assertEqual(counts[0], 1)
-        self.assertGreater(counts[1], 1)
-        self.assertEqual(counts, sorted(counts))
+        self.assertEqual([len(self.check(text, level=level)) for level in range(4)], [1, 2, 3, 4])
+        one_sentence = ", ".join(["the long grey line of the breakwater"] * 6)
+        self.assertEqual(len(self.check(one_sentence, level=1)), 2)
+        self.assertEqual(len(self.check(CATALOGUE, level=2)), 7)
         with self.assertRaises(SynthesisError):
             presentation.layout(text, policy(), 4)
 
