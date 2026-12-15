@@ -19,8 +19,8 @@ PACKAGES = {"mlx": "0.32.5", "mlx-audio": "0.6.10"}
 RUNTIME = {"python": "3.12", "system": "Darwin", "release_major": "27", "machine": "arm64"}
 
 
-def build(directory, model="b" * 64, verifier=VERIFIER, packages=PACKAGES, runtime=RUNTIME):
-    return contracts.contract(model, verifier, source_dir=directory, packages=packages, runtime=runtime)
+def build(directory, model="b" * 64, verifier=VERIFIER, packages=PACKAGES, runtime=RUNTIME, schema=contracts.SCHEMA):
+    return contracts.contract(model, verifier, source_dir=directory, packages=packages, runtime=runtime, schema=schema)
 
 
 class ContractSourceTests(unittest.TestCase):
@@ -112,6 +112,36 @@ class ContractSourceTests(unittest.TestCase):
         other = build(self.dir, verifier={**VERIFIER, "model_sha256": "f" * 64})
         self.assertEqual(contracts.changes(build(self.dir), other), ["verification"])
 
+    def test_transitive_dependency_mutations_change_v2_but_not_v1(self):
+        old_contract = build(self.dir, schema=contracts.SCHEMA_V1)
+        edits = [
+            ("narrator_segmentation.py", "MAX_JOIN_FRAMES = 24000 * 240", "MAX_JOIN_FRAMES = 24000 * 120", "synthesis"),
+            ("narrator_policy.py", 'CONTENT_CLASSES = ("prose", "structured")', 'CONTENT_CLASSES = ("prose",)', "synthesis"),
+            ("narrator_synthesis.py", "SAMPLE_RATE = 24000", "SAMPLE_RATE = 22050", "synthesis"),
+            ("narrator_breeze.py", "MAX_MODEL_FILES = 4096", "MAX_MODEL_FILES = 8192", "synthesis"),
+            ("narrator_reference.py", "return hashlib.sha256(raw).hexdigest()", "return hashlib.sha256(raw + b'x').hexdigest()", "synthesis"),
+            ("narrator_jobs.py", "MAX_ATTEMPT_FILES = 100", "MAX_ATTEMPT_FILES = 99", "synthesis"),
+            ("narrator_verifier.py", 'return response["transcript"]', 'return response["transcript"].lower()', "verification"),
+            ("narrator_verifier.py", "from operator import mul", "from operator import add as mul", "verification"),
+        ]
+        for name, old, new, part in edits:
+            with self.subTest(name=name, old=old):
+                path = self.dir / name
+                original = path.read_text(encoding="utf-8")
+                self.edit(name, old, new)
+                self.assertEqual(contracts.changes(self.base, build(self.dir)), [part])
+                self.assertEqual(contracts.identity(old_contract),
+                                 contracts.identity(build(self.dir, schema=contracts.SCHEMA_V1)))
+                path.write_text(original, encoding="utf-8")
+
+    def test_v1_schema_remains_readable_without_reinterpretation(self):
+        old = build(self.dir, schema=contracts.SCHEMA_V1)
+        self.assertEqual(old["synthesis"]["bindings"], contracts.bindings(contracts.SYNTHESIS, self.dir))
+        self.assertEqual(old["verification"]["bindings"], contracts.bindings(contracts.VERIFICATION, self.dir))
+        self.assertEqual(contracts.identity(old), contracts.identity(json.loads(json.dumps(old))))
+        self.assertEqual(contracts.changes(old, self.base), ["contract-schema"])
+        self.assertEqual(contracts.consequence(["contract-schema"]), "schema")
+
     def test_missing_or_duplicated_bound_symbols_fail_closed(self):
         self.edit("narrator_policy.py", "def route(", "def route_v2(")
         with self.assertRaises(SynthesisError):
@@ -164,6 +194,20 @@ class ContractJobTests(unittest.TestCase):
             self.run_job(verification)
         directory = self.root / jobs.STORE / first["job_id"]
         self.assertEqual(len(list(directory.glob("*.l*.json"))), 1)
+
+    def test_old_contract_job_is_readable_but_not_continued_under_new_schema(self):
+        old = build(PACKAGE, schema=contracts.SCHEMA_V1)
+        first = self.run_job(old, max_new=1)
+        directory = self.root / jobs.STORE / first["job_id"]
+        original = {path.name: path.read_bytes() for path in directory.iterdir() if path.is_file()}
+        job = jobs.sealed_job(json.loads(original["job.json"]), first["job_id"])
+        self.assertEqual(job["contract_schema"], contracts.SCHEMA_V1)
+        self.assertEqual(jobs.read_contract(directory, job), old)
+        self.assertEqual(jobs.job_state(directory, job, self.plan)["accepted"], [0])
+        with self.assertRaisesRegex(jobs.JobIdentityError, "contract-schema.*original"):
+            self.run_job(self.contract)
+        self.assertEqual({path.name: path.read_bytes() for path in directory.iterdir() if path.is_file()}, original)
+        self.assertEqual(len(list((self.root / jobs.STORE).iterdir())), 1)
 
     def test_tampered_saved_contract_is_refused(self):
         first = self.run_job(self.contract, max_new=1)

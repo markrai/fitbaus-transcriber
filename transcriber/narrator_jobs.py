@@ -54,7 +54,7 @@ def sealed_job(row, job_id=None):
             or row["research_only"] is not True or row["synthesis_qualified"] is not False
             or seal({k: v for k, v in row.items() if k != "job_id"}, "job_id") != row):
         raise JobIdentityError("Narration job identity cannot be verified")
-    if row["schema"] == JOB_SCHEMA_V3 and row["contract_schema"] != narrator_contract.SCHEMA:
+    if row["schema"] == JOB_SCHEMA_V3 and row["contract_schema"] not in narrator_contract.SCHEMAS:
         raise JobIdentityError("Narration job contract cannot be verified")
     if row["schema"] in VERSIONED_JOB_SCHEMAS and (
             not is_digest(row["policy_sha256"]) or row["checkpoint_schema"] != CHECKPOINT_SCHEMA_V2
@@ -81,14 +81,15 @@ def policy_job(plan, reference_profile_sha256, adapter_id, policy, contract=None
              "checkpoint_schema": CHECKPOINT_SCHEMA_V2, "segment_count": plan["segment_count"],
              "research_only": True, "synthesis_qualified": False}
     if contract is not None:
-        value.update(schema=JOB_SCHEMA_V3, contract_schema=narrator_contract.SCHEMA)
+        value.update(schema=JOB_SCHEMA_V3, contract_schema=contract["schema"])
     return seal(value, "job_id")
 
 
 def read_contract(directory, job):
     value = read_object(directory / "contract.json", MAX_RECORD_BYTES)
     try:
-        if narrator_contract.identity(value) != job["adapter_sha256"]:
+        if (narrator_contract.identity(value) != job["adapter_sha256"]
+                or value["schema"] != job["contract_schema"]):
             raise JobIdentityError("Saved synthesis contract changed")
     except SynthesisError:
         raise JobIdentityError("Saved synthesis contract is invalid") from None

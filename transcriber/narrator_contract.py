@@ -15,6 +15,9 @@ code under synthesis. Everything else (workbench, review, storage, provenance, p
 outside the bound symbols) is application code: changing it does not invalidate a job, and each attempt's
 provenance records it.
 
+The v2 contract expands the original v1 dependency manifest and binds import statements in symbol-bound
+modules. V1 remains readable with its original manifest, but new workers do not continue v1 contracts.
+
 Bound code is read with the ast module and hashed as its normalised syntax tree, without comments,
 docstrings, formatting or line endings, so the contract never depends on importing changed code and
 cosmetic edits do not count as behaviour changes. A bound symbol that cannot be found fails closed.
@@ -28,8 +31,11 @@ from .narrator_qualification import canonical, is_digest, sha
 from .narrator_synthesis import SynthesisError
 
 
-SCHEMA = "fitbaus.narrator-synthesis-contract/v1"
+SCHEMA_V1 = "fitbaus.narrator-synthesis-contract/v1"
+SCHEMA = "fitbaus.narrator-synthesis-contract/v2"
+SCHEMAS = (SCHEMA_V1, SCHEMA)
 WHOLE = "*"
+IMPORTS = "@imports"
 SYNTHESIS = {
     "narrator_mlx.py": WHOLE,
     "narrator_mlx_quantize.py": WHOLE,
@@ -51,6 +57,33 @@ VERIFICATION = {
     "narrator_planner.py": WHOLE,
     "narrator_lab_text.py": WHOLE,
     "narrator_fidelity.py": ("normalized_words", "align_words"),
+}
+SYNTHESIS_V2 = {
+    **SYNTHESIS,
+    "narrator_policy.py": (*SYNTHESIS["narrator_policy.py"], "CONTENT_CLASSES", "MAX_ATTEMPTS",
+                           "POLICY_SCHEMA", "GENERATION_KEYS", "COMPONENTS", "EDGE_KEYS",
+                           "WORD_REVIEW_EDGE_KEYS", "VERIFICATION_KEYS", "exact", "positive_int",
+                           "finite", "component", "checked_precision", "checked_policy",
+                           "policy_identity", "policy_key"),
+    "narrator_segmentation.py": (*SYNTHESIS["narrator_segmentation.py"], "MAX_PIECES", "MAX_JOIN_FRAMES"),
+    "narrator_synthesis.py": ("MAX_SEGMENT_CHARS", "MAX_AUDIO_BYTES", "SAMPLE_RATE", "audio_info",
+                              "bounded_audio"),
+    "narrator_breeze.py": ("MAX_MODEL_FILES", "MAX_MODEL_BYTES", "model_identity"),
+    "narrator_reference.py": WHOLE,
+    "narrator_qualification.py": ("DIGEST", "canonical", "sha", "is_digest"),
+    "narrator_n5.py": ("PolicyRun", "run_policy_job", "policy_run", "MAX_BATCH"),
+    "narrator_jobs.py": ("MAX_PIECES", "MAX_ATTEMPT_FILES", "MAX_LAYOUT_LEVEL", "OUTCOMES", "DECISIONS",
+                         "ATTEMPT_SCHEMA", "ATTEMPT_SCHEMA_V2", "ATTEMPT_KEYS", "CHECKPOINT_SCHEMA_V2",
+                         "REVIEW_SCHEMA", "stem", "layout_identity", "checked_layout", "attempt_record",
+                         "checked_provenance", "read_attempt", "piece_attempts", "checked_review",
+                         "chosen_row", "commit_marker", "commit_segment", "mark_review", "verified_v2",
+                         "verified_segment", "layout_level", "archived_review", "regeneration_rounds",
+                         "review_request", "job_state"),
+}
+VERIFICATION_V2 = {
+    **VERIFICATION,
+    "narrator_verifier.py": (*VERIFICATION["narrator_verifier.py"], "VERIFIER_PACKAGES",
+                             "model_directory", "directory_digest", "VerifierClient"),
 }
 SYNTHESIS_PACKAGES = ("mlx", "mlx-metal", "mlx-audio", "mlx-lm", "numpy", "transformers", "tokenizers",
                       "safetensors", "huggingface-hub", "soundfile", "scipy", "librosa", "einops")
@@ -95,12 +128,15 @@ def symbols(text, names):
     return found
 
 
-def bindings(table, directory):
+def bindings(table, directory, *, include_imports=False):
     directory = Path(directory)
     result = {}
     for name, names in sorted(table.items()):
         text = (directory / name).read_bytes().decode("utf-8")
         result[name] = {WHOLE: tree_digest(ast.parse(text))} if names == WHOLE else symbols(text, names)
+        if include_imports and names != WHOLE:
+            imports = [node for node in ast.parse(text).body if isinstance(node, (ast.Import, ast.ImportFrom))]
+            result[name][IMPORTS] = tree_digest(ast.Module(body=imports, type_ignores=[]))
     return result
 
 
@@ -120,16 +156,26 @@ def current_runtime():
             "release_major": release.split(".")[0], "machine": platform.machine()}
 
 
-def contract(model_sha256, verifier_identity, *, source_dir=None, packages=None, runtime=None):
+def tables(schema):
+    if schema == SCHEMA_V1:
+        return SYNTHESIS, VERIFICATION
+    if schema == SCHEMA:
+        return SYNTHESIS_V2, VERIFICATION_V2
+    raise SynthesisError("Unsupported synthesis contract schema")
+
+
+def contract(model_sha256, verifier_identity, *, source_dir=None, packages=None, runtime=None, schema=SCHEMA):
     if not is_digest(model_sha256):
         raise SynthesisError("The synthesis contract needs the model identity")
     if not isinstance(verifier_identity, dict) or not set(VERIFIER_KEYS) <= set(verifier_identity):
         raise SynthesisError("The synthesis contract needs the verifier identity")
     directory = Path(source_dir) if source_dir is not None else Path(__file__).resolve().parent
-    return {"schema": SCHEMA,
-            "synthesis": {"model_sha256": model_sha256, "bindings": bindings(SYNTHESIS, directory),
+    synthesis, verification = tables(schema)
+    include_imports = schema == SCHEMA
+    return {"schema": schema,
+            "synthesis": {"model_sha256": model_sha256, "bindings": bindings(synthesis, directory, include_imports=include_imports),
                           "packages": installed_packages() if packages is None else packages},
-            "verification": {"bindings": bindings(VERIFICATION, directory),
+            "verification": {"bindings": bindings(verification, directory, include_imports=include_imports),
                              "verifier": {key: verifier_identity[key] for key in VERIFIER_KEYS}},
             "runtime": current_runtime() if runtime is None else runtime}
 
@@ -140,7 +186,7 @@ def identity(value):
 
 
 def checked(value):
-    if (not isinstance(value, dict) or set(value) != {"schema", *PARTS} or value["schema"] != SCHEMA
+    if (not isinstance(value, dict) or set(value) != {"schema", *PARTS} or value["schema"] not in SCHEMAS
             or not isinstance(value["synthesis"], dict)
             or set(value["synthesis"]) != {"model_sha256", "bindings", "packages"}
             or not is_digest(value["synthesis"]["model_sha256"])
@@ -149,10 +195,11 @@ def checked(value):
             or not isinstance(value["runtime"], dict)
             or set(value["runtime"]) != {"python", "system", "release_major", "machine"}):
         raise SynthesisError("Synthesis contract is invalid")
-    for part, table in (("synthesis", SYNTHESIS), ("verification", VERIFICATION)):
+    for part, table in zip(("synthesis", "verification"), tables(value["schema"])):
         bound = value[part]["bindings"]
         if not isinstance(bound, dict) or set(bound) != set(table) or any(
-                not isinstance(bound[name], dict) or set(bound[name]) != ({WHOLE} if names == WHOLE else set(names))
+                not isinstance(bound[name], dict) or set(bound[name]) != ({WHOLE} if names == WHOLE else
+                                                                        set(names) | ({IMPORTS} if value["schema"] == SCHEMA else set()))
                 or not all(is_digest(v) for v in bound[name].values()) for name, names in table.items()):
             raise SynthesisError("Synthesis contract bindings are invalid")
     return value
@@ -162,6 +209,8 @@ def changes(saved, current):
     """Which contract parts differ: the basis for deciding what a change permits."""
     checked(saved)
     checked(current)
+    if saved["schema"] != current["schema"]:
+        return ["contract-schema"]
     return [part for part in PARTS if canonical(saved[part]) != canonical(current[part])]
 
 
@@ -169,6 +218,8 @@ def consequence(parts):
     """What a contract change permits. Anything not established as compatible fails closed."""
     if not parts:
         return "continue"
+    if parts == ["contract-schema"]:
+        return "schema"
     if parts == ["verification"]:
         return "reverify"
     return "new-job"
@@ -179,4 +230,6 @@ MESSAGES = {
                  "is still valid and could be re-verified under the new verifier without regeneration."),
     "new-job": ("The synthesis code, model, synthesis packages or runtime changed. Continuing this job could "
                 "mix incompatible audio; start a new job."),
+    "schema": ("The saved contract does not cover all dependencies in this version. Resume using the original "
+               "qualified checkout and environment, or create a separate new job after preserving the existing audio."),
 }
