@@ -190,6 +190,23 @@ A refusal names the part that changed. Existing audio is always retained.
 
 **Jobs made before contracts.** A v2 job made before this change keeps its whole-file adapter identity. It is resumed only under that identity, exactly as before, and it is never migrated. Continuation records for existing v2 jobs are a separate, unimplemented decision.
 
+## Historical job continuity
+
+Reviewing existing audio is distinct from continuing synthesis. When a saved book has no pending passages and one or more passages await review, the Workbench can reopen its passage review using the sealed plan, saved policy and saved contract (where present). It does not start a synthesis or verifier worker merely to display or play these attempts. A current verifier configuration is not required for this review-only operation on macOS. Accepting a passage remains an explicit human decision with a note; it does not qualify the book or change its sealed job identity.
+
+The Workbench validates the retained policy and, for contract-bearing jobs, the saved contract against the job identity before opening versioned checkpoints or review. A changed, missing or invalid record is refused. Regeneration under an older contract schema is refused before a regeneration round is archived. A missing local verifier configuration also prevents a regeneration request. For compatible-schema jobs, the worker still enforces the exact runtime identity before rendering.
+
+| Retained job | Safe operation | To generate more audio |
+|---|---|---|
+| Legacy BF16/CUDA job (job v1) | Inspect verified checkpoints; master complete audio; existing delivery remains unchanged | Use the original adapter, voice, plan and environment |
+| Whole-file adapter job (job v2) | Inspect retained checkpoints and terminal passage review with its stored policy | Original whole-file adapter identity and verifier |
+| Contract-v1 job (job v3) | Inspect retained checkpoints and terminal passage review with its stored contract and policy | Original qualified checkout and environment; do not rewrite the contract |
+| Contract-v2 job (job v3) | Inspect retained checkpoints and terminal passage review | Matching contract, policy and verifier |
+
+For research artifacts kept outside the Workbench workspace, keep the original workspace, plan, source, review, job, policy, contract (if applicable), and audio together. Use the original research checkout to inspect or resume them; do not copy isolated checkpoint files into another identity. A partial job with pending synthesis still requires the original compatible runtime. The Workbench does not provide a new continuation bridge or automatically import independent research workspaces.
+
+Before touching a historical job, record its actual job ID, plan hash, adapter/contract hash, policy, reference hash, workspace and accepted/review/pending counts. Compare these with the retained qualification report. Keep all prior attempts and the original environment available. If the historical layout cannot be reproduced, stop; use the original checkout rather than relabeling the audio. These rules describe repository behavior, not a physical qualification of any particular retained book.
+
 ## Per-attempt provenance (`fitbaus.narrator-piece-attempt/v2`)
 
 Every new attempt record carries a `provenance` block, `transcriber/narrator_provenance.py`, covering:

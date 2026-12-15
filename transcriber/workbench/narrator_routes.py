@@ -1,6 +1,6 @@
 from pathlib import Path, PurePosixPath
 
-from transcriber import narrator_jobs, narrator_policy
+from transcriber import narrator_contract, narrator_jobs, narrator_policy
 from transcriber.narrator_synthesis import PLANNERS, PLANNER_V2, POLICY, SynthesisError, is_digest, read_object
 
 
@@ -82,6 +82,31 @@ def policy_command(config, directory, max_new, progress, stop_file, root):
                      "--max-new", str(max_new), "--accept-research-license"]
 
 
+def retained_policy(directory, job):
+    policy = narrator_jobs.read_policy(directory, job)
+    if job["schema"] == narrator_jobs.JOB_SCHEMA_V3:
+        narrator_jobs.read_contract(directory, job)
+    return policy
+
+
+def saved_terminal_job(config, plan):
+    job = saved_job(config, plan)
+    if job is None or job["schema"] not in narrator_jobs.VERSIONED_JOB_SCHEMAS:
+        return None
+    directory = Path(config["work_dir"]) / narrator_jobs.STORE / job["job_id"]
+    retained_policy(directory, job)
+    state = narrator_jobs.job_state(directory, job, plan)
+    return job if not state["pending"] else None
+
+
+def regeneration_refusal(config, job):
+    if job["schema"] == narrator_jobs.JOB_SCHEMA_V3 and job["contract_schema"] != narrator_contract.SCHEMA:
+        return "This saved narration uses an older synthesis contract. Restore the original qualified checkout and environment before requesting regeneration."
+    if config.get("backend") != "mlx" or not POLICY_KEYS <= set(config):
+        return "Configure the original local verifier and narration policy before requesting regeneration."
+    return None
+
+
 def opened_job(root, plan, job_id, adapter_sha256):
     directory = Path(root) / narrator_jobs.STORE / job_id
     if not is_digest(job_id) or directory.is_symlink() or directory.parent.is_symlink():
@@ -90,6 +115,7 @@ def opened_job(root, plan, job_id, adapter_sha256):
     if (job["schema"] not in narrator_jobs.VERSIONED_JOB_SCHEMAS or job["plan_sha256"] != plan["plan_sha256"]
             or job["segment_count"] != plan["segment_count"] or job["adapter_sha256"] != adapter_sha256):
         raise SynthesisError("Saved narration metadata changed")
+    retained_policy(directory, job)
     return directory, job
 
 

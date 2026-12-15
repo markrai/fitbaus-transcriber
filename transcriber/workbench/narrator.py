@@ -206,7 +206,13 @@ def workbench_plan(config, source, review, legacy, *, restored=None, book=False,
         try:
             narrator_routes.policy_for(config, selected)
         except narrator_routes.RouteError as error:
-            raise NarratorUIError(str(error), 409) from None
+            try:
+                terminal = (book and config.get("backend") == "mlx"
+                            and narrator_routes.saved_terminal_job(config, selected) is not None)
+            except (OSError, ValueError, TypeError, RecursionError):
+                raise NarratorUIError("Saved narration could not be verified; existing audio retained.", 409) from None
+            if not terminal:
+                raise NarratorUIError(str(error), 409) from None
     return selected
 
 
@@ -459,7 +465,9 @@ def verified_audio(root, plan, result, index):
         raise SynthesisError("Preview job metadata changed")
     if job.get("schema") in VERSIONED_JOB_SCHEMAS:
         try:
-            found = verified_segment(directory, sealed_job(job, job_id), plan["segments"][index])
+            sealed = sealed_job(job, job_id)
+            narrator_routes.retained_policy(directory, sealed)
+            found = verified_segment(directory, sealed, plan["segments"][index])
         except SynthesisError:
             found = None
         if found is None:
@@ -671,6 +679,7 @@ def restored_progress(config, plan, source, titles):
             missing = False
             review = []
             if job["schema"] != JOB_SCHEMA:
+                narrator_routes.retained_policy(folder, job)
                 state = job_state(folder, job, plan)
                 done_set = set(state["accepted"])
                 review = state["needs_review"]
@@ -1146,6 +1155,9 @@ class NarratorWorkbench:
         request = self.review_request_fields(request, {"job_id", "index"})
         with self.lock:
             book, directory, job, policy, segment = self.review_target(request["job_id"], request["index"])
+            refusal = narrator_routes.regeneration_refusal(book["config"], job)
+            if refusal:
+                raise NarratorUIError(refusal, 409)
             try:
                 rounds = narrator_review.regenerate(directory, job, policy, segment)
             except (OSError, ValueError, SynthesisError) as error:
@@ -1240,7 +1252,11 @@ class NarratorWorkbench:
             elif saved:
                 config = {**config, "expected_job_id": saved["job_id"]}
             try:
-                policy = None if report is not None else narrator_routes.policy_for(config, plan)
+                terminal_review = (saved and saved["accepted_segments"] is not None
+                                   and saved["completed_segments"] + len(saved["needs_review_segments"]) == plan["segment_count"]
+                                   and saved["needs_review_segments"])
+                policy = (None if report is not None else saved["route"] if terminal_review
+                          else narrator_routes.policy_for(config, plan))
             except narrator_routes.RouteError as error:
                 raise NarratorUIError(str(error), 409) from None
             if policy:
