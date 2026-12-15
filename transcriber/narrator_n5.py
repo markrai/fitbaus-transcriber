@@ -192,9 +192,9 @@ def stop_path():
 def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, verifier, *, max_new, context,
                    expected_job=None, progress=None, stop=None, contract=None, note_epub=None, note_review=None,
                    batch_size=None):
-    from . import narrator_batch
-
-    narrator_batch.check_mode(batch_size, contract)
+    if batch_size is not None or (contract is not None and contract.get("schema") == narrator_contract.BATCH_SCHEMA):
+        from . import narrator_batch
+        narrator_batch.check_mode(batch_size, contract)
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
     presentation = policy["presentation"]["name"]
@@ -269,7 +269,8 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
                 "needs_review_segments": state["needs_review"], "pending_segments": state["pending"],
                 "generated_segments": generated, "audio_frames": state["audio_frames"], "state": outcome,
                 "attempts": run.attempts, "retries": run.retries, "fallback_attempts": run.fallbacks,
-                "relayouts": run.relayouts, "rejection_reasons": run.reasons, "render_s": run.render_s,
+                "relayouts": run.relayouts, "rejection_reasons": run.reasons,
+                "render_s": scheduler.render_s if scheduler is not None else run.render_s,
                 "peak_mlx_bytes": run.peak_mlx_bytes, "research_only": True, "synthesis_qualified": False,
                 **({"batch": scheduler.metrics()} if scheduler is not None else {})}
 
@@ -346,6 +347,9 @@ def policy_run(args):
         "swapout_bytes": (swap_after["swapouts_bytes"] - swap_before["swapouts_bytes"]
                           if swap_before and swap_after else None),
         "memory_pressure_free_percent": narrator_mlx_runtime.memory_pressure_free_percent()}
+    if batch_size is not None:
+        result["performance"].update(renderer_releases=renderer.releases, renderer_release_s=renderer.release_s,
+                                     last_release=renderer.last_release, verifier_batches=verifier.batches)
     return result
 
 
