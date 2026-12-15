@@ -77,7 +77,7 @@ def opened_job(root, plan, job_id, adapter_sha256):
     if not is_digest(job_id) or directory.is_symlink() or directory.parent.is_symlink():
         raise SynthesisError("Invalid private job directory")
     job = narrator_jobs.sealed_job(read_object(directory / "job.json", 16384), job_id)
-    if (job["schema"] != narrator_jobs.JOB_SCHEMA_V2 or job["plan_sha256"] != plan["plan_sha256"]
+    if (job["schema"] not in narrator_jobs.VERSIONED_JOB_SCHEMAS or job["plan_sha256"] != plan["plan_sha256"]
             or job["segment_count"] != plan["segment_count"] or job["adapter_sha256"] != adapter_sha256):
         raise SynthesisError("Saved narration metadata changed")
     return directory, job

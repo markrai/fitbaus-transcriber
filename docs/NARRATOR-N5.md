@@ -149,3 +149,91 @@ For each passage the operator can do one of two things:
 **Continue narration** resumes the same job. Regenerated passages are rendered and verified, and once every passage is accepted the book is mastered. Review actions are available only while narration is stopped, and they take the job lock, so they cannot race a worker.
 
 Excluding content is not a review action. A section the operator does not want narrated must be left out when the selection is prepared, where the exclusion is recorded in the sealed plan.
+
+## Synthesis runtime contract (`fitbaus.narrator-job/v3`)
+
+**v2 jobs.** A v2 job seals a whole-file adapter identity. It covers:
+- ten source files;
+- every installed package;
+- the full platform string;
+- the verifier.
+
+So an edit that cannot change a sample still strands the job, and so does a package install or an OS update.
+
+**v3 jobs.** New verified-policy jobs are sealed instead under an explicit runtime contract (`transcriber/narrator_contract.py`, schema `fitbaus.narrator-synthesis-contract/v1`). The job's `adapter_sha256` holds the contract's identity, and `contract.json` keeps the contract itself. The contract binds three parts:
+
+| Part | Bound content |
+|---|---|
+| synthesis | `narrator_mlx.py`, `narrator_mlx_quantize.py` and `narrator_presentation.py`, each as a whole; in `narrator_mlx_runtime.py`: the renderer, the decode binding and the qualified decode pin; in `narrator_policy.py`: precision, generation, seed and route derivation; in `narrator_segmentation.py`: `join_wavs`; in `narrator_n5.py`: `PolicyRun`; plus the model and the synthesis packages |
+| verification | the verdict, edge, silence and equivalence code, planner v2's sentence detector (used by the edge checks), the verifier service, and the verifier's identity (model hash, packages, options) |
+| runtime | Python major.minor, operating system and major release, machine |
+
+**How code is bound.** Bound code is hashed as its normalised syntax tree. Comments, docstrings, formatting and line endings do not count. A bound symbol that disappears fails closed.
+
+**What is not bound.** The planner and the presentation policy are bound through the job's plan and policy hashes. Everything else is application code:
+- the workbench and the review;
+- storage and provenance;
+- progress reporting;
+- the rest of the orchestration outside `PolicyRun`.
+
+Changing application code never invalidates a job. Each attempt's provenance records which implementation produced it.
+
+**What a change permits.**
+
+| What changed | Effect |
+|---|---|
+| Application code only | Synthesis continues in the same job; each attempt's provenance records the new implementation |
+| Verification part only | Synthesis in the job is refused (verdicts must stay homogeneous). The audio stays valid and could be re-verified under the new verifier without regeneration (not implemented yet) |
+| Synthesis or runtime part, the plan (including its planner), the voice or the policy | A new job is required |
+| Anything that cannot be established as compatible (missing or invalid contract, a symbol that cannot be found, a tampered `contract.json`) | Refused |
+
+A refusal names the part that changed. Existing audio is always retained.
+
+**Jobs made before contracts.** A v2 job made before this change keeps its whole-file adapter identity. It is resumed only under that identity, exactly as before, and it is never migrated. Continuation records for existing v2 jobs are a separate, unimplemented decision.
+
+## Per-attempt provenance (`fitbaus.narrator-piece-attempt/v2`)
+
+Every new attempt record carries a `provenance` block, `transcriber/narrator_provenance.py`, covering:
+- the implementation: the worker's sealed identity, the commit (or `unavailable`, never guessed), digests of the package modules actually loaded, Python and platform, and the package set;
+- the plan and its planner;
+- the reference profile;
+- the policy, its presentation, segmentation and classification;
+- the model, voice, precision, sampling, route, attempt and seed;
+- the input text, spoken text and layout identities;
+- the audio identity;
+- the verification policy hash, the verifier identity and the transcript hash.
+
+Provenance is cross-checked against its own record, job and source text on every read. Historical v1 attempt records carry no provenance, stay valid exactly as written, and are never backfilled.
+
+## Planner v2 (`sentence-chunks-v2`, experimental)
+
+`transcriber/narrator_planner.py` is selected explicitly with `python -m transcriber.narrator_synthesis --planner sentence-chunks-v2`. Plans record their planner (`fitbaus.narrator-plan/v2`), and each segment records how it starts.
+
+**Where it cuts.**
+- It cuts only at paragraph and sentence boundaries while every sentence fits the 800-character limit.
+- Abbreviations, initials, dotted abbreviations and dates such as `(r. 579` or `(d. 390` are not sentence ends, and neither are decimals, lowercase continuations or dialogue tags.
+- A longer sentence is split at a line, then a clause, then a word boundary, preferring at least 120 characters of the sentence on each side.
+
+**Compatibility.**
+- Planner v1 is unchanged and remains the default; a golden test pins its output.
+- `verify_plan` rebuilds a plan with its own recorded planner, but only for planners the caller accepts. By default that is v1 alone, so the TITAN CUDA, legacy MLX and workbench routes never receive a v2 plan.
+- Only the verified N5 policy worker accepts both.
+
+## Boundary-aware verification (`risk-v2`, policy `mlx-b8d4-pause-v1-r2`, experimental)
+
+`risk-v2` keeps every `risk-v1` check. It adds opening and closing checks on prose pieces (`transcriber/narrator_edges.py`) that count missing words apart from misrecognised ones.
+
+**What raises a flag.**
+- **Opening:** two or more missing leading words. When the piece starts inside a sentence, any leading edit is enough.
+  Whether a piece starts inside a sentence is taken from the planner v2 boundary recorded in the plan. Planner v1 plans and sub-segment pieces record nothing, so the planner v2 sentence detector judges it from the surrounding source text. An abbreviation, initial or date before the piece ("(d. 390", "J. Smith") is therefore not mistaken for a sentence end.
+- **Closing:** two or more missing trailing words.
+
+**What happens after a flag.** A flag never rejects on its own. The piece is transcribed again with the preceding accepted audio (or silence) before it and silence after it. There are three outcomes:
+
+| Outcome | When | Effect |
+|---|---|---|
+| Accept | The second reading has the words | The attempt passes |
+| Reject (`edge-omission`) | Both readings lack the same words | The normal bounded retries apply |
+| Review (`edge-uncertain`) | The words are misrecognised, or the readings disagree | The current round ends without regeneration and without acceptance |
+
+The r1 policies and their verdicts are unchanged.

@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import re
 
-from . import narrator_provenance
+from . import narrator_contract, narrator_provenance
 from .narrator_policy import LEGACY_ROUTE, MAX_REGENERATION_ROUNDS, checked_policy, policy_identity, policy_key
 from .narrator_qualification import canonical, is_digest, sha
 from .narrator_segmentation import join_wavs
@@ -14,6 +14,8 @@ from .narrator_synthesis import (
 
 
 JOB_SCHEMA_V2 = "fitbaus.narrator-job/v2"
+JOB_SCHEMA_V3 = "fitbaus.narrator-job/v3"
+VERSIONED_JOB_SCHEMAS = (JOB_SCHEMA_V2, JOB_SCHEMA_V3)
 CHECKPOINT_SCHEMA_V2 = "fitbaus.narrator-segment-checkpoint/v2"
 ATTEMPT_SCHEMA = "fitbaus.narrator-piece-attempt/v1"
 ATTEMPT_SCHEMA_V2 = "fitbaus.narrator-piece-attempt/v2"
@@ -26,6 +28,7 @@ RUN_SCHEMA = "fitbaus.narrator-policy-run/v1"
 V1_KEYS = {"schema", "plan_sha256", "reference_profile_sha256", "adapter_sha256", "segment_count",
            "research_only", "synthesis_qualified", "job_id"}
 V2_KEYS = V1_KEYS | {"policy_sha256", "policy", "checkpoint_schema"}
+V3_KEYS = V2_KEYS | {"contract_schema"}
 MAX_RECORD_BYTES = 262_144
 MAX_PIECES = 32
 MAX_ATTEMPT_FILES = 100
@@ -41,9 +44,9 @@ class JobIdentityError(SynthesisError):
 
 
 def sealed_job(row, job_id=None):
-    if not isinstance(row, dict) or row.get("schema") not in (JOB_SCHEMA, JOB_SCHEMA_V2):
+    if not isinstance(row, dict) or row.get("schema") not in (JOB_SCHEMA, *VERSIONED_JOB_SCHEMAS):
         raise JobIdentityError("Unknown narration job format")
-    keys = V1_KEYS if row["schema"] == JOB_SCHEMA else V2_KEYS
+    keys = {JOB_SCHEMA: V1_KEYS, JOB_SCHEMA_V2: V2_KEYS, JOB_SCHEMA_V3: V3_KEYS}[row["schema"]]
     if (set(row) != keys or (job_id is not None and row["job_id"] != job_id)
             or not all(is_digest(row[key]) for key in
                        ("job_id", "plan_sha256", "reference_profile_sha256", "adapter_sha256"))
@@ -51,7 +54,9 @@ def sealed_job(row, job_id=None):
             or row["research_only"] is not True or row["synthesis_qualified"] is not False
             or seal({k: v for k, v in row.items() if k != "job_id"}, "job_id") != row):
         raise JobIdentityError("Narration job identity cannot be verified")
-    if row["schema"] == JOB_SCHEMA_V2 and (
+    if row["schema"] == JOB_SCHEMA_V3 and row["contract_schema"] != narrator_contract.SCHEMA:
+        raise JobIdentityError("Narration job contract cannot be verified")
+    if row["schema"] in VERSIONED_JOB_SCHEMAS and (
             not is_digest(row["policy_sha256"]) or row["checkpoint_schema"] != CHECKPOINT_SCHEMA_V2
             or not isinstance(row["policy"], str) or not row["policy"]):
         raise JobIdentityError("Narration job policy identity cannot be verified")
@@ -63,14 +68,43 @@ def job_route(job):
     return LEGACY_ROUTE if job["schema"] == JOB_SCHEMA else job["policy"]
 
 
-def policy_job(plan, reference_profile_sha256, adapter_id, policy):
+def policy_job(plan, reference_profile_sha256, adapter_id, policy, contract=None):
+    """A versioned job. With a synthesis runtime contract (v3), adapter_sha256 holds the contract's identity;
+    without one (v2, jobs made before contracts) it holds the whole-file adapter identity."""
+    if contract is not None and narrator_contract.identity(contract) != adapter_id:
+        raise JobIdentityError("Narration job identity does not match its synthesis contract")
     if not all(is_digest(v) for v in (plan.get("plan_sha256"), reference_profile_sha256, adapter_id)):
         raise JobIdentityError("Versioned narration job needs content identities")
-    return seal({"schema": JOB_SCHEMA_V2, "plan_sha256": plan["plan_sha256"],
-                 "reference_profile_sha256": reference_profile_sha256, "adapter_sha256": adapter_id,
-                 "policy_sha256": policy_identity(policy), "policy": policy_key(policy),
-                 "checkpoint_schema": CHECKPOINT_SCHEMA_V2, "segment_count": plan["segment_count"],
-                 "research_only": True, "synthesis_qualified": False}, "job_id")
+    value = {"schema": JOB_SCHEMA_V2, "plan_sha256": plan["plan_sha256"],
+             "reference_profile_sha256": reference_profile_sha256, "adapter_sha256": adapter_id,
+             "policy_sha256": policy_identity(policy), "policy": policy_key(policy),
+             "checkpoint_schema": CHECKPOINT_SCHEMA_V2, "segment_count": plan["segment_count"],
+             "research_only": True, "synthesis_qualified": False}
+    if contract is not None:
+        value.update(schema=JOB_SCHEMA_V3, contract_schema=narrator_contract.SCHEMA)
+    return seal(value, "job_id")
+
+
+def read_contract(directory, job):
+    value = read_object(directory / "contract.json", MAX_RECORD_BYTES)
+    try:
+        if narrator_contract.identity(value) != job["adapter_sha256"]:
+            raise JobIdentityError("Saved synthesis contract changed")
+    except SynthesisError:
+        raise JobIdentityError("Saved synthesis contract is invalid") from None
+    return value
+
+
+def contract_refusal(root, job, contract):
+    """Explain why a job under another contract cannot be continued, by what changed."""
+    if job["schema"] != JOB_SCHEMA_V3 or contract is None:
+        return None
+    saved = read_contract(store(root) / job["job_id"], job)
+    parts = narrator_contract.changes(saved, contract)
+    outcome = narrator_contract.consequence(parts)
+    if outcome == "continue":
+        return None
+    return f"Synthesis contract changed ({', '.join(parts)}). " + narrator_contract.MESSAGES[outcome]
 
 
 def store(root):
@@ -112,12 +146,15 @@ def read_policy(directory, job):
 
 
 @contextmanager
-def open_policy_job(root, plan, reference_profile_sha256, adapter_id, policy, expected_job=None):
-    job = policy_job(plan, reference_profile_sha256, adapter_id, policy)
+def open_policy_job(root, plan, reference_profile_sha256, adapter_id, policy, expected_job=None, contract=None):
+    job = policy_job(plan, reference_profile_sha256, adapter_id, policy, contract)
+    others = [row for row in plan_jobs(root, plan["plan_sha256"]) if row["job_id"] != job["job_id"]]
+    refusal = next((reason for reason in (contract_refusal(root, row, contract) for row in others) if reason), None)
+    if refusal:
+        raise JobIdentityError(refusal + " Existing audio is retained.")
     if expected_job is not None and expected_job != job["job_id"]:
         raise JobIdentityError("Saved narration job identity changed; resume refused. "
                                "Resume it with its original model, voice, runtime and policy.")
-    others = [row for row in plan_jobs(root, plan["plan_sha256"]) if row["job_id"] != job["job_id"]]
     if others:
         raise JobIdentityError("This selection already has saved narration under "
                                f"{job_route(others[0])} ({others[0]['job_id'][:12]}); "
@@ -125,16 +162,21 @@ def open_policy_job(root, plan, reference_profile_sha256, adapter_id, policy, ex
     directory = store(root) / job["job_id"]
     with job_lock(directory):
         job_path, policy_path = directory / "job.json", directory / "policy.json"
-        for path in (job_path, policy_path):
+        contract_path = directory / "contract.json"
+        for path in (job_path, policy_path, contract_path):
             ensure_regular_destination(path)
         if job_path.exists():
             if canonical(sealed_job(read_object(job_path, 16384), job["job_id"])) != canonical(job):
                 raise JobIdentityError("Job identity changed")
             read_policy(directory, job)
+            if contract is not None:
+                read_contract(directory, job)
         else:
             if any(path.name != "job.lock" for path in directory.iterdir()):
                 raise JobIdentityError("Unexpected files in uninitialized job")
             atomic_bytes(policy_path, canonical(policy))
+            if contract is not None:
+                atomic_bytes(contract_path, canonical(contract))
             atomic_bytes(job_path, canonical(job))
         yield directory, job
 
@@ -433,7 +475,7 @@ def job_state(directory, job, plan):
             accepted.append(segment["index"])
             frames += found[1]["frames"]
             size += found[1]["audio_bytes"]
-        elif job["schema"] == JOB_SCHEMA_V2 and review_request(directory, job, segment) is not None:
+        elif job["schema"] in VERSIONED_JOB_SCHEMAS and review_request(directory, job, segment) is not None:
             review.append(segment["index"])
         else:
             pending.append(segment["index"])
@@ -442,7 +484,7 @@ def job_state(directory, job, plan):
     unexpected = sorted(entry.name for entry in os.scandir(directory)
                         if job["schema"] == JOB_SCHEMA and (ATTEMPT_FILE.fullmatch(entry.name)
                                                             or entry.name.endswith(".review.json")
-                                                            or entry.name == "policy.json"))
+                                                            or entry.name in ("policy.json", "contract.json")))
     if unexpected:
         raise JobIdentityError("Legacy narration job contains versioned checkpoint files")
     return {"job_id": job["job_id"], "route": job_route(job), "accepted": accepted,
