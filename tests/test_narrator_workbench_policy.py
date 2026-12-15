@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from transcriber import gpu_worker, narrator_jobs, narrator_n5, narrator_policy
-from transcriber.narrator_synthesis import JOB_SCHEMA, PLANNER_V2, POLICY as PLANNER_V1, canonical, seal
+from transcriber.narrator_synthesis import JOB_SCHEMA, PLANNER_V2, canonical, seal
 from transcriber.workbench import narrator, narrator_routes
 from transcriber.workbench.narrator import NarratorWorkbench, audiobook_plan
 
@@ -100,6 +100,17 @@ class PolicyRouteTests(unittest.TestCase):
         self.assertEqual(narrator.workbench_plan(config, source, review, legacy, book=True), legacy)
         self.assertEqual(narrator.workbench_plan(config, source, review, legacy,
                                                 restored=modern["plan_sha256"]), modern)
+
+    def test_preview_start_selects_the_configured_planner(self):
+        app = NarratorWorkbench()
+        app.source = fixture()
+        config = {**self.config, "planner": PLANNER_V2}
+        with patch.object(narrator, "read_config", return_value=config), \
+                patch.object(NarratorWorkbench, "require_clean_storage"), \
+                patch.object(narrator.threading, "Thread") as worker:
+            app.start({"manifest_sha256": app.source["manifest_sha256"], "section": 0,
+                       "reviewed": True, "license": True})
+        self.assertEqual(worker.call_args.kwargs["args"][3]["policy"], PLANNER_V2)
 
     def test_saved_planner_conflict_requires_explicit_restore(self):
         source = fixture()
