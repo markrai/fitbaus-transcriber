@@ -227,7 +227,9 @@ def workbench_selection(config, source, review, legacy, epub_raw, *, restored=No
         if not isinstance(epub_raw, bytes) or sha(epub_raw) != source["source_sha256"]:
             raise SynthesisError("Original EPUB identity changed")
         ordinary = prepare_epub(epub_raw) if enriched else source
-        notes = source if enriched else prepare_epub(epub_raw, note_references=True)
+        notes = prepare_epub(epub_raw, note_references=True)
+        if enriched and notes != source:
+            raise SynthesisError("Saved note reference evidence changed")
         for candidate in (ordinary, notes):
             checked_source(candidate)
             if (candidate["source_sha256"] != source["source_sha256"]
@@ -575,9 +577,6 @@ def render_preview(config, source, review, plan, max_new=1, progress=None, *, ep
     directory = inputs / plan["plan_sha256"]
     if inputs.is_symlink() or directory.is_symlink():
         raise SynthesisError("Invalid preview input directory")
-    directory.mkdir(parents=True, exist_ok=True)
-    for name, value in (("source", source), ("review", review), ("plan", plan)):
-        persist(directory / (name + ".json"), canonical(value))
     try:
         policy = narrator_routes.policy_for(config, plan)
     except narrator_routes.RouteError as error:
@@ -588,7 +587,11 @@ def render_preview(config, source, review, plan, max_new=1, progress=None, *, ep
         if (not isinstance(epub_raw, bytes) or not 0 < len(epub_raw) <= MAX_SOURCE_BYTES
                 or sha(epub_raw) != source["source_sha256"] or sha(epub_raw) != plan["source_sha256"]):
             raise SynthesisError("Note-aware narration requires the original verified EPUB")
+    directory.mkdir(parents=True, exist_ok=True)
+    if policy == narrator_routes.NOTE_POLICY:
         persist(directory / narrator_routes.ORIGINAL_EPUB, epub_raw)
+    for name, value in (("source", source), ("review", review), ("plan", plan)):
+        persist(directory / (name + ".json"), canonical(value))
     started = time.perf_counter()
     result = run_command(command_for(config, directory, max_new, progress is not None), progress,
                          failure_log=directory / "breeze-last-failure.log")
