@@ -242,6 +242,14 @@ def checked_provenance(record, job, segment):
     span = segment["text"][record["start"]:record["end"]]
     if value["input"]["source_sha256"] != sha(span.encode("utf-8")):
         raise SynthesisError("Attempt provenance disagrees with its source text")
+    from . import narrator_presentation
+    presentation = value["policy"].get("presentation")
+    if presentation == narrator_presentation.SPOKEN_PRESENTATION:
+        spoken, edits = narrator_presentation.present(span, presentation)
+        evidence = narrator_presentation.presentation_evidence(span, spoken, edits, presentation)
+        if (record["verification"].get("presentation") != evidence
+                or record["spoken_sha256"] != evidence["spoken_sha256"]):
+            raise SynthesisError("Attempt spoken-text evidence differs from its source or layout")
     return value
 
 
