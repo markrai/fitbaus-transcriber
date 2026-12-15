@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 
+from . import narrator_edges
 from .narrator_lab_text import duration_ratio, equivalence_score, piece_verdict
 from .narrator_synthesis import SynthesisError
 
@@ -75,7 +76,41 @@ def pcm(raw_wav):
         return stream.readframes(stream.getnframes())
 
 
-def verdict(policy, content_class, source_text, transcript, raw_wav, render):
+def edge_verdict(rules, source_text, transcript, edges):
+    """risk-v2 opening and closing checks: accept, reject (confirmed missing words) or review (unresolved).
+
+    A primary flag never rejects on its own. The piece is re-transcribed with the preceding accepted audio
+    (or silence) before it and silence after it; only missing words that the corroborating reading also lacks
+    reject the attempt. Misrecognised words, or readings that disagree, go to human review instead of being
+    regenerated or accepted."""
+    if not isinstance(edges, dict) or set(edges) != {"inside", "context_text", "corroborate"}:
+        raise SynthesisError("risk-v2 verification needs the piece's edge context")
+    limits = rules["edges"]
+    primary = narrator_edges.measure(source_text, transcript)
+    found = narrator_edges.flags(primary, limits, edges["inside"])
+    evidence = {"inside": edges["inside"], "primary": primary, "flags": found, "corroboration": None}
+    if not found:
+        return "accept", [], evidence
+    reading = edges["corroborate"]()
+    if not isinstance(reading, dict) or not isinstance(reading.get("transcript"), str):
+        raise SynthesisError("Edge corroboration returned no transcript")
+    counts = narrator_edges.measure(source_text, reading["transcript"], edges["context_text"])
+    confirmed = narrator_edges.flags(counts, limits, edges["inside"])
+    evidence["corroboration"] = {"transcript": reading["transcript"], "context": reading.get("context"),
+                                 "counts": counts, "flags": confirmed}
+    if not confirmed:
+        return "accept", [], evidence
+    opening_floor = limits["inside_opening_edits"] if edges["inside"] else limits["opening_deletions"]
+    missing = (("opening" in confirmed and "opening" in found
+                and min(primary["opening_deletions"], counts["opening_deletions"]) >= opening_floor)
+               or ("closing" in confirmed and "closing" in found
+                   and min(primary["closing_deletions"], counts["closing_deletions"]) >= limits["closing_deletions"]))
+    if missing:
+        return "reject", ["edge-omission"], evidence
+    return "review", ["edge-uncertain"], evidence
+
+
+def verdict(policy, content_class, source_text, transcript, raw_wav, render, edges=None):
     rules = policy["verification"]
     reasons = []
     audio_s = render["audio_s"]
@@ -114,10 +149,19 @@ def verdict(policy, content_class, source_text, transcript, raw_wav, render):
             checks["material_edits"] = strict["material_edits"]
             if not strict["passed"]:
                 reasons.append("mismatch")
+    disposition = None
+    if rules["name"] == "risk-v2":
+        disposition = "reject" if reasons else "accept"
+        if not reasons and content_class == "prose":
+            disposition, extra, checks["edges"] = edge_verdict(rules, source_text, transcript, edges)
+            reasons.extend(extra)
     reasons = sorted(set(reasons))
-    return {"policy": rules["name"], "content_class": content_class,
-            "check": rules["structured"] if content_class == "structured" else rules[content_class],
-            "transcript": transcript, "checks": checks, "passed": not reasons, "reasons": reasons}
+    result = {"policy": rules["name"], "content_class": content_class,
+              "check": rules["structured"] if content_class == "structured" else rules[content_class],
+              "transcript": transcript, "checks": checks, "passed": not reasons, "reasons": reasons}
+    if disposition is not None:
+        result["disposition"] = disposition
+    return result
 
 
 def model_directory(model):

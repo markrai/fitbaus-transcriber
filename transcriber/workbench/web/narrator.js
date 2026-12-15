@@ -560,7 +560,8 @@ const reviewReasons = {
     omission: "words missing", repetition: "repeated words", mismatch: "wording differs from the text",
     "duration-short": "too short, possibly cut off", "duration-long": "too long, possibly looping",
     "token-limit": "stopped at the generation limit", silence: "long silence", "over-cap": "longer than 60 s",
-    unscorable: "could not be checked"};
+    unscorable: "could not be checked", "edge-omission": "first or last words missing (confirmed twice)",
+    "edge-uncertain": "first or last words unclear; listen before accepting"};
 
 let reviewSignature = "";
 let reviewOpen = null;
