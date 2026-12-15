@@ -175,7 +175,10 @@ def present_notes(source, notes):
             raise SynthesisError("Invalid sealed note marker")
         if any(a < edit["source_end"] and b > edit["source_start"] for edit in edits):
             raise SynthesisError("Note marker overlaps a spoken-text transformation")
-        replacement = " " if a and b < len(source) and source[a - 1].isalnum() and source[b].isalnum() else ""
+        replacement = ""
+        if a and source[a - 1].isalnum() and b < len(source):
+            if source[b].isalnum() or any(other["start"] == b for other in notes):
+                replacement = " "
         edits.append({"source_start": a, "source_end": b, "source": row["text"], "spoken": replacement,
                       "rule": "selected-note-reference", "target": row["target"], "semantics": row["semantics"]})
         previous = b
