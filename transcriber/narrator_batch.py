@@ -1,7 +1,7 @@
 from contextlib import nullcontext
 
 from . import narrator_contract, narrator_jobs as jobs
-from . import narrator_staging as staging
+from . import narrator_presentation, narrator_staging as staging
 from .narrator_synthesis import SynthesisError, canonical
 
 
@@ -28,7 +28,7 @@ class BatchScheduler:
         self.batch_size = batch_size
         self.store = staging.StagedAttempts(directory, job, run.plan, run.policy, run.context)
         self.staged = {}
-        self.rendered = self.reused = self.reconciled = self.windows = 0
+        self.rendered = self.reused = self.reconciled = self.windows = self.relayouts = 0
         self.render_s = 0.0
         self.peak_staged = self.peak_bytes = 0
 
@@ -99,9 +99,19 @@ class BatchScheduler:
             raise SynthesisError("Staged attempt changed before verification")
         verified = self.run.verify_attempt(directory, job, segment, layout, piece, route,
                                            raw, record["render"], record["context"], chosen)
+        self.relayouts += ("over-cap" in verified[0]["verification"]["reasons"]
+                           and layout["level"] < narrator_presentation.MAX_LEVEL)
         self.store.retire_committed(record)
         del self.staged[index]
         return verified
+
+    def verify_segment(self, segment):
+        """A re-layout is derived again from saved attempts on every visit and resume, until the next level has
+        an attempt of its own. Count it once: in the run that commits the over-cap attempt causing it."""
+        try:
+            return self.run.segment(self.directory, self.job, segment, attempt=self.verify)
+        finally:
+            self.run.relayouts = self.relayouts
 
     def execute(self, accepted, review, max_new, stop, completed):
         generated = 0
@@ -135,7 +145,7 @@ class BatchScheduler:
                     if stopped():
                         return
                     try:
-                        outcome = self.run.segment(self.directory, self.job, segment, attempt=self.verify)
+                        outcome = self.verify_segment(segment)
                     except NeedsRender:
                         break
                     completed(segment, outcome)

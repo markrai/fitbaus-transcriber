@@ -110,6 +110,10 @@ On restart, reconcile a staged envelope against any matching committed verificat
 
 Batch reports add `batch` metrics for newly rendered, retained/resumed, reconciled, remaining and peak staged attempts, staging bytes, verification windows and new render time. Physical worker performance reports include Breeze release count/time, last observed MLX allocation after release, and verifier batch count. The existing attempt/retry counters describe newly committed verification records (including retained renders); they are not necessarily counts of newly rendered WAVs. Render time in batch mode measures newly rendered work, not retained work. These metrics are not proof of a performance improvement.
 
+A re-layout is counted once, by the run that commits the over-cap attempt causing it. Like the attempt and retry counters, it describes verification records committed by that run, so a resumed run does not count an earlier run's re-layout again.
+
+Phase 5C.4 measured this scheduler on BOBBY. Audio and verdicts were identical to serial execution, but every batch size was slower, so **serial execution is the selected route** for subsequent qualification. Batching remains an opt-in CLI research capability and is not offered by the Workbench.
+
 Workbench remains on its existing serial route for now. It refuses new synthesis or regeneration of a batch-contract job instead of silently changing execution mode. CLI batch testing, physical memory and throughput qualification, and any later Workbench opt-in must precede production promotion. No existing audio or checkpoint is migrated.
 
 `risk-v1` rejects an attempt for any of these reasons:
