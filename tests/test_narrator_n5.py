@@ -300,7 +300,68 @@ class VerifierClientTests(unittest.TestCase):
                     with self.assertRaises(verifier.VerificationUnavailable):
                         client.transcribe(root / name)
                     self.assertIsNone(client.process)
+                events = []
+
+                class Renderer:
+                    def begin_verification(self):
+                        if client.process is not None:
+                            raise AssertionError("Verifier already started")
+                        events.append("released")
+
+                    def end_verification(self):
+                        if client.process is not None:
+                            raise AssertionError("Verifier still running")
+                        events.append("unblocked")
+
+                renderer = Renderer()
+                for limit in (0, 65, True, 1.5):
+                    with self.assertRaisesRegex(verifier.VerificationUnavailable, "request limit"):
+                        with client.exclusive_batch(renderer, limit):
+                            self.fail("Invalid batch opened")
+                self.assertEqual(events, [])
+                starts = client.starts
+                with client.exclusive_batch(renderer, 2) as session:
+                    process = client.process
+                    self.assertIs(session, client)
+                    self.assertEqual(events, ["released"])
+                    self.assertEqual(client.transcribe(root / "a.wav"), "hello")
+                    self.assertEqual(client.transcribe(root / "b.wav"), "hello")
+                    self.assertIs(client.process, process)
+                    with self.assertRaisesRegex(verifier.VerificationUnavailable, "already active"):
+                        with client.exclusive_batch(renderer, 1):
+                            self.fail("Nested batch opened")
+                    with self.assertRaisesRegex(verifier.VerificationUnavailable, "exhausted"):
+                        client.transcribe(root / "c.wav")
+                    with self.assertRaisesRegex(verifier.VerificationUnavailable, "cannot be restarted"):
+                        client.start()
+                self.assertIsNotNone(process.poll())
+                self.assertIsNone(client.process)
+                self.assertEqual(client.starts, starts + 1)
+                self.assertEqual(client.batches, 1)
+                self.assertEqual(events, ["released", "unblocked"])
+                for name in ("bad.wav", "crash.wav"):
+                    with client.exclusive_batch(renderer, 3):
+                        with self.assertRaises(verifier.VerificationUnavailable):
+                            client.transcribe(root / name)
+                        self.assertIsNone(client.process)
+                        with self.assertRaisesRegex(verifier.VerificationUnavailable, "failed"):
+                            client.transcribe(root / "a.wav")
+                        with self.assertRaisesRegex(verifier.VerificationUnavailable, "cannot be restarted"):
+                            client.start()
+                    self.assertEqual(events[-2:], ["released", "unblocked"])
+                with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    with client.exclusive_batch(renderer, 2):
+                        client.transcribe(root / "a.wav")
+                        raise RuntimeError("interrupted")
+                self.assertIsNone(client.process)
+                self.assertEqual(events[-2:], ["released", "unblocked"])
+                self.assertEqual(client.transcribe(root / "a.wav"), "hello")
                 (root / "identity.txt").write_text("two")
+                with self.assertRaisesRegex(verifier.VerificationUnavailable, "changed"):
+                    with client.exclusive_batch(renderer, 1):
+                        self.fail("Changed identity admitted")
+                self.assertIsNone(client.process)
+                self.assertEqual(events[-2:], ["released", "unblocked"])
                 with self.assertRaisesRegex(verifier.VerificationUnavailable, "changed"):
                     client.transcribe(root / "a.wav")
             finally:
