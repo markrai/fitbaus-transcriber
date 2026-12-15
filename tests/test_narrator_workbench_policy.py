@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from transcriber import gpu_worker, narrator_jobs, narrator_n5, narrator_policy
-from transcriber.narrator_synthesis import JOB_SCHEMA, canonical, seal
+from transcriber.narrator_synthesis import JOB_SCHEMA, PLANNER_V2, canonical, seal
 from transcriber.workbench import narrator, narrator_routes
 from transcriber.workbench.narrator import NarratorWorkbench, audiobook_plan
 
@@ -63,7 +63,8 @@ class PolicyRouteTests(unittest.TestCase):
     def test_settings_are_optional_complete_and_registered(self):
         narrator_routes.checked_policy_settings({"backend": "mlx"})
         narrator_routes.checked_policy_settings(self.config)
-        for broken in ({"policy": POLICY}, {"policy": "mlx-b8d4-unknown-r9", "verifier_python": "/v"},
+        narrator_routes.checked_policy_settings({**self.config, "planner": PLANNER_V2})
+        for broken in ({"planner": PLANNER_V2}, {**self.config, "planner": "unknown"}, {"policy": POLICY}, {"policy": "mlx-b8d4-unknown-r9", "verifier_python": "/v"},
                        {"policy": POLICY, "verifier_python": "relative/python"}):
             with self.assertRaises(ValueError):
                 narrator_routes.checked_policy_settings(broken)
@@ -86,6 +87,68 @@ class PolicyRouteTests(unittest.TestCase):
         plain = {key: value for key, value in self.config.items() if key not in narrator_routes.POLICY_KEYS}
         with self.assertRaisesRegex(narrator_routes.RouteError, "Configure the local verifier"):
             narrator_routes.policy_for(plain, self.plan)
+
+    def test_new_selection_uses_configured_planner_and_legacy_job_wins(self):
+        source = fixture()
+        review, legacy = audiobook_plan(source, request(source, [0, 1]))
+        modern = audiobook_plan(source, request(source, [0, 1]), PLANNER_V2)[1]
+        config = {**self.config, "planner": PLANNER_V2}
+        self.assertEqual(narrator.workbench_plan(self.config, source, review, legacy, book=True), legacy)
+        self.assertEqual(narrator.workbench_plan(config, source, review, legacy, book=True), modern)
+        self.assertEqual(narrator.workbench_plan({"work_dir": str(self.root)}, source, review, legacy), legacy)
+        legacy_job(self.root, legacy)
+        self.assertEqual(narrator.workbench_plan(config, source, review, legacy, book=True), legacy)
+        self.assertEqual(narrator.workbench_plan(config, source, review, legacy,
+                                                restored=modern["plan_sha256"]), modern)
+
+    def test_preview_start_selects_the_configured_planner(self):
+        app = NarratorWorkbench()
+        app.source = fixture()
+        config = {**self.config, "planner": PLANNER_V2}
+        with patch.object(narrator, "read_config", return_value=config), \
+                patch.object(NarratorWorkbench, "require_clean_storage"), \
+                patch.object(narrator.threading, "Thread") as worker:
+            app.start({"manifest_sha256": app.source["manifest_sha256"], "section": 0,
+                       "reviewed": True, "license": True})
+        self.assertEqual(worker.call_args.kwargs["args"][3]["policy"], PLANNER_V2)
+
+    def test_saved_planner_conflict_requires_explicit_restore(self):
+        source = fixture()
+        review, legacy = audiobook_plan(source, request(source, [0, 1]))
+        modern = audiobook_plan(source, request(source, [0, 1]), PLANNER_V2)[1]
+        legacy_job(self.root, legacy)
+        job = narrator_jobs.policy_job(modern, "c" * 64, "d" * 64, narrator_policy.registered(POLICY))
+        directory = self.root / narrator_jobs.STORE / job["job_id"]
+        directory.mkdir()
+        (directory / "job.json").write_bytes(canonical(job))
+        with self.assertRaisesRegex(narrator.NarratorUIError, "Multiple saved planner versions"):
+            narrator.workbench_plan(self.config, source, review, legacy, book=True)
+        for plan in (legacy, modern):
+            self.assertEqual(narrator.workbench_plan(self.config, source, review, legacy,
+                                                    restored=plan["plan_sha256"], book=True), plan)
+        with self.assertRaisesRegex(narrator_routes.RouteError, "verified macOS"):
+            narrator_routes.policy_for({"backend": "cuda"}, modern)
+        with self.assertRaisesRegex(narrator_routes.RouteError, "Configure the local verifier"):
+            narrator_routes.policy_for({"backend": "mlx", "work_dir": str(self.root)}, modern)
+
+    def test_saved_project_without_checkpoints_preserves_its_plan(self):
+        from transcriber.workbench.audiobook_projects import save_project
+        source = fixture()
+        review, legacy = audiobook_plan(source, request(source, [0, 1]))
+        modern = audiobook_plan(source, request(source, [0, 1]), PLANNER_V2)[1]
+        project = save_project(self.config, source, modern, b"private source")
+        self.assertEqual(narrator.workbench_plan(self.config, source, review, legacy, book=True), modern)
+        app = NarratorWorkbench()
+        with patch.object(narrator, "read_config", return_value=self.config), \
+                patch.object(narrator, "prepare_epub", return_value=source), \
+                patch.object(narrator, "epub_presentation", return_value=({}, None)), \
+                patch.object(narrator, "list_books", return_value={"books": [], "truncated": False}), \
+                patch.object(NarratorWorkbench, "require_clean_storage"), \
+                patch.object(narrator.threading, "Thread"):
+            app.restore_project({"project_id": project["project_id"]})
+            app.create(request(source, [0, 1]))
+            self.assertEqual(app.book["plan"], modern)
+            self.assertEqual(app.book["project_id"], project["project_id"])
 
     def test_policy_command_uses_the_supervised_policy_worker(self):
         directory = self.root / "inputs" / ("b" * 64)
@@ -119,12 +182,15 @@ class PolicyRouteTests(unittest.TestCase):
         base = {"backend": "mlx", "model_sha256": "a" * 64,
                 **{key: str(self.root / key) for key in narrator.MLX_PATHS | {"work_dir"}}}
         for extra, ok in (({}, True), ({"policy": POLICY, "verifier_python": "/v/python"}, True),
+                          ({"policy": POLICY, "verifier_python": "/v/python", "planner": PLANNER_V2}, True),
+                          ({"planner": PLANNER_V2}, False),
                           ({"policy": POLICY}, False), ({"policy": "nope", "verifier_python": "/v/python"}, False)):
             config_path.write_text(json.dumps({**base, **extra}), encoding="utf-8")
             with patch.object(narrator.sys, "platform", "darwin"), \
                     patch.dict(os.environ, {"FITBAUS_NARRATOR_CONFIG": str(config_path)}):
                 if ok:
                     self.assertEqual(narrator.read_config().get("policy"), extra.get("policy"))
+                    self.assertEqual(narrator.read_config().get("planner"), extra.get("planner"))
                 else:
                     with self.assertRaises(narrator.NarratorUIError):
                         narrator.read_config()
@@ -182,6 +248,14 @@ class PolicyBookTests(unittest.TestCase):
         status = app.book_status()
         self.assertEqual((status["policy"], status["needs_review_segments"]), (POLICY, 0))
         self.assertTrue(all(row["completed_segments"] == row["segment_count"] for row in status["sections"]))
+
+    def test_sentence_aware_book_uses_the_worker_and_assembles(self):
+        self.config["planner"] = PLANNER_V2
+        app, assemble = self.book()
+        self.assertEqual(app.book["state"], "ready", app.book["error"])
+        self.assertEqual(app.book["plan"]["policy"], PLANNER_V2)
+        self.assertEqual(app.book["completed"], app.book["plan"]["segment_count"])
+        assemble.assert_called_once()
 
     def test_failed_passages_stop_for_review_and_are_not_assembled(self):
         app, assemble = self.book(fail="Second chapter")

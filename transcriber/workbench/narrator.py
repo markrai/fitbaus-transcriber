@@ -12,7 +12,7 @@ import time
 from transcriber.narrator_source import MAX_SOURCE_BYTES, SourcePreparationError, prepare_epub
 from transcriber.narrator_synthesis import (
     JOB_SCHEMA, MAX_JOB_AUDIO_BYTES, MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
-    checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal, sha,
+    POLICY as PLANNER_V1, PLANNER_V2, checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal, sha,
 )
 from transcriber.narrator_jobs import (
     VERSIONED_JOB_SCHEMAS, JobIdentityError, job_route, job_state, sealed_job, verified_segment,
@@ -74,7 +74,7 @@ def read_config():
         if len(raw) > MAX_CONFIG_BYTES:
             raise ValueError()
         value = json.loads(raw)
-        optional = narrator_routes.POLICY_KEYS if native_mlx else frozenset()
+        optional = (narrator_routes.POLICY_KEYS | narrator_routes.PLANNER_KEYS) if native_mlx else frozenset()
         if (not isinstance(value, dict)
                 or set(value) - optional != (MLX_CONFIG_KEYS if native_mlx else CONFIG_KEYS)):
             raise ValueError()
@@ -122,7 +122,7 @@ def selected_section(source, digest, index):
     return row
 
 
-def preview_plan(source, request):
+def preview_plan(source, request, planner=PLANNER_V1):
     required = {"manifest_sha256", "section", "reviewed", "license"}
     if (not isinstance(request, dict) or set(request) not in (required, required | {"max_new"})
             or request["reviewed"] is not True or request["license"] is not True):
@@ -137,10 +137,10 @@ def preview_plan(source, request):
             item.update(decision="include", reason="Operator reviewed selected section and findings for research preview.")
         else:
             item.update(decision="omit", reason="Operator selected only one section for research preview.")
-    return review, create_plan(source, review)
+    return review, create_plan(source, review, planner)
 
 
-def audiobook_plan(source, request):
+def audiobook_plan(source, request, planner=PLANNER_V1):
     required = {"manifest_sha256", "sections", "reviewed", "license"}
     if (not isinstance(request, dict) or set(request) != required
             or request["reviewed"] is not True or request["license"] is not True):
@@ -164,7 +164,50 @@ def audiobook_plan(source, request):
             item.update(decision="include", reason="Operator selected this section for the audiobook.")
         else:
             item.update(decision="omit", reason="Operator did not select this section for the audiobook.")
-    return review, create_plan(source, review)
+    return review, create_plan(source, review, planner)
+
+
+def workbench_plan(config, source, review, legacy, *, restored=None, book=False, chapter_recovery=False):
+    if chapter_recovery and restored is None:
+        return legacy
+    if restored == legacy["plan_sha256"]:
+        return legacy
+    if config.get("backend") != "mlx" and restored is None:
+        return legacy
+    try:
+        modern = create_plan(source, review, PLANNER_V2)
+    except SynthesisError:
+        raise NarratorUIError("The selected source could not form a sentence-aware plan.") from None
+    if chapter_recovery:
+        if restored == modern["plan_sha256"]:
+            raise NarratorUIError("Completed-chapter recovery supports legacy plans only.", 409)
+        return legacy
+    if restored == modern["plan_sha256"]:
+        selected = modern
+    elif config.get("backend") != "mlx":
+        return legacy
+    else:
+        candidates = (legacy, modern)
+        try:
+            existing = {plan["plan_sha256"] for plan in candidates
+                        if narrator_routes.saved_job(config, plan) is not None}
+            if book:
+                inventory = list_projects(config)
+                if inventory.get("skipped") or inventory.get("truncated"):
+                    raise SynthesisError("Saved project inventory is incomplete")
+                existing.update(row["plan_sha256"] for row in inventory["projects"])
+            matches = [plan for plan in candidates if plan["plan_sha256"] in existing]
+        except (OSError, SynthesisError, ValueError, TypeError, KeyError, RecursionError):
+            raise NarratorUIError("Saved narration identities could not be verified; planning refused.", 409) from None
+        if len(matches) > 1:
+            raise NarratorUIError("Multiple saved planner versions match this selection. Restore the intended project first.", 409)
+        selected = matches[0] if matches else (modern if config.get("planner") == PLANNER_V2 else legacy)
+    if selected["policy"] == PLANNER_V2:
+        try:
+            narrator_routes.policy_for(config, selected)
+        except narrator_routes.RouteError as error:
+            raise NarratorUIError(str(error), 409) from None
+    return selected
 
 
 def assemble_audiobook(config, source, plan, result, epub_raw, *, progress=None):
@@ -847,6 +890,7 @@ class NarratorWorkbench:
             config = read_config()
             self.require_clean_storage(config)
             source = self.source
+            plan = workbench_plan(config, source, review, plan)
             self.running = True
             self.state = "running"
             self.error = None
@@ -919,6 +963,8 @@ class NarratorWorkbench:
                 raise NarratorUIError("The selected sections could not form a valid audiobook plan.") from None
             config = read_config()
             self.require_clean_storage(config)
+            plan = workbench_plan(config, self.source, review, plan, restored=self.restored_plan_sha256,
+                                  book=True, chapter_recovery=recovery_job is not None)
             if recovery_job is None and plan["plan_sha256"] == self.restored_plan_sha256:
                 if self.recovery_error:
                     raise NarratorUIError(self.recovery_error, 409)
@@ -1411,10 +1457,13 @@ class NarratorWorkbench:
                 if (source["manifest_sha256"] != record["manifest_sha256"]
                         or len(canonical(source)) > MAX_JSON_BYTES):
                     raise SynthesisError("Saved extraction identity changed")
-                _, plan = audiobook_plan(source, {"manifest_sha256": source["manifest_sha256"],
-                                                   "sections": record["sections"],
-                                                   "reviewed": True, "license": True})
+                review, plan = audiobook_plan(source, {"manifest_sha256": source["manifest_sha256"],
+                                                        "sections": record["sections"],
+                                                        "reviewed": True, "license": True})
                 if plan["plan_sha256"] != record["plan_sha256"]:
+                    plan = create_plan(source, review, PLANNER_V2)
+                if (plan["plan_sha256"] != record["plan_sha256"]
+                        or plan["segment_count"] != record["segment_count"]):
                     raise SynthesisError("Saved narration plan changed")
                 titles, cover = epub_presentation(raw, source)
                 intent = lifecycle.read_intent(config, record)
