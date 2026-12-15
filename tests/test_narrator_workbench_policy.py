@@ -294,6 +294,60 @@ class PolicyBookTests(unittest.TestCase):
 
 
 class PassageReviewTests(PolicyBookTests):
+    def test_terminal_sentence_aware_review_reopens_without_verifier(self):
+        self.config["planner"] = PLANNER_V2
+        original, _ = self.book(fail="Second chapter")
+        self.assertEqual(original.book["state"], "needs_review", original.book["error"])
+        job_id = original.book["job_id"]
+        directory = self.root / narrator_jobs.STORE / job_id
+        before = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
+        calls = self.calls()
+        for key in ("planner", "policy", "verifier_python"):
+            self.config.pop(key)
+        reopened, assemble = self.book()
+        self.assertEqual(reopened.book["state"], "needs_review", reopened.book["error"])
+        self.assertEqual(reopened.book["job_id"], job_id)
+        self.assertEqual(self.calls(), calls)
+        assemble.assert_not_called()
+        index = reopened.book_status()["review"][0]["index"]
+        detail = reopened.review_detail(job_id, index)
+        self.assertEqual(detail["state"], "needs_review")
+        self.assertTrue(reopened.attempt_audio(job_id, index, 0, 0).startswith(b"RIFF"))
+        with self.assertRaisesRegex(narrator.NarratorUIError, "Configure the original local verifier"):
+            reopened.regenerate_passage({"job_id": job_id, "index": index})
+        self.assertEqual({p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}, before)
+
+    def test_historical_contract_review_preserves_identity_and_blocks_regeneration(self):
+        from tests.test_narrator_contract import build, PACKAGE
+        from tests.test_narrator_n5 import FakeRenderer, FakeVerifier, fixture_context
+        from transcriber import narrator_contract
+        plan = audiobook_plan(fixture(), request(fixture(), [0, 1]), PLANNER_V2)[1]
+        contract = build(PACKAGE, schema=narrator_contract.SCHEMA_V1)
+        identity = narrator_contract.identity(contract)
+        renderer = FakeRenderer(lambda text, route: ("omit" if "Second chapter" in text else "pass", None))
+        result = narrator_n5.run_policy_job(
+            self.root, plan, "c" * 64, identity, narrator_policy.registered(POLICY),
+            renderer, FakeVerifier(renderer), max_new=64,
+            context=fixture_context(adapter=identity), contract=contract)
+        job_id = result["job_id"]
+        directory = self.root / narrator_jobs.STORE / job_id
+        before = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
+        app, assemble = self.book()
+        self.assertEqual(app.book["state"], "needs_review", app.book["error"])
+        self.assertEqual(app.book["job_id"], job_id)
+        self.assertEqual(self.calls(), 0)
+        assemble.assert_not_called()
+        index = app.book_status()["review"][0]["index"]
+        self.assertEqual(app.review_detail(job_id, index)["state"], "needs_review")
+        with self.assertRaisesRegex(narrator.NarratorUIError, "older synthesis contract"):
+            app.regenerate_passage({"job_id": job_id, "index": index})
+        self.assertEqual({p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}, before)
+        (directory / "contract.json").write_text("{}", encoding="utf-8")
+        with self.assertRaises(narrator_jobs.SynthesisError):
+            narrator.restored_progress(self.config, plan, fixture(), {})
+        with self.assertRaises(narrator.NarratorUIError):
+            app.review_detail(job_id, index)
+
     def test_review_accept_regenerate_and_continue_to_a_complete_book(self):
         app, _ = self.book(fail="Second chapter")
         job_id = app.book["job_id"]
