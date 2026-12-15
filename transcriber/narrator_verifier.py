@@ -82,7 +82,9 @@ def edge_verdict(rules, source_text, transcript, edges):
     A primary flag never rejects on its own. The piece is re-transcribed with the preceding accepted audio
     (or silence) before it and silence after it; only missing words that the corroborating reading also lacks
     reject the attempt. Misrecognised words, or readings that disagree, go to human review instead of being
-    regenerated or accepted."""
+    regenerated or accepted. With `word_review_deletions` (policy r4), missing words that both readings
+    lack but that fall below the rejection floor, such as a single word, go to review as `edge-word-missing`;
+    the rejection floor then applies inside sentences too."""
     if not isinstance(edges, dict) or set(edges) != {"inside", "context_text", "corroborate"}:
         raise SynthesisError("risk-v2 verification needs the piece's edge context")
     limits = rules["edges"]
@@ -100,13 +102,17 @@ def edge_verdict(rules, source_text, transcript, edges):
                                  "counts": counts, "flags": confirmed}
     if not confirmed:
         return "accept", [], evidence
-    opening_floor = limits["inside_opening_edits"] if edges["inside"] else limits["opening_deletions"]
-    missing = (("opening" in confirmed and "opening" in found
-                and min(primary["opening_deletions"], counts["opening_deletions"]) >= opening_floor)
-               or ("closing" in confirmed and "closing" in found
-                   and min(primary["closing_deletions"], counts["closing_deletions"]) >= limits["closing_deletions"]))
-    if missing:
+    word = limits.get("word_review_deletions")
+    opening_floor = (limits["inside_opening_edits"] if edges["inside"] and word is None
+                     else limits["opening_deletions"])
+    opening = (min(primary["opening_deletions"], counts["opening_deletions"])
+               if "opening" in confirmed and "opening" in found else 0)
+    closing = (min(primary["closing_deletions"], counts["closing_deletions"])
+               if "closing" in confirmed and "closing" in found else 0)
+    if opening >= opening_floor or closing >= limits["closing_deletions"]:
         return "reject", ["edge-omission"], evidence
+    if word is not None and max(opening, closing) >= word:
+        return "review", ["edge-word-missing"], evidence
     return "review", ["edge-uncertain"], evidence
 
 

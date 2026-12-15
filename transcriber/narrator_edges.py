@@ -72,11 +72,15 @@ def opens_inside_sentence(previous_text, start_boundary=None, text=""):
 
 
 def flags(counts, rules, inside):
+    """Edges whose counts need a second reading. With `word_review_deletions` (policy r4), fewer missing
+    words than the rejection floor also need one: they can only lead to review, never to regeneration."""
+    opening_floor = min(rules["opening_deletions"], rules.get("word_review_deletions", rules["opening_deletions"]))
+    closing_floor = min(rules["closing_deletions"], rules.get("word_review_deletions", rules["closing_deletions"]))
     found = []
-    if counts["opening_deletions"] >= rules["opening_deletions"] or (
+    if counts["opening_deletions"] >= opening_floor or (
             inside and counts["opening_deletions"] + counts["opening_substitutions"] >= rules["inside_opening_edits"]):
         found.append("opening")
-    if counts["closing_deletions"] >= rules["closing_deletions"]:
+    if counts["closing_deletions"] >= closing_floor:
         found.append("closing")
     if not counts["anchored"]:
         found = ["opening", "closing"]
