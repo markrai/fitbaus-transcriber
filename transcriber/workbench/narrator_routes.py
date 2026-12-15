@@ -63,7 +63,10 @@ def policy_for(config, plan):
         return job["policy"]
     if modern and not POLICY_KEYS <= set(config):
         raise RouteError("Sentence-aware plans require a configured generation policy and local verifier.")
-    return config.get("policy")
+    selected = config.get("policy")
+    if selected and not modern and narrator_policy.registered(selected)["presentation"]["name"] == "spoken-v1":
+        raise RouteError("Spoken presentation requires the sentence-chunks-v2 planner.")
+    return selected
 
 
 def policy_command(config, directory, max_new, progress, stop_file, root):
