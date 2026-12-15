@@ -14,7 +14,7 @@ from .narrator_qualification import MAX_JSON_BYTES, QualificationError, canonica
 from .narrator_reference import (
     MAX_PROFILE_BYTES, MAX_TEXT_BYTES, MAX_WAV_BYTES, NarratorError, bounded_read, verify_reference,
 )
-from .narrator_synthesis import MAX_REVIEW_BYTES, PLANNERS, PLANNER_V2, SynthesisError, atomic_bytes, verify_plan
+from .narrator_synthesis import MAX_REVIEW_BYTES, PLANNERS, PLANNER_V2, PLANNER_NOTES, SynthesisError, atomic_bytes, verify_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,8 +43,9 @@ class PolicyRun:
         if piece:
             before = layout["pieces"][piece - 1]
             context_text = segment["text"][before["start"]:before["end"]]
-            if self.policy["presentation"]["name"] == narrator_presentation.SPOKEN_PRESENTATION:
-                context_text = narrator_presentation.present(context_text, narrator_presentation.SPOKEN_PRESENTATION)[0]
+            presentation = self.policy["presentation"]["name"]
+            if presentation in narrator_presentation.SPOKEN_PRESENTATIONS:
+                context_text = narrator_presentation.present_piece(segment, before, presentation)[0]
             return (segment["text"][:span["start"]], context_text,
                     chosen[piece - 1][1] if len(chosen) >= piece else None, "previous-piece")
         index = segment["index"]
@@ -53,10 +54,10 @@ class PolicyRun:
         previous = self.plan["segments"][index - 1]
         found = jobs.verified_segment(directory, job, previous)
         context_text = previous["text"]
-        if found and self.policy["presentation"]["name"] == narrator_presentation.SPOKEN_PRESENTATION:
-            context_text = " ".join(narrator_presentation.present(
-                previous["text"][span["start"]:span["end"]], narrator_presentation.SPOKEN_PRESENTATION)[0]
-                for span in found[1]["layout"]["pieces"])
+        presentation = self.policy["presentation"]["name"]
+        if found and presentation in narrator_presentation.SPOKEN_PRESENTATIONS:
+            context_text = " ".join(narrator_presentation.present_piece(previous, span, presentation)[0]
+                                    for span in found[1]["layout"]["pieces"])
         return previous["text"], context_text, found[0] if found else None, "previous-segment"
 
     def edge_context(self, directory, job, segment, layout, piece, chosen, raw):
@@ -83,17 +84,17 @@ class PolicyRun:
         span = layout["pieces"][piece]
         source = segment["text"][span["start"]:span["end"]]
         presentation = self.policy["presentation"]["name"]
-        spoken, edits = narrator_presentation.present(source, presentation)
+        spoken, edits = narrator_presentation.present_piece(segment, span, presentation)
         if sha(spoken.encode("utf-8")) != span["spoken_sha256"]:
             raise SynthesisError("Spoken input differs from the sealed layout")
         raw, render = self.renderer.attempt(spoken, route)
         probe = self.scratch / "verify.wav"
         atomic_bytes(probe, raw)
         transcript = self.verifier.transcribe(probe)
-        expected = spoken if presentation == narrator_presentation.SPOKEN_PRESENTATION else source
+        expected = spoken if presentation in narrator_presentation.SPOKEN_PRESENTATIONS else source
         verdict = narrator_verifier.verdict(self.policy, span["content_class"], expected, transcript, raw, render,
                                             self.edge_context(directory, job, segment, layout, piece, chosen, raw))
-        if presentation == narrator_presentation.SPOKEN_PRESENTATION:
+        if presentation in narrator_presentation.SPOKEN_PRESENTATIONS:
             verdict["presentation"] = narrator_presentation.presentation_evidence(source, spoken, edits, presentation)
         provenance = narrator_provenance.attempt(self.context, job, self.plan, self.policy, segment, layout, piece,
                                                  route, raw, verdict)
@@ -112,7 +113,7 @@ class PolicyRun:
         level = jobs.layout_level(directory, segment["index"])
         rounds = jobs.regeneration_rounds(directory, segment["index"])
         while True:
-            layout = narrator_presentation.layout(segment["text"], self.policy, level)
+            layout = narrator_presentation.layout_segment(segment, self.policy, level)
             chosen, exhausted, relayout = [], [], False
             for piece, span in enumerate(layout["pieces"]):
                 history = jobs.piece_attempts(directory, job, segment, layout, piece, jobs.MAX_ATTEMPT_FILES)
@@ -175,12 +176,24 @@ def stop_path():
 
 
 def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, verifier, *, max_new, context,
-                   expected_job=None, progress=None, stop=None, contract=None):
+                   expected_job=None, progress=None, stop=None, contract=None, note_epub=None, note_review=None):
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
-    if (policy["presentation"]["name"] == narrator_presentation.SPOKEN_PRESENTATION
-            and plan.get("policy") != PLANNER_V2):
+    presentation = policy["presentation"]["name"]
+    if presentation == narrator_presentation.SPOKEN_PRESENTATION and plan.get("policy") != PLANNER_V2:
         raise SynthesisError("Spoken presentation requires sentence-chunks-v2")
+    if (presentation == narrator_presentation.NOTES_PRESENTATION) != (plan.get("policy") == PLANNER_NOTES):
+        raise SynthesisError("Note presentation requires sentence-notes-v1 and its matching policy")
+    if presentation == narrator_presentation.NOTES_PRESENTATION:
+        from .narrator_source import MAX_SOURCE_BYTES, prepare_epub
+        if not isinstance(note_epub, bytes) or not 0 < len(note_epub) <= MAX_SOURCE_BYTES:
+            raise SynthesisError("Note-aware synthesis requires the original bounded EPUB")
+        if sha(note_epub) != plan.get("source_sha256"):
+            raise SynthesisError("Original EPUB identity differs from the reviewed plan")
+        source = prepare_epub(note_epub, note_references=True)
+        verify_plan(source, note_review, plan, (PLANNER_NOTES,))
+    elif note_epub is not None or note_review is not None:
+        raise SynthesisError("Original EPUB evidence is reserved for note-aware synthesis")
     with tempfile.TemporaryDirectory(prefix="fitbaus-n5-verify-") as scratch, \
             jobs.open_policy_job(root, plan, profile_sha256, adapter_id, policy, expected_job,
                                  contract) as (directory, job):
@@ -255,6 +268,13 @@ def policy_run(args):
     review = read_json(args.review, MAX_REVIEW_BYTES)
     plan = read_json(args.plan, MAX_JSON_BYTES)
     verify_plan(source, review, plan, PLANNERS)
+    note_epub = None
+    original = getattr(args, "original_epub", None)
+    if original is not None:
+        from .narrator_source import source_bytes
+        note_epub = source_bytes(original)
+    if policy["presentation"]["name"] == narrator_presentation.NOTES_PRESENTATION and note_epub is None:
+        raise SynthesisError("Note-aware synthesis requires --original-epub")
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     swap_before = narrator_mlx_runtime.swap_counters()
@@ -279,7 +299,8 @@ def policy_run(args):
             result = run_policy_job(args.work_dir, plan, sha(canonical(bound)), adapter_id, policy, renderer,
                                     verifier, max_new=args.max_new, context=context,
                                     expected_job=os.environ.get("FITBAUS_NARRATOR_EXPECTED_JOB"),
-                                    progress=progress_printer(), stop=stop_path(), contract=contract)
+                                    progress=progress_printer(), stop=stop_path(), contract=contract,
+                                    note_epub=note_epub, note_review=review if note_epub is not None else None)
         finally:
             verifier.close()
     swap_after = narrator_mlx_runtime.swap_counters()
@@ -305,6 +326,7 @@ def main(argv=None):
         run.add_argument("--" + name, type=Path, required=True)
     run.add_argument("--model-sha256", required=True)
     run.add_argument("--policy", required=True)
+    run.add_argument("--original-epub", type=Path)
     run.add_argument("--max-new", type=int, required=True)
     run.add_argument("--accept-research-license", action="store_true")
     args = parser.parse_args(argv)
