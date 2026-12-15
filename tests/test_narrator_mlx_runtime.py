@@ -4,6 +4,7 @@ import io
 import sys
 import types
 import unittest
+import weakref
 from unittest.mock import patch
 import wave
 
@@ -186,6 +187,47 @@ class RendererTests(unittest.TestCase):
         self.assertEqual(self.limits, [1 << 30, 1 << 30])
         self.assertFalse(render["token_limited"])
         self.assertEqual((render["peak_mlx_bytes"], render["cache_mlx_bytes"]), (7, 1))
+
+    def test_release_discards_cyclic_model_and_blocks_load_until_verification_ends(self):
+        policy = policies.registered("mlx-b8d4-pause-v1-r1")
+        renderer = runtime.PolicyRenderer("model", "ref.wav", "Reference.", policy)
+        model = FakeModel(100)
+        model.cycle = lambda owner=model: owner
+        reference = weakref.ref(model)
+        renderer.base = types.SimpleNamespace(model=model)
+        renderer.precision = "b8d4"
+        del model
+        renderer.begin_verification()
+        self.assertTrue(renderer.verification_active)
+        self.assertIsNone(renderer.base)
+        self.assertIsNone(renderer.precision)
+        self.assertIsNone(reference())
+        self.assertEqual(renderer.releases, 1)
+        self.assertEqual(renderer.last_release["active_mlx_bytes"], 5)
+        self.assertEqual(renderer.last_release["cache_mlx_bytes"], 1)
+        with self.assertRaisesRegex(SynthesisError, "exclusive verification window"):
+            renderer.load(policies.precision("b8d4"))
+        with self.assertRaisesRegex(SynthesisError, "already active"):
+            renderer.begin_verification()
+        renderer.end_verification()
+        self.assertFalse(renderer.verification_active)
+        self.assertFalse(renderer.release()["had_model"])
+        self.assertEqual(renderer.releases, 1)
+
+    def test_release_forces_a_fresh_load_at_the_same_precision(self):
+        renderer, _, _, _, _ = self.renderer(tokens=100)
+        renderer.begin_verification()
+        renderer.end_verification()
+        model = FakeModel(100)
+        model.parameters = lambda: {}
+        base = types.SimpleNamespace(model=model, load=lambda: None)
+        with patch.object(narrator_mlx, "MlxBreezeRenderer", return_value=base) as loader, \
+                patch.object(runtime.narrator_mlx_quantize, "quantize_transformers"), \
+                patch.object(runtime, "bound_decode"):
+            self.assertIs(renderer.load(policies.precision("q8")), model)
+            self.assertIs(renderer.load(policies.precision("q8")), model)
+            loader.assert_called_once()
+        self.assertEqual(renderer.loads, 3)
 
     def test_token_limit_is_reported_not_hidden(self):
         _, _, _, render, _ = self.renderer(tokens=1500)
