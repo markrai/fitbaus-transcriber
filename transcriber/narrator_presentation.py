@@ -53,7 +53,7 @@ def present(span_text, presentation=PRESENTATION):
     return spoken, edits
 
 
-HISTORICAL_DATE = re.compile(r"(?<=\()([ \t]*)(r|ca|fl)\.(?=[ \t]+\d{3,4}(?![\d.,]))")
+HISTORICAL_DATE = re.compile(r"(?<=\()([ \t]*)(r|ca|fl)\.(?=([ \t]+\d{3,4})(?![\d.,]))")
 HISTORICAL_WORDS = {"r": "reigned", "ca": "circa", "fl": "flourished"}
 CHAPTER_HEADING = re.compile(r"(?im)^(?P<heading>chapter)[ \t]*(?:[ \t]+|\n[ \t\n]*)(?P<number>[1-9]\d?|[IVXLCDM]+)(?=[ \t]*(?:$|[:.]))")
 SMALL_NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
@@ -88,6 +88,13 @@ def chapter_number(value):
         return SMALL_NUMBERS[number]
     tens, ones = divmod(number, 10)
     return TENS[tens] + ("-" + SMALL_NUMBERS[ones] if ones else "")
+
+
+def protected_spans(text):
+    spans = [(match.start() - 1, match.end(3)) for match in HISTORICAL_DATE.finditer(text)]
+    spans.extend((match.start(), match.end()) for match in CHAPTER_HEADING.finditer(text)
+                 if chapter_number(match.group("number")) is not None)
+    return spans
 
 
 def apply_spoken_edits(source, edits):
@@ -257,10 +264,12 @@ def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENT
     if minimum == 1 and fits(start, end):
         return [(start, end)]
     fallback = None
+    protected = protected_spans(text) if presentation == SPOKEN_PRESENTATION else ()
     for pattern in ("sentences", CLAUSE_BOUNDARY, WHITESPACE):
         found = (sentence_cuts(text, start, end, segmentation) if pattern == "sentences"
                  else [start + m.end() for m in pattern.finditer(text[start:end])])
-        cuts = sorted({start, end, *(cut for cut in found if start < cut < end)})
+        cuts = sorted({start, end, *(cut for cut in found if start < cut < end
+                                     and not any(a < cut < b for a, b in protected))})
         spans = balanced(cuts, fits, size, min(minimum, len(cuts) - 1))
         if spans is not None and len(spans) >= minimum:
             return spans
@@ -311,6 +320,10 @@ def layout(text, policy, level=0):
     if (not 1 <= len(pieces) <= MAX_PIECES or "".join(text[a:b] for a, b, _ in pieces) != text
             or any(not text[a:b].strip() for a, b, _ in pieces)):
         raise SynthesisError("Invalid lossless piece layout")
+    if presentation == SPOKEN_PRESENTATION:
+        protected = protected_spans(text)
+        if any(a < cut < b for a, b in protected for cut, _, _ in pieces):
+            raise SynthesisError("Piece layout would split a spoken-text transformation")
     return {"level": level, "pieces": [{"start": a, "end": b, "content_class": kind,
                                         "spoken_sha256": sha(present(text[a:b], presentation)[0].encode("utf-8"))}
                                        for a, b, kind in pieces]}
