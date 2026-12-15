@@ -9,7 +9,7 @@ MAX_NOTE_CHARS = 1024
 
 def current_layout(directory, policy, segment):
     level = jobs.layout_level(directory, segment["index"])
-    return narrator_presentation.layout(segment["text"], policy, level)
+    return narrator_presentation.layout_segment(segment, policy, level)
 
 
 def reviewed_layout(directory, job, policy, segment):
@@ -40,11 +40,12 @@ def detail(directory, job, policy, segment):
                                      "transcript": record["verification"].get("transcript", ""),
                                      "audio_s": round(record["frames"] / 24000, 2)}
                                     for record, _ in history]})
-        if policy["presentation"]["name"] == narrator_presentation.SPOKEN_PRESENTATION:
+        presentation = policy["presentation"]["name"]
+        if presentation in narrator_presentation.SPOKEN_PRESENTATIONS:
             source = segment["text"][span["start"]:span["end"]]
-            spoken, edits = narrator_presentation.present(source, narrator_presentation.SPOKEN_PRESENTATION)
+            spoken, edits = narrator_presentation.present_piece(segment, span, presentation)
             pieces[-1]["presentation"] = narrator_presentation.presentation_evidence(
-                source, spoken, edits, narrator_presentation.SPOKEN_PRESENTATION)
+                source, spoken, edits, presentation)
     state = "accepted" if accepted is not None else "needs_review" if request is not None else "pending"
     return {"index": segment["index"], "state": state, "reasons": request["reasons"] if request else [],
             "decision": accepted[1]["decision"] if accepted else None, "layout_level": layout["level"],
