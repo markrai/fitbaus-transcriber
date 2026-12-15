@@ -562,6 +562,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path.startswith("/api/narrator/audio/"):
                 job, index = self.path.removeprefix("/api/narrator/audio/").split("/")
                 self.send(200, "audio/wav", narrator.audio(job, int(index)))
+            elif self.path.startswith("/api/narrator/review/"):
+                job, index = self.path.removeprefix("/api/narrator/review/").split("/")
+                self.json(narrator.review_detail(job, int(index)))
+            elif self.path.startswith("/api/narrator/attempt/"):
+                job, index, piece, attempt = self.path.removeprefix("/api/narrator/attempt/").split("/")
+                self.send(200, "audio/wav", narrator.attempt_audio(job, int(index), int(piece), int(attempt)))
             elif self.path.startswith("/api/narrator/cover/"):
                 raw, media = narrator.cover_image(self.path.removeprefix("/api/narrator/cover/"))
                 self.send(200, media, raw)
@@ -629,7 +635,9 @@ class Handler(BaseHTTPRequestHandler):
         if not upload and self.path not in ("/api/narrator/start", "/api/narrator/create",
                                             "/api/narrator/pause", "/api/narrator/resume",
                                             "/api/narrator/cancel", "/api/narrator/restore-project", "/api/narrator/deliver",
-                                            "/api/narrator/check-index", "/api/narrator/storage"):
+                                            "/api/narrator/check-index", "/api/narrator/storage",
+                                            "/api/narrator/review-accept", "/api/narrator/review-regenerate",
+                                            "/api/narrator/review-continue"):
             return self.json({"error": "Unknown Narrator route"}, 404)
         kind = "application/octet-stream" if upload else "application/json"
         if self.headers.get_content_type() != kind:
@@ -681,6 +689,13 @@ class Handler(BaseHTTPRequestHandler):
                         self.json(narrator.storage_cleanup(value, library=instance.library))
                 else:
                     self.json(narrator.storage_cleanup(value))
+            elif self.path == "/api/narrator/review-accept":
+                self.json(narrator.accept_passage(json.loads(raw)))
+            elif self.path == "/api/narrator/review-regenerate":
+                self.json(narrator.regenerate_passage(json.loads(raw)))
+            elif self.path == "/api/narrator/review-continue":
+                narrator.continue_review()
+                self.json({"accepted": True}, 202)
             elif self.path == "/api/narrator/pause":
                 narrator.pause()
                 self.json({"paused": True})

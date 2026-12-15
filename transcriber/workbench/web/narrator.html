@@ -19,7 +19,11 @@
 </ol>
 <div class="narrator-metrics"><div><small>Session elapsed</small><strong id="elapsed">—</strong></div><div><small>Narration ETA</small><strong id="remaining">—</strong></div><div><small>Chapters complete</small><strong id="completed">—</strong></div><div><small>Audio retained</small><strong id="audio-created">—</strong></div></div>
 <div id="book-chapters" class="narrator-chapter-progress"></div>
-<div id="book-review" role="status" hidden><p id="book-review-summary"></p><div id="book-review-passages" class="narrator-chapter-progress"></div></div>
+<div id="book-review" hidden><p id="book-review-summary" role="status"></p><div id="book-review-passages" class="narrator-chapter-progress"></div>
+<div id="book-review-detail" hidden><h3 id="book-review-title"></h3><p id="book-review-reasons" class="muted"></p><div id="book-review-pieces"></div>
+<label for="book-review-note">What did you check? (required to accept)</label><textarea id="book-review-note" rows="2" maxlength="1024"></textarea>
+<div class="actions"><button id="book-review-accept" type="button">Accept selected attempts</button><button id="book-review-regenerate" type="button" class="secondary">Regenerate</button><button id="book-review-close" type="button" class="secondary">Close</button></div></div>
+<div class="actions"><button id="book-review-continue" type="button" hidden>Continue narration</button><span id="book-review-pending" class="muted"></span></div></div>
 <div id="book-job-actions" class="actions"><div class="narrator-playback"><button id="book-pause" class="secondary">Pause</button><button id="book-resume" class="secondary">Resume</button><button id="book-cancel" class="secondary">Cancel</button></div><span class="muted">Completed checkpoints are retained.</span></div>
 <button id="book-review-saved" type="button" class="secondary" hidden disabled>Review saved progress</button>
 <p id="book-delivery-state" role="status" hidden></p>

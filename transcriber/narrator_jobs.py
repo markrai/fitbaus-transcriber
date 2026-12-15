@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import re
 
-from .narrator_policy import LEGACY_ROUTE, checked_policy, policy_identity, policy_key
+from .narrator_policy import LEGACY_ROUTE, MAX_REGENERATION_ROUNDS, checked_policy, policy_identity, policy_key
 from .narrator_qualification import canonical, is_digest, sha
 from .narrator_segmentation import join_wavs
 from .narrator_synthesis import (
@@ -351,6 +351,42 @@ def verified_segment(directory, job, segment):
             raise SynthesisError("Completed audio checkpoint is corrupt")
         return raw, retained
     return verified_v2(directory, job, segment)
+
+
+def layout_level(directory, segment_index):
+    pattern = re.compile(rf"{segment_index:06d}\.l([0-9])\.p[0-9]{{2}}\.a[0-9]{{2}}\.json")
+    levels = [int(match.group(1)) for entry in os.scandir(directory)
+              if (match := pattern.fullmatch(entry.name))]
+    return max(levels, default=0)
+
+
+def archived_review(directory, segment_index, round_index):
+    return directory / f"{stem(segment_index)}.review.r{round_index}.json"
+
+
+def regeneration_rounds(directory, segment_index):
+    count = 0
+    while archived_review(directory, segment_index, count).exists():
+        count += 1
+        if count > MAX_REGENERATION_ROUNDS:
+            raise SynthesisError("Too many regeneration rounds recorded")
+    if archived_review(directory, segment_index, count + 1).exists():
+        raise SynthesisError("Regeneration rounds are not contiguous")
+    return count
+
+
+def grant_regeneration(directory, job, segment):
+    if review_request(directory, job, segment) is None:
+        raise SynthesisError("Only a passage awaiting review can be regenerated")
+    if verified_segment(directory, job, segment) is not None:
+        raise SynthesisError("This passage is already accepted")
+    rounds = regeneration_rounds(directory, segment["index"])
+    if rounds >= MAX_REGENERATION_ROUNDS:
+        raise SynthesisError("This passage has used every regeneration round")
+    target = archived_review(directory, segment["index"], rounds)
+    ensure_regular_destination(target)
+    os.replace(directory / (stem(segment["index"]) + ".review.json"), target)
+    return rounds + 1
 
 
 def review_request(directory, job, segment):

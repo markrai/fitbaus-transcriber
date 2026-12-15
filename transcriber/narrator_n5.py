@@ -1,7 +1,6 @@
 import argparse
 import os
 from pathlib import Path
-import re
 import sys
 import tempfile
 import time
@@ -20,13 +19,6 @@ from .narrator_synthesis import MAX_REVIEW_BYTES, SynthesisError, atomic_bytes, 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = jobs.RUN_SCHEMA
 MAX_BATCH = 512
-
-
-def layout_level(directory, segment_index):
-    pattern = re.compile(rf"{segment_index:06d}\.l([0-9])\.p[0-9]{{2}}\.a[0-9]{{2}}\.json")
-    levels = [int(match.group(1)) for entry in os.scandir(directory)
-              if (match := pattern.fullmatch(entry.name))]
-    return max(levels, default=0)
 
 
 class PolicyRun:
@@ -61,7 +53,8 @@ class PolicyRun:
         return record, raw
 
     def segment(self, directory, job, segment):
-        level = layout_level(directory, segment["index"])
+        level = jobs.layout_level(directory, segment["index"])
+        rounds = jobs.regeneration_rounds(directory, segment["index"])
         while True:
             layout = narrator_presentation.layout(segment["text"], self.policy, level)
             chosen, exhausted, relayout = [], [], False
@@ -73,7 +66,7 @@ class PolicyRun:
                             and "over-cap" in history[-1][0]["verification"]["reasons"]):
                         relayout = True
                         break
-                    route = policies.route(self.policy, span["content_class"], len(history))
+                    route = policies.route(self.policy, span["content_class"], len(history), rounds)
                     if route is None:
                         exhausted.append(piece)
                         break

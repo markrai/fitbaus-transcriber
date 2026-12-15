@@ -562,24 +562,134 @@ const reviewReasons = {
     "token-limit": "stopped at the generation limit", silence: "long silence", "over-cap": "longer than 60 s",
     unscorable: "could not be checked"};
 
+let reviewSignature = "";
+let reviewOpen = null;
+
 function showReview(book) {
-    const passages = book.state === "needs_review" && Array.isArray(book.review) ? book.review : [];
-    $("book-review").hidden = !passages.length;
+    const reviewing = book.state === "needs_review";
+    const passages = reviewing && Array.isArray(book.review) ? book.review : [];
+    const resolved = reviewing ? (book.regenerating || []).length + (book.reviewed || []).length : 0;
+    $("book-review").hidden = !reviewing;
     $("book-review-summary").textContent = passages.length ?
         (passages.length === 1 ? "1 passage" : passages.length + " passages") +
         " did not pass verification after every allowed attempt. No audio was accepted for " +
-        (passages.length === 1 ? "it" : "them") + ", and the audiobook will not be mastered with gaps. All attempts are kept." : "";
-    $("book-review-passages").replaceChildren(...passages.map(passage => {
-        const row = document.createElement("div");
-        const name = document.createElement("span");
-        const reasons = document.createElement("small");
-        const excerpt = passage.text.length > 140 ? passage.text.slice(0, 140) + "…" : passage.text;
-        name.textContent = passage.section_title + " · passage " + (passage.index + 1) + ": " + excerpt;
-        reasons.textContent = passage.reasons.map(reason => reviewReasons[reason] || reason).join(", ");
-        row.append(name, reasons);
-        return row;
-    }));
+        (passages.length === 1 ? "it" : "them") + ", and the audiobook will not be mastered with gaps. All attempts are kept." :
+        reviewing ? "Every flagged passage has been accepted or queued for regeneration." : "";
+    $("book-review-continue").hidden = !reviewing || !resolved;
+    $("book-review-pending").textContent = reviewing && resolved ?
+        [(book.reviewed || []).length ? (book.reviewed.length + " accepted after listening") : "",
+         (book.regenerating || []).length ? (book.regenerating.length + " queued for regeneration") : ""]
+            .filter(Boolean).join(" · ") : "";
+    const signature = JSON.stringify([book.job_id, passages.map(p => p.index)]);
+    if (signature !== reviewSignature) {
+        reviewSignature = signature;
+        $("book-review-passages").replaceChildren(...passages.map(passage => {
+            const row = document.createElement("div");
+            const name = document.createElement("span");
+            const reasons = document.createElement("small");
+            const open = document.createElement("button");
+            const excerpt = passage.text.length > 140 ? passage.text.slice(0, 140) + "…" : passage.text;
+            name.textContent = passage.section_title + " · passage " + (passage.index + 1) + ": " + excerpt;
+            reasons.textContent = passage.reasons.map(reason => reviewReasons[reason] || reason).join(", ");
+            open.type = "button";
+            open.className = "secondary";
+            open.textContent = "Review";
+            open.addEventListener("click", () => openReview(book.job_id, passage.index));
+            row.append(name, reasons, open);
+            return row;
+        }));
+        if (reviewOpen && !passages.some(p => p.index === reviewOpen.index)) closeReview();
+    }
+    if (!reviewing) closeReview();
 }
+
+function closeReview() {
+    reviewOpen = null;
+    $("book-review-detail").hidden = true;
+    $("book-review-pieces").replaceChildren();
+}
+
+async function openReview(job, index) {
+    try {
+        const detail = await api("review/" + job + "/" + index);
+        reviewOpen = {job, index, detail};
+        $("book-review-title").textContent = detail.section_title + " · passage " + (index + 1);
+        $("book-review-reasons").textContent = "Flagged for: " +
+            detail.reasons.map(reason => reviewReasons[reason] || reason).join(", ") +
+            ". Listen to the attempts, then accept one per piece or ask for another round.";
+        $("book-review-note").value = "";
+        $("book-review-regenerate").textContent = "Regenerate (" + detail.regeneration_rounds_left + " left)";
+        $("book-review-regenerate").disabled = detail.regeneration_rounds_left < 1;
+        $("book-review-pieces").replaceChildren(...detail.pieces.map(piece => {
+            const box = document.createElement("fieldset");
+            const legend = document.createElement("legend");
+            const text = document.createElement("p");
+            legend.textContent = "Piece " + (piece.piece + 1) + (piece.content_class === "structured" ? " · list" : "");
+            text.textContent = piece.text;
+            box.append(legend, text);
+            const chosen = piece.attempts.findIndex(a => a.outcome === "passed");
+            piece.attempts.forEach((attempt, position) => {
+                const row = document.createElement("div");
+                const label = document.createElement("label");
+                const choice = document.createElement("input");
+                const play = document.createElement("button");
+                const heard = document.createElement("small");
+                choice.type = "radio";
+                choice.name = "review-piece-" + piece.piece;
+                choice.value = attempt.attempt;
+                choice.checked = position === chosen;
+                label.append(choice, " Attempt " + (attempt.attempt + 1) + " · " + attempt.precision.toUpperCase() +
+                    " · " + attempt.audio_s.toFixed(1) + " s · " + (attempt.outcome === "passed" ? "passed" :
+                    attempt.reasons.map(reason => reviewReasons[reason] || reason).join(", ")));
+                play.type = "button";
+                play.className = "secondary";
+                play.textContent = "Listen";
+                play.addEventListener("click", () => {
+                    const audio = document.createElement("audio");
+                    audio.controls = true;
+                    audio.src = "/api/narrator/attempt/" + job + "/" + index + "/" + piece.piece + "/" + attempt.attempt;
+                    play.replaceWith(audio);
+                    audio.play().catch(() => {});
+                });
+                heard.textContent = attempt.transcript ? "Heard: " + attempt.transcript : "";
+                row.append(label, play, heard);
+                box.append(row);
+            });
+            return box;
+        }));
+        $("book-review-detail").hidden = false;
+        error("");
+    } catch (failure) {
+        error(failure.message);
+    }
+}
+
+async function reviewAction(path, body) {
+    try {
+        await api(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+        closeReview();
+        reviewSignature = "";
+        error("");
+        await refresh();
+    } catch (failure) {
+        error(failure.message);
+    }
+}
+
+$("book-review-close").addEventListener("click", closeReview);
+$("book-review-accept").addEventListener("click", () => {
+    if (!reviewOpen) return;
+    const choices = reviewOpen.detail.pieces.map(piece =>
+        document.querySelector('input[name="review-piece-' + piece.piece + '"]:checked'));
+    if (choices.some(choice => !choice)) return error("Choose one attempt for every piece of the passage.");
+    if (!$("book-review-note").value.trim()) return error("Describe what you checked before accepting.");
+    reviewAction("review-accept", {job_id: reviewOpen.job, index: reviewOpen.index,
+        choices: choices.map(choice => Number(choice.value)), note: $("book-review-note").value});
+});
+$("book-review-regenerate").addEventListener("click", () => {
+    if (reviewOpen) reviewAction("review-regenerate", {job_id: reviewOpen.job, index: reviewOpen.index});
+});
+$("book-review-continue").addEventListener("click", () => reviewAction("review-continue", {}));
 
 function deliveryLabel(state) {
     return ({pending: "Audiobookshelf delivery pending", transferring: "Transferring to Audiobookshelf…",
