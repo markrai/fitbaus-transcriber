@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 
+from . import narrator_provenance
 from .narrator_policy import LEGACY_ROUTE, MAX_REGENERATION_ROUNDS, checked_policy, policy_identity, policy_key
 from .narrator_qualification import canonical, is_digest, sha
 from .narrator_segmentation import join_wavs
@@ -15,6 +16,11 @@ from .narrator_synthesis import (
 JOB_SCHEMA_V2 = "fitbaus.narrator-job/v2"
 CHECKPOINT_SCHEMA_V2 = "fitbaus.narrator-segment-checkpoint/v2"
 ATTEMPT_SCHEMA = "fitbaus.narrator-piece-attempt/v1"
+ATTEMPT_SCHEMA_V2 = "fitbaus.narrator-piece-attempt/v2"
+ATTEMPT_KEYS = frozenset({"schema", "job_id", "policy_sha256", "segment_index", "text_sha256", "layout_sha256",
+                          "layout_level", "piece", "start", "end", "content_class", "spoken_sha256", "attempt",
+                          "route", "precision", "seed", "audio_sha256", "frames", "render", "verification",
+                          "outcome"})
 REVIEW_SCHEMA = "fitbaus.narrator-segment-review/v1"
 RUN_SCHEMA = "fitbaus.narrator-policy-run/v1"
 V1_KEYS = {"schema", "plan_sha256", "reference_profile_sha256", "adapter_sha256", "segment_count",
@@ -164,7 +170,7 @@ def checked_layout(segment, layout):
     return layout
 
 
-def attempt_record(job, segment, layout, piece, route, raw, render, verification):
+def attempt_record(job, segment, layout, piece, route, raw, render, verification, provenance=None):
     checked_layout(segment, layout)
     if not 0 <= piece < len(layout["pieces"]) or not isinstance(route, dict) or not isinstance(render, dict):
         raise SynthesisError("Invalid attempt description")
@@ -174,7 +180,7 @@ def attempt_record(job, segment, layout, piece, route, raw, render, verification
             or (not verification["passed"] and not verification["reasons"])):
         raise SynthesisError("Attempt needs a completed verification verdict")
     info = audio_info(raw)
-    return {"schema": ATTEMPT_SCHEMA, "job_id": job["job_id"], "policy_sha256": job["policy_sha256"],
+    record = {"schema": ATTEMPT_SCHEMA, "job_id": job["job_id"], "policy_sha256": job["policy_sha256"],
             "segment_index": segment["index"], "text_sha256": segment["text_sha256"],
             "layout_sha256": layout_identity(layout), "layout_level": layout["level"], "piece": piece,
             **layout["pieces"][piece],
@@ -182,6 +188,18 @@ def attempt_record(job, segment, layout, piece, route, raw, render, verification
             "seed": route["seed"], "audio_sha256": info["audio_sha256"], "frames": info["frames"],
             "render": render, "verification": verification,
             "outcome": "passed" if verification["passed"] else "rejected"}
+    if provenance is not None:
+        record.update(schema=ATTEMPT_SCHEMA_V2, provenance=provenance)
+        checked_provenance(record, job, segment)
+    return record
+
+
+def checked_provenance(record, job, segment):
+    value = narrator_provenance.checked(record["provenance"], record, job)
+    span = segment["text"][record["start"]:record["end"]]
+    if value["input"]["source_sha256"] != sha(span.encode("utf-8")):
+        raise SynthesisError("Attempt provenance disagrees with its source text")
+    return value
 
 
 def write_attempt(directory, record, raw):
@@ -205,12 +223,11 @@ def read_attempt(directory, job, segment, layout, piece, attempt):
         return None
     record = read_object(marker, MAX_RECORD_BYTES)
     raw = bounded_audio(directory / (name + ".wav"))
-    expected_keys = {"schema", "job_id", "policy_sha256", "segment_index", "text_sha256",
-                     "layout_sha256", "layout_level", "piece", "start", "end", "content_class", "spoken_sha256",
-                     "attempt", "route", "precision", "seed", "audio_sha256", "frames", "render",
-                     "verification", "outcome"}
+    # Historical v1 records carry no provenance and stay valid as written; v2 records must carry it.
+    versioned = isinstance(record, dict) and record.get("schema") == ATTEMPT_SCHEMA_V2
+    expected_keys = ATTEMPT_KEYS | {"provenance"} if versioned else ATTEMPT_KEYS
     if (not isinstance(record, dict) or set(record) != expected_keys
-            or record["schema"] != ATTEMPT_SCHEMA or record["job_id"] != job["job_id"]
+            or record["schema"] not in (ATTEMPT_SCHEMA, ATTEMPT_SCHEMA_V2) or record["job_id"] != job["job_id"]
             or record["policy_sha256"] != job["policy_sha256"]
             or record["segment_index"] != segment["index"] or record["text_sha256"] != segment["text_sha256"]
             or record["layout_sha256"] != layout_identity(layout) or record["layout_level"] != layout["level"]
@@ -221,6 +238,8 @@ def read_attempt(directory, job, segment, layout, piece, attempt):
             or record["outcome"] != ("passed" if record["verification"].get("passed") is True else "rejected")
             or sha(raw) != record["audio_sha256"] or audio_info(raw)["frames"] != record["frames"]):
         raise SynthesisError("Saved attempt record is corrupt or belongs to another identity")
+    if versioned:
+        checked_provenance(record, job, segment)
     return record, raw
 
 

@@ -8,6 +8,7 @@ import traceback
 
 from . import narrator_jobs as jobs
 from . import narrator_mlx, narrator_mlx_runtime, narrator_policy as policies, narrator_presentation, narrator_verifier
+from . import narrator_provenance
 from .narrator_breeze import model_identity
 from .narrator_qualification import MAX_JSON_BYTES, QualificationError, canonical, is_digest, read_json, sha
 from .narrator_reference import (
@@ -22,8 +23,12 @@ MAX_BATCH = 512
 
 
 class PolicyRun:
-    def __init__(self, policy, renderer, verifier, scratch):
+    def __init__(self, policy, renderer, verifier, scratch, plan, context):
+        if context is None:
+            raise SynthesisError("New narration attempts must record their provenance")
         self.policy = policy
+        self.plan = plan
+        self.context = context
         self.renderer = renderer
         self.verifier = verifier
         self.scratch = Path(scratch)
@@ -41,7 +46,9 @@ class PolicyRun:
         atomic_bytes(probe, raw)
         transcript = self.verifier.transcribe(probe)
         verdict = narrator_verifier.verdict(self.policy, span["content_class"], source, transcript, raw, render)
-        record = jobs.attempt_record(job, segment, layout, piece, route, raw, render, verdict)
+        provenance = narrator_provenance.attempt(self.context, job, self.plan, self.policy, segment, layout, piece,
+                                                 route, raw, verdict)
+        record = jobs.attempt_record(job, segment, layout, piece, route, raw, render, verdict, provenance)
         jobs.write_attempt(directory, record, raw)
         self.attempts += 1
         self.retries += route["attempt"] > 0
@@ -113,13 +120,15 @@ def stop_path():
     return Path(value)
 
 
-def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, verifier, *, max_new,
+def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, verifier, *, max_new, context,
                    expected_job=None, progress=None, stop=None):
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
     with tempfile.TemporaryDirectory(prefix="fitbaus-n5-verify-") as scratch, \
             jobs.open_policy_job(root, plan, profile_sha256, adapter_id, policy, expected_job) as (directory, job):
-        run = PolicyRun(policy, renderer, verifier, scratch)
+        if context is None or context["implementation"]["adapter_sha256"] != adapter_id:
+            raise SynthesisError("Attempt provenance does not belong to this worker")
+        run = PolicyRun(policy, renderer, verifier, scratch, plan, context)
         state = jobs.job_state(directory, job, plan)
         accepted, review = set(state["accepted"]), set(state["needs_review"])
         frames = state["audio_frames"]
@@ -197,14 +206,17 @@ def policy_run(args):
             adapter_id = narrator_mlx_runtime.adapter_identity(args.model_sha256, verifier.identity)
             renderer = narrator_mlx_runtime.PolicyRenderer(model, audio, text.read_text(encoding="utf-8").strip(),
                                                            policy)
+            context = narrator_provenance.worker_context(
+                narrator_provenance.implementation(ROOT, adapter_id), args.model_sha256, verifier.identity)
             result = run_policy_job(args.work_dir, plan, sha(canonical(bound)), adapter_id, policy, renderer,
-                                    verifier, max_new=args.max_new,
+                                    verifier, max_new=args.max_new, context=context,
                                     expected_job=os.environ.get("FITBAUS_NARRATOR_EXPECTED_JOB"),
                                     progress=progress_printer(), stop=stop_path())
         finally:
             verifier.close()
     swap_after = narrator_mlx_runtime.swap_counters()
     result["model_sha256"] = args.model_sha256
+    result["implementation"] = {key: context["implementation"][key] for key in ("commit", "commit_state")}
     result["verifier"] = {key: verifier.identity[key] for key in ("engine", "model", "model_sha256", "packages")}
     result["performance"] = {
         "worker_s": time.perf_counter() - started, "model_hash_s": model_hash_s,

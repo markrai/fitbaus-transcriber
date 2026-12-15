@@ -23,7 +23,7 @@ WORKER = textwrap.dedent('''
     import json, os, sys
     from pathlib import Path
     sys.path.insert(0, sys.argv[4])
-    from tests.test_narrator_n5 import FakeRenderer, FakeVerifier
+    from tests.test_narrator_n5 import FakeRenderer, FakeVerifier, fixture_context
     from transcriber import narrator_n5, narrator_policy
     from transcriber.narrator_qualification import canonical
     directory, max_new, fail = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
@@ -33,7 +33,7 @@ WORKER = textwrap.dedent('''
     renderer = FakeRenderer(lambda text, route: ("omit" if fail and fail in text else "pass", None))
     result = narrator_n5.run_policy_job(
         directory.parent.parent, plan, "c" * 64, "d" * 64, narrator_policy.registered(sys.argv[5]), renderer,
-        FakeVerifier(renderer), max_new=max_new, expected_job=os.environ.get("FITBAUS_NARRATOR_EXPECTED_JOB"),
+        FakeVerifier(renderer), max_new=max_new, context=fixture_context(), expected_job=os.environ.get("FITBAUS_NARRATOR_EXPECTED_JOB"),
         progress=narrator_n5.progress_printer(), stop=narrator_n5.stop_path())
     result["model_sha256"] = os.environ["FITBAUS_NARRATOR_PROGRESS_MODEL"]
     print(canonical(result).decode("ascii"))
