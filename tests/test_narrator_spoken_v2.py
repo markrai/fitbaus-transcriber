@@ -22,17 +22,25 @@ def marker(text, at, digits):
 
 
 class SpokenRulesTests(unittest.TestCase):
-    def test_a_bare_number_that_opens_a_section_is_spoken_as_a_chapter(self):
-        for source, expected in (("3\n\nTHE ARRIVAL\n\nHe came home.", "Chapter three. THE ARRIVAL. He came home."),
-                                 ("XXI\n\nHe came home.", "Chapter twenty-one. He came home."),
-                                 ("7.\n\nHe came home.", "Chapter seven. He came home.")):
+    def test_a_bare_number_that_opens_a_section_is_spoken_as_a_word(self):
+        for source, expected in (("3\n\nTHE ARRIVAL\n\nHe came home.", "Three, THE ARRIVAL. He came home."),
+                                 ("XXI\n\nHe came home.", "Twenty-one, He came home."),
+                                 ("7.\n\nHe came home.", "Seven, He came home.")):
             self.assertEqual(spoken(source, True), expected)
-            self.assertNotIn("Chapter", spoken(source, False))
+            self.assertNotEqual(spoken(source, False), expected)
+
+    def test_a_structural_name_is_spoken_only_where_it_is_printed(self):
+        names = ("chapter", "part", "book", "section", "letter", "canto")
+        for source in ("3\n\nTHE ARRIVAL\n\nHe came home.", "IV\n\nDear Margaret, the ice holds.", "2.\n\nO wild west wind."):
+            self.assertFalse(any(name in spoken(source, True).lower().split() for name in names), source)
+        self.assertEqual(spoken("Chapter III\n\nHe came home.", True), "Chapter three. He came home.")
+        for source in ("Part III\n\nHe came home.", "Letter 4\n\nHe came home."):
+            self.assertEqual(spoken(source, True), source.replace("\n\n", ". "))
 
     def test_other_openings_are_not_headings(self):
         for source in ("1914 was cold.\n\nHe left.", "3 men came.\n\nThey left.", "IIII\n\nHe left.", "100\n\nHe left.",
                        "3\n\n4\n\nHe left.", "3"):
-            self.assertNotIn("Chapter", spoken(source, True), source)
+            self.assertEqual(spoken(source, True), spoken(source, False), source)
 
     def test_ranges_are_spoken_with_to(self):
         for source, expected in (("in 1564–1578 he", "in 1564 to 1578 he"), ("in 1914–18 he", "in 1914 to 18 he"),
@@ -103,16 +111,16 @@ class SpokenPolicyTests(unittest.TestCase):
         renderer = FakeRenderer()
         result = self.run_job(plan, renderer)
         self.assertEqual(result["state"], "research_complete")
-        self.assertEqual(renderer.calls[0][0], "Chapter four. CITY OF THE PROPHET. He ruled from 610 to 641 in peace.")
+        self.assertEqual(renderer.calls[0][0], "Four, CITY OF THE PROPHET. He ruled from 610 to 641 in peace.")
         directory = self.root / jobs.STORE / result["job_id"]
         job = jobs.sealed_job(json.loads((directory / "job.json").read_bytes()))
         path = next(directory.glob("000000.l*.json"))
         record = json.loads(path.read_bytes())
         self.assertEqual([e["rule"] for e in record["verification"]["presentation"]["edits"]],
-                         ["section-number", "paragraph-pause", "paragraph-pause", "number-range"])
+                         ["section-number", "paragraph-pause", "number-range"])
         self.assertEqual(plan["segments"][0]["text"], source)
         jobs.verified_segment(directory, job, plan["segments"][0])
-        record["verification"]["presentation"]["edits"][0]["spoken"] = "Chapter five"
+        record["verification"]["presentation"]["edits"][0]["spoken"] = "Five, "
         path.write_text(json.dumps(record), encoding="utf-8")
         with self.assertRaisesRegex(SynthesisError, "spoken-text evidence"):
             jobs.verified_segment(directory, job, plan["segments"][0])
