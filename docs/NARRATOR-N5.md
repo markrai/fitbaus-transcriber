@@ -471,3 +471,17 @@ Policies `mlx-b8d4-spoken-v1-r2`, `mlx-b8d4-spoken-notes-v1-r2`, `mlx-b8d4-spoke
 | Correct structured text rejected or sent to review | 13 of 40 (32.5%) | 5% | **not met** |
 
 Most false flags are words that sound the same ("Ink", "Inc"), numbers the recogniser joins ("328,336") and differences in only one reading. Changing the rules for these needs another test on fresh text. Faults already confirmed are kept as tests in `tests/test_narrator_fidelity_regressions.py`.
+
+## Same-defect confirmation (`risk-v4`, experimental)
+
+Policies `mlx-b8d4-spoken-v1-r3`, `mlx-b8d4-spoken-notes-v1-r3`, `mlx-b8d4-spoken-v2-r3` and `mlx-b8d4-spoken-notes-v2-r3`. They equal the `-r2` policies except for the verification. The retry bounds, the recogniser and the run limit are unchanged, and `risk-v3` and `spoken-equivalence-v2` stay exactly as they were. The code is in `narrator_content_v4.py`, `narrator_equivalence_v3.py` and `narrator_homophones.py`.
+
+**Confirmation.** `risk-v3` treated a difference as confirmed if the second reading had any difference beside it. "These" for "this" in one reading could confirm "men" for "man" in the other. `risk-v4` needs the same defect: both readings differ at the same printed words, or hear extra words at the same point. If the two alignments put one fault on neighbouring words, the heard words must agree. An unconfirmed difference still goes to review and is never accepted.
+
+**Homophones.** A transcript cannot show whether "Ink" or "Inc" was said. `spoken-equivalence-v3` uses a reviewed list of exact pairs and records each use as a `homophone` edit. It applies only to a single word (or "a" plus a word, "alone" and "a loan") with correctly heard neighbours. Pairs are not transitive. Similar words, numbers ("for" and "four"), negations ("no" and "know") and words with two pronunciations ("read", "lead") are never excused. The consequence is that a real homophone error in the source reading cannot be detected from text.
+
+**Joined numbers.** The recogniser sometimes writes "328, 336" as "328,336". If the token splits into exactly the printed whole numbers, in order, the edit is `joined-number`. A token that can only be separate numbers is set aside. A token that could be one number ("328,336", "62.68") is set aside only if the other reading heard the numbers as printed; otherwise the piece goes to review as `number-format-uncertain`. "100, 50" never equals "100,050".
+
+**Contract.** These jobs use `fitbaus.narrator-synthesis-contract/v5`, which adds the three modules to v4. A v4 contract is refused for `risk-v4`, and the reverse. Batches are refused.
+
+**Repetitions are still a known gap.** The recogniser often writes a repeated word once, so no transcript rule can see it. Phase 5D.5 tested a transcript-independent detector that looks for a stretch of sound followed by its copy. With a limit that flags about 1% of correct recordings, it found 88 of 120 spliced repeats but only 2 of 30 repeats that Breeze really spoke, and none that the recogniser had missed. Splices are exact copies; spoken repeats are not. The detector was not integrated.

@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import narrator_content, narrator_edges
+from . import narrator_content, narrator_content_v4, narrator_edges
 from .narrator_lab_text import duration_ratio, equivalence_score, piece_verdict
 from .narrator_synthesis import SynthesisError
 
@@ -118,12 +118,12 @@ def edge_verdict(rules, source_text, transcript, edges):
 
 
 def content_result(rules, content_class, source_text, transcript, checks, reasons, edges):
-    """risk-v3: every word of a piece whose duration and silences are sound. Structured text is judged the same way."""
+    """risk-v3 and risk-v4: every word of a piece whose duration and silences are sound. Structured text is judged the same way."""
     disposition = "reject"
     if not reasons:
         try:
-            disposition, reasons, checks["content"] = narrator_content.content_verdict(rules, source_text, transcript,
-                                                                                       edges)
+            judge = narrator_content if rules["name"] == "risk-v3" else narrator_content_v4
+            disposition, reasons, checks["content"] = judge.content_verdict(rules, source_text, transcript, edges)
         except ValueError:
             reasons = ["unscorable"]
     return {"policy": rules["name"], "content_class": content_class, "check": "content", "transcript": transcript,
@@ -148,7 +148,7 @@ def verdict(policy, content_class, source_text, transcript, raw_wav, render, edg
             or quiet["trailing_s"] > rules["max_silence_s"]):
         reasons.append("silence")
     checks = {"duration_ratio": ratio, "silence": quiet}
-    if rules["name"] == "risk-v3":
+    if rules["name"] in ("risk-v3", "risk-v4"):
         return content_result(rules, content_class, source_text, transcript, checks, reasons, edges)
     try:
         score = equivalence_score(source_text, transcript)

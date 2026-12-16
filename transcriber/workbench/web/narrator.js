@@ -569,7 +569,8 @@ const reviewReasons = {
     "readings-disagree": "something sounds different, but not in both checks; listen before accepting",
     "name-uncertain": "a name or rare word sounds different; listen before accepting",
     "word-ending": "a word ending sounds different; listen before accepting",
-    "reference-mark-missing": "a small reference number was not spoken; listen before accepting"};
+    "reference-mark-missing": "a small reference number was not spoken; listen before accepting",
+    "number-format-uncertain": "two numbers may have been read as one; listen before accepting"};
 
 let reviewSignature = "";
 let reviewOpen = null;

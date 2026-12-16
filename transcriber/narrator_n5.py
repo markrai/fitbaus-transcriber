@@ -195,8 +195,10 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
     if batch_size is not None or (contract is not None and contract.get("schema") == narrator_contract.BATCH_SCHEMA):
         from . import narrator_batch
         narrator_batch.check_mode(batch_size, contract)
-    if contract is not None and ((contract.get("schema") == narrator_contract.CONTENT_SCHEMA)
-                                 != (policy["verification"]["name"] == "risk-v3")):
+    if contract is not None:
+        schema, needed = contract.get("schema"), narrator_contract.CONTENT_SCHEMAS.get(policy["verification"]["name"])
+        covered = schema == needed if needed else schema not in narrator_contract.CONTENT_SCHEMAS.values()
+    if contract is not None and not covered:
         raise SynthesisError("The synthesis contract does not cover this policy's verification")
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
@@ -281,11 +283,12 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
 
 def contract_schema(policy, batch_size=None):
     """The contract that covers everything a policy's synthesis and verdicts depend on."""
-    if policy is None or policy["verification"]["name"] != "risk-v3":
+    named = None if policy is None else policy["verification"]["name"]
+    if named not in narrator_contract.CONTENT_SCHEMAS:
         return narrator_contract.SCHEMA if batch_size is None else narrator_contract.BATCH_SCHEMA
     if batch_size is not None:
-        raise SynthesisError("risk-v3 is available only with serial execution")
-    return narrator_contract.CONTENT_SCHEMA
+        raise SynthesisError(named + " is available only with serial execution")
+    return narrator_contract.CONTENT_SCHEMAS[named]
 
 
 def job_identity(root, plan, model_sha256, verifier_identity, batch_size=None, policy=None):

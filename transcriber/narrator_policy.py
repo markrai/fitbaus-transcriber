@@ -16,13 +16,13 @@ COMPONENTS = {
     "classification": {"structured-blocks-v1"},
     "seeds": {"derived-v1"},
     "decode": {"bounded-chunked-v1"},
-    "verification": {"risk-v1", "risk-v2", "risk-v3"},
+    "verification": {"risk-v1", "risk-v2", "risk-v3", "risk-v4"},
     "fallback": {"q8-then-review-v1", "review-only-v1"},
 }
 IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, 
                "presentation": {"pause-v1", "spoken-v1", "spoken-notes-v1", "spoken-v2", "spoken-notes-v2"},
                "segmentation": {"sentence-cap-v1", "sentence-cap-v2"}, "classification": {"structured-blocks-v1"},
-               "verification": {"risk-v1", "risk-v2", "risk-v3"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
+               "verification": {"risk-v1", "risk-v2", "risk-v3", "risk-v4"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
 MAX_ATTEMPTS = 4
 SEED_STRIDE = 1000
 
@@ -140,6 +140,19 @@ for _key in ("spoken-v1", "spoken-notes-v1", "spoken-v2", "spoken-notes-v2"):
     REGISTRY[f"mlx-b8d4-{_key}-r2"] = content_checked(REGISTRY[f"mlx-b8d4-{_key}-r1"])
 
 
+def same_defect_checked(policy):
+    """risk-v4: risk-v3 in which a second reading confirms only the same defect, with exact homophones and numbers the
+    recogniser joins recognised as such. See narrator_content_v4. Experimental."""
+    policy = copy.deepcopy(policy)
+    policy["revision"] += 1
+    policy["verification"]["name"] = "risk-v4"
+    return policy
+
+
+for _key in ("spoken-v1", "spoken-notes-v1", "spoken-v2", "spoken-notes-v2"):
+    REGISTRY[f"mlx-b8d4-{_key}-r3"] = same_defect_checked(REGISTRY[f"mlx-b8d4-{_key}-r2"])
+
+
 def exact(value, keys, label):
     if not isinstance(value, dict) or set(value) != set(keys):
         raise SynthesisError("Invalid narrator policy " + label)
@@ -217,12 +230,12 @@ def checked_policy(policy):
     positive_int(runtime["mlx_cache_limit_bytes"], "cache limit", 8 << 30)
     named = policy["verification"].get("name") if isinstance(policy["verification"], dict) else None
     verification = component(policy, "verification",
-                             VERIFICATION_KEYS + {"risk-v2": ("edges",), "risk-v3": ("content",)}.get(named, ()))
+                             VERIFICATION_KEYS + {"risk-v2": ("edges",), "risk-v3": ("content",), "risk-v4": ("content",)}.get(named, ()))
     if presentation["name"] != "pause-v1" and (segmentation["name"] != "sentence-cap-v2" or named == "risk-v1"):
-        raise SynthesisError("Spoken presentation requires sentence-cap-v2 and risk-v2 or risk-v3")
-    if named == "risk-v3":
+        raise SynthesisError("Spoken presentation requires sentence-cap-v2 and risk-v2 or later")
+    if named in ("risk-v3", "risk-v4"):
         if presentation["name"] == "pause-v1":
-            raise SynthesisError("risk-v3 requires a spoken presentation")
+            raise SynthesisError(named + " requires a spoken presentation")
         content = exact(verification["content"], CONTENT_KEYS, "content checks")
         finite(content["context_s"], "corroboration context", 0, 30)
         finite(content["pad_s"], "corroboration padding", 0.1, 5)

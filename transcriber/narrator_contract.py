@@ -15,8 +15,8 @@ code under synthesis. Everything else (workbench, review, storage, provenance, p
 outside the bound symbols) is application code: changing it does not invalidate a job, and each attempt's
 provenance records it.
 
-The v4 contract covers risk-v3 jobs: it adds the modules that judge a piece word by word. Serial jobs under
-earlier policies still use v2, and exclusive batch jobs use v3.
+The v4 contract covers risk-v3 jobs: it adds the modules that judge a piece word by word. The v5 contract does the
+same for risk-v4. Serial jobs under earlier policies still use v2, and exclusive batch jobs use v3.
 
 The v2 contract expands the original v1 dependency manifest and binds import statements in symbol-bound
 modules. V1 remains readable with its original manifest, but new workers do not continue v1 contracts.
@@ -38,9 +38,12 @@ SCHEMA_V1 = "fitbaus.narrator-synthesis-contract/v1"
 SCHEMA = "fitbaus.narrator-synthesis-contract/v2"
 BATCH_SCHEMA = "fitbaus.narrator-synthesis-contract/v3"
 CONTENT_SCHEMA = "fitbaus.narrator-synthesis-contract/v4"
-SCHEMAS = (SCHEMA_V1, SCHEMA, BATCH_SCHEMA, CONTENT_SCHEMA)
+CONTENT_SCHEMA_V5 = "fitbaus.narrator-synthesis-contract/v5"
+SCHEMAS = (SCHEMA_V1, SCHEMA, BATCH_SCHEMA, CONTENT_SCHEMA, CONTENT_SCHEMA_V5)
 # Contracts that this version seals for new serial jobs.
-SERIAL_SCHEMAS = (SCHEMA, CONTENT_SCHEMA)
+SERIAL_SCHEMAS = (SCHEMA, CONTENT_SCHEMA, CONTENT_SCHEMA_V5)
+# The contract that covers each word-by-word verification. Every other policy uses v2, or v3 in batches.
+CONTENT_SCHEMAS = {"risk-v3": CONTENT_SCHEMA, "risk-v4": CONTENT_SCHEMA_V5}
 WHOLE = "*"
 IMPORTS = "@imports"
 SYNTHESIS = {
@@ -116,6 +119,13 @@ VERIFICATION_V4 = {
     "narrator_content.py": WHOLE,
     "narrator_equivalence.py": WHOLE,
     "narrator_lexicon.py": WHOLE,
+}
+# risk-v4 jobs: the same synthesis, with the corrected confirmation and equivalence bound as well.
+VERIFICATION_V5 = {
+    **VERIFICATION_V4,
+    "narrator_content_v4.py": WHOLE,
+    "narrator_equivalence_v3.py": WHOLE,
+    "narrator_homophones.py": WHOLE,
 }
 SYNTHESIS_PACKAGES = ("mlx", "mlx-metal", "mlx-audio", "mlx-lm", "numpy", "transformers", "tokenizers",
                       "safetensors", "huggingface-hub", "soundfile", "scipy", "librosa", "einops")
@@ -197,6 +207,8 @@ def tables(schema):
         return SYNTHESIS_V3, VERIFICATION_V2
     if schema == CONTENT_SCHEMA:
         return SYNTHESIS_V4, VERIFICATION_V4
+    if schema == CONTENT_SCHEMA_V5:
+        return SYNTHESIS_V4, VERIFICATION_V5
     raise SynthesisError("Unsupported synthesis contract schema")
 
 
