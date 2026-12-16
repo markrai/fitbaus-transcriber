@@ -185,6 +185,65 @@ class BatchTests(unittest.TestCase):
         self.assertGreater(len(marker["pieces"]), 1)
         self.assertEqual(self.stages(), [])
 
+    def relayout_fixture(self):
+        self.plan = book(["The keeper wrote every evening in the log. " * 12, "The lighthouse stood above the cove."])
+
+    def serial_result(self, renderer):
+        from tests.test_narrator_n5 import FakeVerifier as SerialVerifier
+        contract = build(PACKAGE)
+        adapter = narrator_contract.identity(contract)
+        context = fixture_context(adapter=adapter, model=contract["synthesis"]["model_sha256"])
+        context["verifier"] = copy.deepcopy(VERIFIER)
+        with tempfile.TemporaryDirectory() as root:
+            return narrator_n5.run_policy_job(root, self.plan, "c" * 64, adapter, self.policy, renderer,
+                                              SerialVerifier(renderer), max_new=64, context=context, contract=contract)
+
+    def test_relayouts_are_counted_once_per_event_as_in_serial_mode(self):
+        self.relayout_fixture()
+        scripts = {1: lambda text, route: ("pass", 62.0 if len(text) > 300 else None),
+                   2: lambda text, route: ("pass", 62.0 if len(text) > 200 else None),
+                   3: lambda text, route: ("pass" if "cove" in text else "omit", None if "cove" in text else 62.0)}
+        root = self.root
+        for expected, script in scripts.items():
+            self.assertEqual(self.serial_result(FakeRenderer(script))["relayouts"], expected)
+            for size in (1, 3, 7):
+                with self.subTest(expected=expected, size=size):
+                    self.root = root / f"{expected}-{size}"
+                    self.root.mkdir()
+                    result = self.run_job(Renderer(script), batch_size=size)
+                    self.assertEqual(result["relayouts"], expected)
+                    self.assertGreaterEqual(result["rejection_reasons"]["over-cap"], expected)
+
+    def test_resumed_runs_do_not_count_an_earlier_relayout_again(self):
+        self.relayout_fixture()
+        stop = self.root / "stop"
+        script = lambda text, route: ("pass", 62.0 if len(text) > 300 else None)  # noqa: E731
+
+        class Stopping(Verifier):
+            def transcribe(self, path):
+                stop.touch()
+                return super().transcribe(path)
+        renderer = Renderer(script)
+        first = self.run_job(renderer, Stopping(renderer), stop=stop)
+        self.assertEqual((first["state"], first["attempts"], first["relayouts"]), ("paused", 1, 1))
+        self.assertFalse(list(self.directory().glob("000000.l1.*")))
+        idle = self.run_job(renderer, stop=stop)
+        self.assertEqual((idle["attempts"], idle["relayouts"]), (0, 0))
+        stop.unlink()
+        result = self.run_job(renderer)
+        self.assertEqual((result["state"], result["relayouts"]), ("research_complete", 0))
+
+    def test_interrupted_retirement_of_an_over_cap_attempt_is_not_counted_on_resume(self):
+        self.relayout_fixture()
+        renderer = Renderer(lambda text, route: ("pass", 62.0 if len(text) > 300 else None))
+        with patch.object(narrator_staging.StagedAttempts, "retire_committed", side_effect=OSError("interrupted")):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                self.run_job(renderer)
+        result = self.run_job(renderer)
+        self.assertEqual(result["batch"]["reconciled_attempts"], 1)
+        self.assertEqual((result["state"], result["relayouts"]), ("research_complete", 0))
+        self.assertNotIn("over-cap", result["rejection_reasons"])
+
     def test_contextual_verification_has_committed_preceding_audio(self):
         from transcriber.narrator_synthesis import PLANNER_V2
         self.policy = policies.registered("mlx-b8d4-pause-v1-r4")
