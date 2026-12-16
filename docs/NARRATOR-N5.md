@@ -387,3 +387,28 @@ Policy `mlx-b8d4-pause-v1-r3` accepts one missing word at a sentence-aligned ope
 `word_review_deletions` must stay below both rejection floors, so it can never reject. The r1 to r3 identities are unchanged.
 
 The Phase 4A research records hold the offline measurements. They include a fixture authored and frozen before the rule was run. The main cost is review volume on books with footnote markers and chapter numerals. The ASR does not read those, so a reviewer will see them flagged.
+
+## Spoken equivalence v2 (`spoken-equivalence-v2`, experimental)
+
+`transcriber/narrator_equivalence.py` compares narration text with a transcript by what would be said aloud. No registered policy uses it yet. `spoken-equivalence-v1` (`narrator_lab_text.py`) and every policy that uses it are unchanged.
+
+Phase 5D showed two faults of v1. It reports formatting as error ("everyone" and "every one", "4 thousand" and "4,000", "M." and "Monsieur"), which rejected 8 of 12 correctly read structured passages. It also joins "5:33" into 533, so the two numbers of a reference are never checked separately.
+
+**Rule.** Every written token gets the set of ways it can be spoken. Two stretches of text are equivalent only if they share a spoken form. The same rule accepts formats and refuses values:
+
+| Agree | Stay different |
+| --- | --- |
+| 1,914 / one thousand nine hundred and fourteen | 1564 / 1578, 320 / 3220, 15 / 50 |
+| 1564–1578 / 1564 to 1578 | 1914–18 / 1914–80 |
+| Chapter XXXVIII / Chapter 38 | Chapter 7 / Chapter 8 |
+| 3 June 1914 / the third of June 1914 | the 7th / the 7 |
+| 5 km / five kilometres | 5 km / 5 miles, $5 / £5, 5% / 5 |
+| −5 / minus five | −5 / 5 |
+| cannot / can't, it's / it is | can / can't, not / now |
+| their / there | four / for (a number is never excused as a homophone) |
+
+Abbreviations are expanded only where their context fixes the meaning: units after a number, "d." or "ca." before one, Roman numerals after a heading word or a capitalised name.
+
+**Result.** `compare` returns located edits. `missing`, `extra`, `number` and `substitution` change what was said. `variant` is a similar-sounding spelling of a word that is not ordinary English, such as "Khusro" for "Khosrow". `narrator_lexicon.py` decides what is ordinary English: 13,660 words that 45 public-domain books write in lower case in at least 8 of them. An ordinary word heard as a similar one ("east" and "west") is always a substitution. The module decides nothing about acceptance.
+
+**Known limits.** An inflected ending that speech hides ("claim the", "claimed the") is reported as a substitution. A name heard as a similar real name is a variant. "Often" heard as "off ten" is reported.
