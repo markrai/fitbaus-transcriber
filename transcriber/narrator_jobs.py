@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import re
 
-from . import narrator_contract, narrator_provenance
+from . import narrator_contract, narrator_policy, narrator_provenance
 from .narrator_policy import LEGACY_ROUTE, MAX_REGENERATION_ROUNDS, checked_policy, policy_identity, policy_key
 from .narrator_qualification import canonical, is_digest, sha
 from .narrator_segmentation import join_wavs
@@ -231,12 +231,20 @@ def attempt_record(job, segment, layout, piece, route, raw, render, verification
             "seed": route["seed"], "audio_sha256": info["audio_sha256"], "frames": info["frames"],
             "render": render, "verification": verification,
             "outcome": "passed" if verification["passed"] else "rejected"}
-    if job["policy"] in ("mlx-b8d4-spoken-v1-r1", "mlx-b8d4-spoken-notes-v1-r1") and provenance is None:
+    if spoken_presentation(job) is not None and provenance is None:
         raise SynthesisError("Spoken presentation requires attempt provenance")
     if provenance is not None:
         record.update(schema=ATTEMPT_SCHEMA_V2, provenance=provenance)
         checked_provenance(record, job, segment)
     return record
+
+
+def spoken_presentation(job):
+    """The spoken presentation of the job's registered policy, or None for a pause-only or unregistered one."""
+    from . import narrator_presentation
+    policy = narrator_policy.REGISTRY.get(job["policy"])
+    name = policy["presentation"]["name"] if policy else None
+    return name if name in narrator_presentation.SPOKEN_PRESENTATIONS else None
 
 
 def checked_provenance(record, job, segment):
@@ -246,8 +254,7 @@ def checked_provenance(record, job, segment):
         raise SynthesisError("Attempt provenance disagrees with its source text")
     from . import narrator_presentation
     presentation = value["policy"].get("presentation")
-    expected = {"mlx-b8d4-spoken-v1-r1": narrator_presentation.SPOKEN_PRESENTATION,
-                "mlx-b8d4-spoken-notes-v1-r1": narrator_presentation.NOTES_PRESENTATION}.get(job["policy"])
+    expected = spoken_presentation(job)
     if expected is not None and presentation != expected:
         raise SynthesisError("Attempt spoken-text provenance disagrees with the policy")
     if presentation in narrator_presentation.SPOKEN_PRESENTATIONS:
@@ -295,7 +302,7 @@ def read_attempt(directory, job, segment, layout, piece, attempt):
             or record["outcome"] != ("passed" if record["verification"].get("passed") is True else "rejected")
             or sha(raw) != record["audio_sha256"] or audio_info(raw)["frames"] != record["frames"]):
         raise SynthesisError("Saved attempt record is corrupt or belongs to another identity")
-    if job["policy"] in ("mlx-b8d4-spoken-v1-r1", "mlx-b8d4-spoken-notes-v1-r1") and not versioned:
+    if spoken_presentation(job) is not None and not versioned:
         raise SynthesisError("Spoken presentation requires attempt provenance")
     if versioned:
         checked_provenance(record, job, segment)

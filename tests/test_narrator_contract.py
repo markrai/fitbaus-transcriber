@@ -50,8 +50,8 @@ class ContractSourceTests(unittest.TestCase):
 
     def test_cosmetic_edits_to_bound_code_keep_the_contract(self):
         self.append("narrator_mlx.py", "\n# trailing comment\n")
-        self.edit("narrator_presentation.py", "def present(span_text, presentation=PRESENTATION, *, note_omissions=None):",
-                  "def present(span_text, presentation=PRESENTATION, *, note_omissions=None):  # pause-v1 wording")
+        self.edit("narrator_presentation.py", "def present(span_text, presentation=PRESENTATION, *, note_omissions=None, section_start=False):",
+                  "def present(span_text, presentation=PRESENTATION, *, note_omissions=None, section_start=False):  # wording")
         self.edit("narrator_policy.py", "def route(policy, content_class, attempt, rounds=0):",
                   'def route(policy, content_class, attempt, rounds=0):\n    """Attempt routing."""')
         path = self.dir / "narrator_segmentation.py"
