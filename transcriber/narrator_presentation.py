@@ -144,12 +144,13 @@ def masked(text, notes):
 def spoken_rules_v2(text, section_start=False):
     """The spoken-v2 word changes: (protected start, protected end, start, end, spoken, rule), in order."""
     rows = []
-    # In development renders the recogniser heard "Chapter one." in 12 of 12 openings, "One." in 7 and "1." in none.
+    # The number is spoken as printed, without naming what it numbers: the plan records that a section starts here,
+    # not whether it is a chapter, a part, a letter or a poem. The comma is the form Breeze drops least often.
     heading = BARE_HEADING.match(text) if section_start else None
     if heading is not None and chapter_number(heading.group("number")) is not None:
         # Protected up to the next paragraph, so the number is never narrated as a piece of its own.
-        rows.append((0, heading.end() + 1, heading.start("number"), heading.end("number"),
-                     "Chapter " + chapter_number(heading.group("number")), "section-number"))
+        rows.append((0, heading.end() + 1, heading.start("number"), heading.end(),
+                     chapter_number(heading.group("number")).capitalize() + ", ", "section-number"))
     for match in CHAPTER_HEADING.finditer(text):
         number = chapter_number(match.group("number"))
         if number is not None:
