@@ -412,3 +412,20 @@ Abbreviations are expanded only where their context fixes the meaning: units aft
 **Result.** `compare` returns located edits. `missing`, `extra`, `number` and `substitution` change what was said. `variant` is a similar-sounding spelling of a word that is not ordinary English, such as "Khusro" for "Khosrow". `narrator_lexicon.py` decides what is ordinary English: 13,660 words that 45 public-domain books write in lower case in at least 8 of them. An ordinary word heard as a similar one ("east" and "west") is always a substitution. The module decides nothing about acceptance.
 
 **Known limits.** An inflected ending that speech hides ("claim the", "claimed the") is reported as a substitution. A name heard as a similar real name is a variant. "Often" heard as "off ten" is reported.
+
+## Spoken-text presentation v2 (`spoken-v2` and `spoken-notes-v2`, experimental)
+
+Policies `mlx-b8d4-spoken-v2-r1` and `mlx-b8d4-spoken-notes-v2-r1` differ from their v1 counterparts only in the presentation. They need the same planners, and the same note rules apply. No earlier policy identity, spoken text or plan changes.
+
+| Source | Spoken | Condition |
+| --- | --- | --- |
+| `3` alone on the first line of a section | Chapter three | 1–99 or a canonical Roman numeral; the planner must record the segment as a section start; text must follow |
+| `1564–1578`, `1914–18`, `2:62–64` | 1564 to 1578, 1914 to 18, 2:62 to 64 | an en or em dash between ascending numbers, or a year shortened to its last digits |
+| `1899-1902`, `4:131-137` | 1899 to 1902, 4:131 to 137 | a hyphen only between years or inside a verse reference, so scores, codes and telephone numbers stay |
+| `(d. 664)`, `(b. 1203, d. 1256)`, `(c. 645–715)` | died, born, circa | inside parentheses, before a year; also `r.`, `ca.` and `fl.` |
+
+**Why "Chapter".** Breeze drops a bare number at the start of a section: all 7 numbered sections of the retained book lost theirs. In development renders of 12 openings, the recogniser heard "Chapter one." every time, "One." 7 times and "1." never. The word "Chapter" is therefore an addition to the printed text. It is recorded as an edit with the rule `section-number`.
+
+**Safeguards.** A piece boundary never falls inside a changed expression, and a heading always stays with the paragraph after it. Sealed note markers are blanked before the rules run, so `1914–19183` with marker `3` is spoken "1914 to 1918". Every change is recorded with its source text and rule, and is checked again when a checkpoint is read.
+
+**Limits.** Breeze can still misread a number that is presented well: "993 to 1002" failed in one of 12 development renders. Finding that is the verifier's task. Ranges with decimals, thousands separators or currency signs are left as printed.

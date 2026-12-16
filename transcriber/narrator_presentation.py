@@ -9,7 +9,11 @@ from .narrator_synthesis import MAX_SEGMENT_CHARS, SynthesisError
 PRESENTATION = "pause-v1"
 SPOKEN_PRESENTATION = "spoken-v1"
 NOTES_PRESENTATION = "spoken-notes-v1"
-SPOKEN_PRESENTATIONS = (SPOKEN_PRESENTATION, NOTES_PRESENTATION)
+SPOKEN_PRESENTATION_V2 = "spoken-v2"
+NOTES_PRESENTATION_V2 = "spoken-notes-v2"
+NOTES_PRESENTATIONS = (NOTES_PRESENTATION, NOTES_PRESENTATION_V2)
+V2_PRESENTATIONS = (SPOKEN_PRESENTATION_V2, NOTES_PRESENTATION_V2)
+SPOKEN_PRESENTATIONS = (SPOKEN_PRESENTATION, NOTES_PRESENTATION, SPOKEN_PRESENTATION_V2, NOTES_PRESENTATION_V2)
 PRESENTATIONS = (PRESENTATION, *SPOKEN_PRESENTATIONS)
 CLASSIFICATION = "structured-blocks-v1"
 SEGMENTATION = "sentence-cap-v1"
@@ -27,15 +31,16 @@ MAX_PIECES = 32
 MAX_LEVEL = 3
 
 
-def present(span_text, presentation=PRESENTATION, *, note_omissions=None):
-    if presentation == NOTES_PRESENTATION:
+def present(span_text, presentation=PRESENTATION, *, note_omissions=None, section_start=False):
+    version = 2 if presentation in V2_PRESENTATIONS else 1
+    if presentation in NOTES_PRESENTATIONS:
         if note_omissions is None:
             raise SynthesisError("Note presentation requires a sealed omission list")
-        return present_notes(span_text, note_omissions)
+        return present_notes(span_text, note_omissions, version, section_start)
     if note_omissions is not None:
         raise SynthesisError("Note omissions require the note-aware presentation")
-    if presentation == SPOKEN_PRESENTATION:
-        return present_spoken(span_text)
+    if presentation in SPOKEN_PRESENTATIONS:
+        return present_spoken(span_text, version, section_start)
     if presentation != PRESENTATION:
         raise SynthesisError("Unknown presentation")
     stripped = span_text.strip()
@@ -98,7 +103,73 @@ def chapter_number(value):
     return TENS[tens] + ("-" + SMALL_NUMBERS[ones] if ones else "")
 
 
-def protected_spans(text):
+# spoken-v2. A date abbreviation inside parentheses, directly after the opening one or after a comma or semicolon.
+PARENTHETICAL = re.compile(r"\([^()\n]{1,160}")
+# Years below 100 count only as part of a range or with an era: "(r. 98–117 CE)", but not "(c. 12)".
+DATE_ABBREVIATION = re.compile(r"(?:(?<=\()|(?<=[,;])|(?<=[–—-]))[ \t]*(?P<word>r|ca|c|fl|b|d)\.(?=[ \t]*(?:"
+                               r"\d{3,4}(?!\d|[.,]\d)|\d{1,2}[ \t]?[–-][ \t]?\d{2,4}(?!\d|[.,]\d)"
+                               r"|\d{1,2}[ \t]+(?:B\.?[ \t]?C|C\.?[ \t]?E|A\.?[ \t]?D)))")
+DATE_WORDS = {**HISTORICAL_WORDS, "c": "circa", "b": "born", "d": "died"}
+# Two numbers joined by a dash. "Chain" characters on either side mean a longer code ("978-0-14-044"), a decimal or
+# a sign, none of which is a range.
+NUMBER_RANGE = re.compile(r"(?<![\w.,/$£€+–—−-])(?:(?P<chapter>\d{1,3}):)?(?P<low>\d{1,4})(?P<dash>[ \t]?[-–—][ \t]?)"
+                          r"(?P<high>\d{1,4})(?![\w/%°]|[.,:]\d|[ \t]?[–—−-][ \t]?\d)")
+BEFORE_CHRIST = re.compile(r"[ \t]*B\.?[ \t]?C")
+BARE_HEADING = re.compile(r"\s*(?P<number>[1-9]\d?|[IVXLC]+)(?P<stop>\.?)[ \t]*\n\s*(?=[^\s\d])")
+MASK = "\ue000"
+
+
+def is_range(match, text):
+    """Whether two dashed numbers are the ends of a range, so that the dash is spoken "to"."""
+    low, high, dash = match.group("low"), match.group("high"), match.group("dash").strip()
+    if low[0] == "0" or high[0] == "0" and len(high) == len(low):
+        return False
+    shortened = len(high) < len(low) and len(low) >= 3 and int(high) > int(low[-len(high):])
+    ascending = int(high) > int(low) or shortened
+    if dash == "-":
+        # A hyphen also writes scores, codes and compounds: only years and verses are ranges.
+        years = len(low) >= 3 and len(high) == len(low) or len(low) == 4 and shortened
+        return ascending and (years or match.group("chapter") is not None)
+    return ascending or len(low) >= 2 and BEFORE_CHRIST.match(text, match.end()) is not None
+
+
+def masked(text, notes):
+    """The text with its sealed note markers blanked, so "1914–19183" is read as a range with a marker."""
+    for row in notes or ():
+        a, b = row["start"], row["end"]
+        text = text[:a] + MASK * (b - a) + text[b:]
+    return text
+
+
+def spoken_rules_v2(text, section_start=False):
+    """The spoken-v2 word changes: (protected start, protected end, start, end, spoken, rule), in order."""
+    rows = []
+    # In development renders the recogniser heard "Chapter one." in 12 of 12 openings, "One." in 7 and "1." in none.
+    heading = BARE_HEADING.match(text) if section_start else None
+    if heading is not None and chapter_number(heading.group("number")) is not None:
+        # Protected up to the next paragraph, so the number is never narrated as a piece of its own.
+        rows.append((0, heading.end() + 1, heading.start("number"), heading.end("number"),
+                     "Chapter " + chapter_number(heading.group("number")), "section-number"))
+    for match in CHAPTER_HEADING.finditer(text):
+        number = chapter_number(match.group("number"))
+        if number is not None:
+            rows.append((match.start(), match.end(), match.start(), match.end(),
+                         match.group("heading") + " " + number, "chapter-number"))
+    for group in PARENTHETICAL.finditer(text):
+        for match in DATE_ABBREVIATION.finditer(text, group.start(), group.end()):
+            end = re.compile(r"[ \t]*\d{1,4}").match(text, match.end()).end()
+            glued = text[match.end()].isdigit()
+            rows.append((group.start(), end, match.start("word"), match.end(),
+                         DATE_WORDS[match.group("word")] + (" " if glued else ""), "historical-date"))
+    for match in NUMBER_RANGE.finditer(text):
+        if is_range(match, text):
+            rows.append((match.start(), match.end(), match.start("dash"), match.end("dash"), " to ", "number-range"))
+    return sorted(rows, key=lambda row: row[2:4])
+
+
+def protected_spans(text, presentation=SPOKEN_PRESENTATION, notes=None, section_start=False):
+    if presentation in V2_PRESENTATIONS:
+        return [(a, b) for a, b, *_ in spoken_rules_v2(masked(text, notes), section_start)]
     spans = [(match.start() - 1, match.end(3)) for match in HISTORICAL_DATE.finditer(text)]
     spans.extend((match.start(), match.end()) for match in CHAPTER_HEADING.finditer(text)
                  if chapter_number(match.group("number")) is not None)
@@ -117,7 +188,7 @@ def apply_spoken_edits(source, edits):
     return "".join(parts)
 
 
-def present_spoken(span_text):
+def present_spoken(span_text, version=1, section_start=False, notes=None):
     stripped = span_text.strip()
     if not stripped:
         raise SynthesisError("Cannot present an empty piece")
@@ -133,14 +204,18 @@ def present_spoken(span_text):
         add(0, offset, "", "trim")
     if end < len(span_text):
         add(end, len(span_text), "", "trim")
-    for match in HISTORICAL_DATE.finditer(stripped):
-        start = match.start(2)
-        add(offset + start, offset + match.end(), HISTORICAL_WORDS[match.group(2)], "historical-date")
-    for match in CHAPTER_HEADING.finditer(stripped):
-        number = chapter_number(match.group("number"))
-        if number is not None:
-            add(offset + match.start(), offset + match.end(), match.group("heading") + " " + number,
-                "chapter-number")
+    if version == 2:
+        for _, _, start, stop, spoken, rule in spoken_rules_v2(masked(span_text, notes), section_start):
+            add(start, stop, spoken, rule)
+    else:
+        for match in HISTORICAL_DATE.finditer(stripped):
+            start = match.start(2)
+            add(offset + start, offset + match.end(), HISTORICAL_WORDS[match.group(2)], "historical-date")
+        for match in CHAPTER_HEADING.finditer(stripped):
+            number = chapter_number(match.group("number"))
+            if number is not None:
+                add(offset + match.start(), offset + match.end(), match.group("heading") + " " + number,
+                    "chapter-number")
     for match in re.finditer(r"[ \t]*\n\s*", stripped):
         start, stop = offset + match.start(), offset + match.end()
         if any(start < edit["source_end"] and stop > edit["source_start"] for edit in edits):
@@ -164,8 +239,8 @@ def local_notes(notes, start, end):
     return result
 
 
-def present_notes(source, notes):
-    _, edits = present_spoken(source)
+def present_notes(source, notes, version=1, section_start=False):
+    _, edits = present_spoken(source, version, section_start, notes)
     previous = 0
     for row in notes:
         a, b = row["start"], row["end"]
@@ -192,11 +267,17 @@ def present_notes(source, notes):
 def present_piece(segment, span, presentation):
     start, end = span["start"], span["end"]
     notes = segment.get("note_omissions")
-    if presentation == NOTES_PRESENTATION:
+    if presentation in NOTES_PRESENTATIONS:
         if notes is None:
             raise SynthesisError("Note presentation requires a sealed omission list")
         notes = local_notes(notes, start, end)
-    return present(segment["text"][start:end], presentation, note_omissions=notes)
+    return present(segment["text"][start:end], presentation, note_omissions=notes,
+                   section_start=start == 0 and opens_section(segment))
+
+
+def opens_section(segment):
+    """Whether a segment is the first of its section, as the sentence-aware planners record it."""
+    return segment.get("start_boundary") == "section"
 
 
 def presentation_evidence(source, spoken, edits, presentation):
@@ -303,16 +384,16 @@ def sentence_cuts(text, start, end, segmentation):
 
 
 def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENTATION,
-           presentation=PRESENTATION, note_omissions=None):
+           presentation=PRESENTATION, note_omissions=None, section_start=False):
     def rendered(a, b):
         source = text[a:b]
         if not source.strip() or presentation == PRESENTATION:
             return source
         try:
             notes = local_notes(note_omissions, a, b) if note_omissions is not None else None
-            return present(source, presentation, note_omissions=notes)[0]
+            return present(source, presentation, note_omissions=notes, section_start=section_start and a == 0)[0]
         except SynthesisError:
-            if presentation != NOTES_PRESENTATION:
+            if presentation not in NOTES_PRESENTATIONS:
                 raise
             return ""
 
@@ -326,7 +407,8 @@ def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENT
     if minimum == 1 and fits(start, end):
         return [(start, end)]
     fallback = None
-    protected = protected_spans(text) if presentation in SPOKEN_PRESENTATIONS else []
+    protected = (protected_spans(text, presentation, note_omissions, section_start)
+                 if presentation in SPOKEN_PRESENTATIONS else [])
     if note_omissions is not None:
         protected.extend((row["start"], row["end"]) for row in note_omissions)
     for pattern in ("sentences", CLAUSE_BOUNDARY, WHITESPACE):
@@ -343,7 +425,8 @@ def capped(text, start, end, letters_per_s, cap, minimum=1, segmentation=SEGMENT
     return fallback
 
 
-def grouped(text, entries, group, letters_per_s, cap, presentation=PRESENTATION, note_omissions=None):
+def grouped(text, entries, group, letters_per_s, cap, presentation=PRESENTATION, note_omissions=None,
+            section_start=False):
     spans, position = [], 0
     while position < len(entries):
         width = min(group, len(entries) - position)
@@ -352,12 +435,12 @@ def grouped(text, entries, group, letters_per_s, cap, presentation=PRESENTATION,
             width -= 1
         a, b = entries[position][0], entries[position + width - 1][1]
         spans.extend(capped(text, a, b, letters_per_s, cap, presentation=presentation,
-                            note_omissions=note_omissions))
+                            note_omissions=note_omissions, section_start=section_start))
         position += width
     return spans
 
 
-def layout(text, policy, level=0, *, note_omissions=None):
+def layout(text, policy, level=0, *, note_omissions=None, section_start=False):
     segmentation = policy["segmentation"]
     presentation = policy["presentation"]["name"]
     if (presentation not in PRESENTATIONS or policy["classification"]["name"] != CLASSIFICATION
@@ -365,7 +448,7 @@ def layout(text, policy, level=0, *, note_omissions=None):
         raise SynthesisError("Unsupported presentation, classification or segmentation policy")
     if not isinstance(text, str) or not text.strip():
         raise SynthesisError("Expected a nonempty segment")
-    if (presentation == NOTES_PRESENTATION) != (note_omissions is not None):
+    if (presentation in NOTES_PRESENTATIONS) != (note_omissions is not None):
         raise SynthesisError("Note presentation and sealed omission list must agree")
     if type(level) is not int or not 0 <= level <= MAX_LEVEL:
         raise SynthesisError("Invalid re-layout level")
@@ -379,16 +462,17 @@ def layout(text, policy, level=0, *, note_omissions=None):
             end = len(text)
         if kind == "structured":
             spans = grouped(text, entry_spans(text, start, end), max(1, segmentation["structured_group"] - level),
-                            segmentation["structured_letters_per_s"], cap, presentation, note_omissions)
+                            segmentation["structured_letters_per_s"], cap, presentation, note_omissions,
+                            section_start)
         else:
             spans = capped(text, start, end, segmentation["letters_per_s"], cap, level + 1, segmentation["name"],
-                           presentation, note_omissions)
+                           presentation, note_omissions, section_start)
         pieces.extend((a, b, kind) for a, b in spans)
     if (not 1 <= len(pieces) <= MAX_PIECES or "".join(text[a:b] for a, b, _ in pieces) != text
             or any(not text[a:b].strip() for a, b, _ in pieces)):
         raise SynthesisError("Invalid lossless piece layout")
     if presentation in SPOKEN_PRESENTATIONS:
-        protected = protected_spans(text)
+        protected = protected_spans(text, presentation, note_omissions, section_start)
         if note_omissions is not None:
             protected.extend((row["start"], row["end"]) for row in note_omissions)
         if any(a < cut < b for a, b in protected for cut, _, _ in pieces):
@@ -396,6 +480,8 @@ def layout(text, policy, level=0, *, note_omissions=None):
     segment = {"text": text}
     if note_omissions is not None:
         segment["note_omissions"] = note_omissions
+    if section_start:
+        segment["start_boundary"] = "section"
     return {"level": level, "pieces": [{"start": a, "end": b, "content_class": kind,
                                         "spoken_sha256": sha(present_piece(segment, {"start": a, "end": b},
                                                                              presentation)[0].encode("utf-8"))}
@@ -403,4 +489,5 @@ def layout(text, policy, level=0, *, note_omissions=None):
 
 
 def layout_segment(segment, policy, level=0):
-    return layout(segment["text"], policy, level, note_omissions=segment.get("note_omissions"))
+    return layout(segment["text"], policy, level, note_omissions=segment.get("note_omissions"),
+                  section_start=opens_section(segment))

@@ -583,12 +583,12 @@ def render_preview(config, source, review, plan, max_new=1, progress=None, *, ep
         raise NarratorUIError(str(error), 409) from None
     if policy:
         config = {**config, "narration_policy": policy}
-    if policy == narrator_routes.NOTE_POLICY:
+    if narrator_routes.note_aware(policy):
         if (not isinstance(epub_raw, bytes) or not 0 < len(epub_raw) <= MAX_SOURCE_BYTES
                 or sha(epub_raw) != source["source_sha256"] or sha(epub_raw) != plan["source_sha256"]):
             raise SynthesisError("Note-aware narration requires the original verified EPUB")
     directory.mkdir(parents=True, exist_ok=True)
-    if policy == narrator_routes.NOTE_POLICY:
+    if narrator_routes.note_aware(policy):
         persist(directory / narrator_routes.ORIGINAL_EPUB, epub_raw)
     for name, value in (("source", source), ("review", review), ("plan", plan)):
         persist(directory / (name + ".json"), canonical(value))

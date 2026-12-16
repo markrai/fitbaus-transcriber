@@ -26,6 +26,8 @@ PINNED = {
     "mlx-b8d4-pause-v1-r4": "acaa97717f871a14ce1811cbd836747fa8b762a334ee420a336145835a7d02e4",
     "mlx-b8d4-spoken-v1-r1": "5091e520362e72fcda3f29a1a4cc07934bebc17c1b9ce1c743a89894eb4faf25",
     "mlx-b8d4-spoken-notes-v1-r1": "806c31e1b1c254472e6f07383b0a805d5b96a96eccc0c27dae02a3e20fb220da",
+    "mlx-b8d4-spoken-v2-r1": "98084f310f05f3c98249a57d5e76deec9826153018e5f076cba2694d043c9c06",
+    "mlx-b8d4-spoken-notes-v2-r1": "fa5e94f218a0354072e82f4df3f511b0e59aa5dba71297dd8b216904fca06c3e",
 }
 EVERYTHING = {key: set(names) for key, names in policies.COMPONENTS.items()}
 

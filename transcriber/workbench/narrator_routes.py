@@ -1,12 +1,12 @@
 from pathlib import Path, PurePosixPath
 
 from transcriber import narrator_contract, narrator_jobs, narrator_policy
+from transcriber.narrator_presentation import NOTES_PRESENTATIONS, SPOKEN_PRESENTATIONS
 from transcriber.narrator_synthesis import PLANNER_NOTES, PLANNER_V2, POLICY, SynthesisError, is_digest, read_object
 
 
 POLICY_KEYS = frozenset({"policy", "verifier_python"})
 PLANNER_KEYS = frozenset({"planner"})
-NOTE_POLICY = "mlx-b8d4-spoken-notes-v1-r1"
 ORIGINAL_EPUB = "original.epub"
 OUTCOMES = ("accepted", "needs_review")
 RUN_STATES = ("research_complete", "needs_review", "paused")
@@ -14,6 +14,16 @@ RUN_STATES = ("research_complete", "needs_review", "paused")
 
 class RouteError(SynthesisError):
     pass
+
+
+def presentation_of(key):
+    """The presentation of a registered policy, or None without one."""
+    policy = narrator_policy.REGISTRY.get(key)
+    return policy["presentation"]["name"] if policy else None
+
+
+def note_aware(key):
+    return presentation_of(key) in NOTES_PRESENTATIONS
 
 
 def checked_policy_settings(value):
@@ -26,7 +36,7 @@ def checked_policy_settings(value):
         raise ValueError()
     try:
         policy = narrator_policy.require_runnable(narrator_policy.registered(value["policy"]))
-        if (policy["presentation"]["name"] == "spoken-notes-v1") != (value.get("planner") == PLANNER_NOTES):
+        if (policy["presentation"]["name"] in NOTES_PRESENTATIONS) != (value.get("planner") == PLANNER_NOTES):
             raise ValueError()
     except SynthesisError:
         raise ValueError() from None
@@ -59,7 +69,7 @@ def policy_for(config, plan):
     if job is not None:
         if job.get("contract_schema") == narrator_contract.BATCH_SCHEMA:
             raise RouteError("This experimental batch job requires its original CLI runtime and explicit batch size. Existing audio is retained.")
-        if (job["policy"] == NOTE_POLICY) != (planner == PLANNER_NOTES):
+        if note_aware(job["policy"]) != (planner == PLANNER_NOTES):
             raise RouteError("Saved narration policy and note-aware planner disagree.")
         try:
             narrator_policy.require_runnable(narrator_policy.registered(job["policy"]))
@@ -73,9 +83,9 @@ def policy_for(config, plan):
     if modern and not POLICY_KEYS <= set(config):
         raise RouteError("Sentence-aware plans require a configured generation policy and local verifier.")
     selected = config.get("policy")
-    if (selected == NOTE_POLICY) != (planner == PLANNER_NOTES):
+    if note_aware(selected) != (planner == PLANNER_NOTES):
         raise RouteError("Note-aware synthesis requires the matching sentence-notes-v1 planner and generation policy.")
-    if selected and planner != PLANNER_V2 and narrator_policy.registered(selected)["presentation"]["name"] == "spoken-v1":
+    if planner != PLANNER_V2 and presentation_of(selected) in SPOKEN_PRESENTATIONS and not note_aware(selected):
         raise RouteError("Spoken presentation requires the sentence-chunks-v2 planner.")
     return selected
 
@@ -92,7 +102,7 @@ def policy_command(config, directory, max_new, progress, stop_file, root):
         prefix += ["--" + name, str(directory / (name + ".json"))]
     for name in ("profile", "reference_audio", "reference_text", "model", "model_sha256", "verifier_python"):
         prefix += ["--" + name.replace("_", "-"), config[name]]
-    if config["narration_policy"] == NOTE_POLICY:
+    if note_aware(config["narration_policy"]):
         prefix += ["--original-epub", str(directory / ORIGINAL_EPUB)]
     return prefix + ["--policy", config["narration_policy"], "--work-dir", str(directory.parent.parent),
                      "--max-new", str(max_new), "--accept-research-license"]

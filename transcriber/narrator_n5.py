@@ -198,11 +198,12 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
     presentation = policy["presentation"]["name"]
-    if presentation == narrator_presentation.SPOKEN_PRESENTATION and plan.get("policy") != PLANNER_V2:
+    noted = presentation in narrator_presentation.NOTES_PRESENTATIONS
+    if presentation in narrator_presentation.SPOKEN_PRESENTATIONS and not noted and plan.get("policy") != PLANNER_V2:
         raise SynthesisError("Spoken presentation requires sentence-chunks-v2")
-    if (presentation == narrator_presentation.NOTES_PRESENTATION) != (plan.get("policy") == PLANNER_NOTES):
+    if noted != (plan.get("policy") == PLANNER_NOTES):
         raise SynthesisError("Note presentation requires sentence-notes-v1 and its matching policy")
-    if presentation == narrator_presentation.NOTES_PRESENTATION:
+    if noted:
         from .narrator_source import MAX_SOURCE_BYTES, prepare_epub
         if not isinstance(note_epub, bytes) or not 0 < len(note_epub) <= MAX_SOURCE_BYTES:
             raise SynthesisError("Note-aware synthesis requires the original bounded EPUB")
@@ -304,7 +305,7 @@ def policy_run(args):
     if original is not None:
         from .narrator_source import source_bytes
         note_epub = source_bytes(original)
-    if policy["presentation"]["name"] == narrator_presentation.NOTES_PRESENTATION and note_epub is None:
+    if policy["presentation"]["name"] in narrator_presentation.NOTES_PRESENTATIONS and note_epub is None:
         raise SynthesisError("Note-aware synthesis requires --original-epub")
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
