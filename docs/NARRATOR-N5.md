@@ -431,3 +431,43 @@ Breeze often drops a short opening number. In development renders of 12 openings
 **Safeguards.** A piece boundary never falls inside a changed expression, and a heading always stays with the paragraph after it. Sealed note markers are blanked before the rules run, so `1914–19183` with marker `3` is spoken "1914 to 1918". Every change is recorded with its source text and rule, and is checked again when a checkpoint is read.
 
 **Limits.** Breeze can still misread a number that is presented well: "993 to 1002" failed in one of 12 development renders. Finding that is the verifier's task. Ranges with decimals, thousands separators or currency signs are left as printed.
+
+## Word-by-word verification (`risk-v3`, experimental)
+
+Policies `mlx-b8d4-spoken-v1-r2`, `mlx-b8d4-spoken-notes-v1-r2`, `mlx-b8d4-spoken-v2-r2` and `mlx-b8d4-spoken-notes-v2-r2` change only the verification of their r1 counterparts. The code is in `transcriber/narrator_content.py`.
+
+`risk-v1` and `risk-v2` look at runs of three or more words and at the two ends of a piece. A single missing word or a wrong number inside a piece passes, although the transcript shows it. `risk-v3` judges every difference that `spoken-equivalence-v2` reports, with the same recogniser and no new model.
+
+| Verdict | When | What follows |
+| --- | --- | --- |
+| **accept** | no difference, or only a spelling variant of a name, or a stock phrase such as "Thank you." after the last word | the piece is used |
+| **reject** | both readings show words missing, repeated or added, a wrong word or a wrong number; or three or more words in a row are missing or added; or the second reading lacks the first or last word | a new attempt, within the existing retry bound, then review |
+| **review** | the readings disagree; a name sounds different; only a word ending differs; a small number printed against a word was not spoken | no new attempt, and never accepted automatically |
+
+**Two readings.** Every piece is also read after the preceding accepted audio and before silence (the `risk-v2` probe). At the start of a clip the recogniser tends to supply a first word that was never spoken; with context it does not. The second reading never clears a difference found in the first: owner listening showed a real extra word that only the first reading contained. A piece whose duration, silence or length already fails is rejected without the second reading.
+
+**Structured text** uses the same rules instead of the strict word match of `risk-v1`. Formats no longer reject it, and a wrong number still does.
+
+**Reasons:** `words-missing`, `words-repeated`, `words-added`, `word-wrong` and `number-wrong` reject. `readings-disagree`, `name-uncertain`, `word-ending` and `reference-mark-missing` go to review. The attempt record keeps every difference, both transcripts and what was set aside.
+
+**Contract.** These jobs use `fitbaus.narrator-synthesis-contract/v4`, which also binds the content, equivalence and word-list modules. Jobs under earlier policies keep v2, and saved v2 contracts stay readable. `risk-v3` is available only with serial execution; a batch size is refused.
+
+**Known limits.**
+- The recogniser often leaves out a repetition it hears, so repeated words are still missed in many cases.
+- A short word such as "the" can be supplied by the recogniser in both readings.
+- A piece goes to review when only one reading is wrong about it. More pieces need a person than under `risk-v2`.
+
+**Held-out result (Phase 5D.3).** Six unused books, 506 recordings and 811 splices, with criteria fixed beforehand. `risk-v3` did not qualify and stays experimental.
+
+| Measure | Result | Target | |
+| --- | --- | --- | --- |
+| Defective starts inside a sentence, detected | 160 of 160 | 90% | met |
+| Correct sentence starts flagged at the first word | 1 of 305 (0.3%) | 0.5% | met |
+| Omissions detected | 370 of 382 (96.9%) | 90% | met |
+| Wrong numbers detected | 70 of 70 | 90% | met |
+| Material substitutions detected | 172 of 180 (95.6%) | 90% | met |
+| Repetitions detected | 73 of 150 (48.7%) | 90% | **not met** |
+| Correct prose rejected or sent to review | 9 of 124 (7.3%) | 5% | **not met** |
+| Correct structured text rejected or sent to review | 13 of 40 (32.5%) | 5% | **not met** |
+
+Most false flags are words that sound the same ("Ink", "Inc"), numbers the recogniser joins ("328,336") and differences in only one reading. Changing the rules for these needs another test on fresh text. Faults already confirmed are kept as tests in `tests/test_narrator_fidelity_regressions.py`.

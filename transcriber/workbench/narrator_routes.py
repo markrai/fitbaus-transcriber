@@ -128,7 +128,7 @@ def saved_terminal_job(config, plan):
 def regeneration_refusal(config, job):
     if job.get("contract_schema") == narrator_contract.BATCH_SCHEMA:
         return "This experimental batch job requires the original CLI runtime for regeneration."
-    if job["schema"] == narrator_jobs.JOB_SCHEMA_V3 and job["contract_schema"] != narrator_contract.SCHEMA:
+    if job["schema"] == narrator_jobs.JOB_SCHEMA_V3 and job["contract_schema"] not in narrator_contract.SERIAL_SCHEMAS:
         return "This saved narration uses an older synthesis contract. Restore the original qualified checkout and environment before requesting regeneration."
     if config.get("backend") != "mlx" or not POLICY_KEYS <= set(config):
         return "Configure the original local verifier and narration policy before requesting regeneration."

@@ -61,13 +61,13 @@ class PolicyRun:
         return previous["text"], context_text, found[0] if found else None, "previous-segment"
 
     def edge_context(self, directory, job, segment, layout, piece, chosen, raw):
-        if self.policy["verification"]["name"] != "risk-v2":
+        limits = self.policy["verification"].get("edges") or self.policy["verification"].get("content")
+        if limits is None:
             return None
         before, context_text, context_audio, kind = self.preceding(directory, job, segment, layout, piece, chosen)
         boundary = segment.get("start_boundary") if piece == 0 else None
         if piece == 0 and boundary is None and before is None:
             boundary = "section"
-        limits = self.policy["verification"]["edges"]
 
         def corroborate():
             probe = self.scratch / "corroborate.wav"
@@ -195,6 +195,9 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
     if batch_size is not None or (contract is not None and contract.get("schema") == narrator_contract.BATCH_SCHEMA):
         from . import narrator_batch
         narrator_batch.check_mode(batch_size, contract)
+    if contract is not None and ((contract.get("schema") == narrator_contract.CONTENT_SCHEMA)
+                                 != (policy["verification"]["name"] == "risk-v3")):
+        raise SynthesisError("The synthesis contract does not cover this policy's verification")
     if type(max_new) is not int or not 1 <= max_new <= MAX_BATCH:
         raise SynthesisError("Invalid segment budget")
     presentation = policy["presentation"]["name"]
@@ -276,14 +279,22 @@ def run_policy_job(root, plan, profile_sha256, adapter_id, policy, renderer, ver
                 **({"batch": scheduler.metrics()} if scheduler is not None else {})}
 
 
-def job_identity(root, plan, model_sha256, verifier_identity, batch_size=None):
+def contract_schema(policy, batch_size=None):
+    """The contract that covers everything a policy's synthesis and verdicts depend on."""
+    if policy is None or policy["verification"]["name"] != "risk-v3":
+        return narrator_contract.SCHEMA if batch_size is None else narrator_contract.BATCH_SCHEMA
+    if batch_size is not None:
+        raise SynthesisError("risk-v3 is available only with serial execution")
+    return narrator_contract.CONTENT_SCHEMA
+
+
+def job_identity(root, plan, model_sha256, verifier_identity, batch_size=None, policy=None):
     """New jobs are sealed under an explicit synthesis runtime contract. A plan whose saved job predates
     contracts (fitbaus.narrator-job/v2) keeps its whole-file adapter identity, exactly as before."""
     saved = jobs.plan_jobs(root, plan["plan_sha256"])
     if saved and saved[0]["schema"] == jobs.JOB_SCHEMA_V2 and batch_size is None:
         return None, narrator_mlx_runtime.adapter_identity(model_sha256, verifier_identity)
-    schema = narrator_contract.SCHEMA if batch_size is None else narrator_contract.BATCH_SCHEMA
-    contract = narrator_contract.contract(model_sha256, verifier_identity, schema=schema)
+    contract = narrator_contract.contract(model_sha256, verifier_identity, schema=contract_schema(policy, batch_size))
     return contract, narrator_contract.identity(contract)
 
 
@@ -324,7 +335,8 @@ def policy_run(args):
         verifier = narrator_verifier.VerifierClient(args.verifier_python, policy["verification"]["model"], ROOT)
         try:
             batch_size = getattr(args, "batch_size", None)
-            contract, adapter_id = job_identity(args.work_dir, plan, args.model_sha256, verifier.identity, batch_size)
+            contract, adapter_id = job_identity(args.work_dir, plan, args.model_sha256, verifier.identity, batch_size,
+                                                 policy)
             renderer = narrator_mlx_runtime.PolicyRenderer(model, audio, text.read_text(encoding="utf-8").strip(),
                                                            policy)
             context = narrator_provenance.worker_context(

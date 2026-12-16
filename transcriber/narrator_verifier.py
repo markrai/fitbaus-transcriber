@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import narrator_edges
+from . import narrator_content, narrator_edges
 from .narrator_lab_text import duration_ratio, equivalence_score, piece_verdict
 from .narrator_synthesis import SynthesisError
 
@@ -117,6 +117,19 @@ def edge_verdict(rules, source_text, transcript, edges):
     return "review", ["edge-uncertain"], evidence
 
 
+def content_result(rules, content_class, source_text, transcript, checks, reasons, edges):
+    """risk-v3: every word of a piece whose duration and silences are sound. Structured text is judged the same way."""
+    disposition = "reject"
+    if not reasons:
+        try:
+            disposition, reasons, checks["content"] = narrator_content.content_verdict(rules, source_text, transcript,
+                                                                                       edges)
+        except ValueError:
+            reasons = ["unscorable"]
+    return {"policy": rules["name"], "content_class": content_class, "check": "content", "transcript": transcript,
+            "checks": checks, "passed": not reasons, "reasons": sorted(set(reasons)), "disposition": disposition}
+
+
 def verdict(policy, content_class, source_text, transcript, raw_wav, render, edges=None):
     rules = policy["verification"]
     reasons = []
@@ -134,11 +147,13 @@ def verdict(policy, content_class, source_text, transcript, raw_wav, render, edg
     if (quiet["leading_s"] > MAX_LEADING_SILENCE_S or quiet["internal_s"] > rules["max_silence_s"]
             or quiet["trailing_s"] > rules["max_silence_s"]):
         reasons.append("silence")
+    checks = {"duration_ratio": ratio, "silence": quiet}
+    if rules["name"] == "risk-v3":
+        return content_result(rules, content_class, source_text, transcript, checks, reasons, edges)
     try:
         score = equivalence_score(source_text, transcript)
     except ValueError:
         score = None
-    checks = {"duration_ratio": ratio, "silence": quiet}
     if score is None:
         reasons.append("unscorable")
     else:
