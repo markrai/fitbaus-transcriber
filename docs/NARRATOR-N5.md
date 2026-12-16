@@ -454,3 +454,18 @@ Policies `mlx-b8d4-spoken-v1-r2`, `mlx-b8d4-spoken-notes-v1-r2`, `mlx-b8d4-spoke
 - The recogniser often leaves out a repetition it hears, so repeated words are still missed in many cases.
 - A short word such as "the" can be supplied by the recogniser in both readings.
 - A piece goes to review when only one reading is wrong about it. More pieces need a person than under `risk-v2`.
+
+**Held-out result (Phase 5D.3).** Six unused books, 506 recordings and 811 splices, with criteria fixed beforehand. `risk-v3` did not qualify and stays experimental.
+
+| Measure | Result | Target | |
+| --- | --- | --- | --- |
+| Defective starts inside a sentence, detected | 160 of 160 | 90% | met |
+| Correct sentence starts flagged at the first word | 1 of 305 (0.3%) | 0.5% | met |
+| Omissions detected | 370 of 382 (96.9%) | 90% | met |
+| Wrong numbers detected | 70 of 70 | 90% | met |
+| Material substitutions detected | 172 of 180 (95.6%) | 90% | met |
+| Repetitions detected | 73 of 150 (48.7%) | 90% | **not met** |
+| Correct prose rejected or sent to review | 9 of 124 (7.3%) | 5% | **not met** |
+| Correct structured text rejected or sent to review | 13 of 40 (32.5%) | 5% | **not met** |
+
+Most false flags are words that sound the same ("Ink", "Inc"), numbers the recogniser joins ("328,336") and differences in only one reading. Changing the rules for these needs another test on fresh text. Faults already confirmed are kept as tests in `tests/test_narrator_fidelity_regressions.py`.
