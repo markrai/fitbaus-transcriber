@@ -16,13 +16,13 @@ COMPONENTS = {
     "classification": {"structured-blocks-v1"},
     "seeds": {"derived-v1"},
     "decode": {"bounded-chunked-v1"},
-    "verification": {"risk-v1", "risk-v2"},
+    "verification": {"risk-v1", "risk-v2", "risk-v3"},
     "fallback": {"q8-then-review-v1", "review-only-v1"},
 }
 IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, 
                "presentation": {"pause-v1", "spoken-v1", "spoken-notes-v1", "spoken-v2", "spoken-notes-v2"},
                "segmentation": {"sentence-cap-v1", "sentence-cap-v2"}, "classification": {"structured-blocks-v1"},
-               "verification": {"risk-v1", "risk-v2"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
+               "verification": {"risk-v1", "risk-v2", "risk-v3"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
 MAX_ATTEMPTS = 4
 SEED_STRIDE = 1000
 
@@ -62,6 +62,7 @@ def candidate(name, precision_name, fallback):
 
 
 EDGE_KEYS = ("opening_deletions", "closing_deletions", "inside_opening_edits", "context_s", "pad_s")
+CONTENT_KEYS = ("context_s", "pad_s")
 WORD_REVIEW_EDGE_KEYS = EDGE_KEYS + ("word_review_deletions",)
 VERIFICATION_KEYS = ("engine", "model", "prose", "structured", "max_run_words", "min_duration_ratio",
                      "max_duration_ratio", "max_silence_s")
@@ -122,6 +123,21 @@ def speaking(key, name):
 
 REGISTRY["mlx-b8d4-spoken-v2-r1"] = speaking("mlx-b8d4-spoken-v1-r1", "spoken-v2")
 REGISTRY["mlx-b8d4-spoken-notes-v2-r1"] = speaking("mlx-b8d4-spoken-notes-v1-r1", "spoken-notes-v2")
+
+
+def content_checked(policy):
+    """risk-v3: every difference between the spoken text and the transcript counts, wherever it is. A confirmed one
+    rejects and one that cannot be settled goes to review. See narrator_content. Experimental."""
+    policy = copy.deepcopy(policy)
+    policy["revision"] += 1
+    verification = {key: value for key, value in policy["verification"].items() if key != "edges"}
+    policy["verification"] = {**verification, "name": "risk-v3",
+                              "content": {key: policy["verification"]["edges"][key] for key in CONTENT_KEYS}}
+    return policy
+
+
+for _key in ("spoken-v1", "spoken-notes-v1", "spoken-v2", "spoken-notes-v2"):
+    REGISTRY[f"mlx-b8d4-{_key}-r2"] = content_checked(REGISTRY[f"mlx-b8d4-{_key}-r1"])
 
 
 def exact(value, keys, label):
@@ -201,9 +217,15 @@ def checked_policy(policy):
     positive_int(runtime["mlx_cache_limit_bytes"], "cache limit", 8 << 30)
     named = policy["verification"].get("name") if isinstance(policy["verification"], dict) else None
     verification = component(policy, "verification",
-                             VERIFICATION_KEYS + (("edges",) if named == "risk-v2" else ()))
-    if presentation["name"] != "pause-v1" and (segmentation["name"] != "sentence-cap-v2" or named != "risk-v2"):
-        raise SynthesisError("Spoken presentation requires sentence-cap-v2 and risk-v2")
+                             VERIFICATION_KEYS + {"risk-v2": ("edges",), "risk-v3": ("content",)}.get(named, ()))
+    if presentation["name"] != "pause-v1" and (segmentation["name"] != "sentence-cap-v2" or named == "risk-v1"):
+        raise SynthesisError("Spoken presentation requires sentence-cap-v2 and risk-v2 or risk-v3")
+    if named == "risk-v3":
+        if presentation["name"] == "pause-v1":
+            raise SynthesisError("risk-v3 requires a spoken presentation")
+        content = exact(verification["content"], CONTENT_KEYS, "content checks")
+        finite(content["context_s"], "corroboration context", 0, 30)
+        finite(content["pad_s"], "corroboration padding", 0.1, 5)
     if named == "risk-v2":
         edges = verification["edges"]
         if not isinstance(edges, dict) or set(edges) not in (set(EDGE_KEYS), set(WORD_REVIEW_EDGE_KEYS)):

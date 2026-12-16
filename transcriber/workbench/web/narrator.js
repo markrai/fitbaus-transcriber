@@ -562,7 +562,14 @@ const reviewReasons = {
     "token-limit": "stopped at the generation limit", silence: "long silence", "over-cap": "longer than 60 s",
     unscorable: "could not be checked", "edge-omission": "first or last words missing (confirmed twice)",
     "edge-uncertain": "first or last words unclear; listen before accepting",
-    "edge-word-missing": "a first or last word seems missing (heard twice); listen before accepting"};
+    "edge-word-missing": "a first or last word seems missing (heard twice); listen before accepting",
+    "words-missing": "words missing (confirmed)", "words-repeated": "repeated words (confirmed)",
+    "words-added": "extra words (confirmed)", "word-wrong": "a wrong word (confirmed)",
+    "number-wrong": "a wrong number (confirmed)",
+    "readings-disagree": "something sounds different, but not in both checks; listen before accepting",
+    "name-uncertain": "a name or rare word sounds different; listen before accepting",
+    "word-ending": "a word ending sounds different; listen before accepting",
+    "reference-mark-missing": "a small reference number was not spoken; listen before accepting"};
 
 let reviewSignature = "";
 let reviewOpen = null;
