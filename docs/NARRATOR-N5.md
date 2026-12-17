@@ -496,6 +496,35 @@ A regeneration round continues the attempt numbers. If the first round ended in 
 | Dates, `(died 735)` | 6 of 27 | 5 of 27 |
 
 `spoken-v3` covers the first two rows. References are still spoken as printed, so many of them are likely to fail all three attempts and go to review. A rule for them is proposed and needs an owner decision. Dates gain nothing from commas.
+## Experimental listening preview (`transcriber/narrator_preview.py`)
+
+A verified job can finish with dozens of passages awaiting review, and the normal route then refuses to assemble a book. That rule stays. The preview makes a separate file for listening, so nobody has to judge passages first.
+
+```bash
+python -m transcriber.narrator_preview --work-dir WORK --source source.json --plan plan.json --out NEW_FOLDER \
+    --original-epub book.epub --ffmpeg /opt/homebrew/bin/ffmpeg
+```
+
+It needs a job in which every passage has been narrated, under a `risk-v3` policy. It writes three files to a new folder:
+
+| File | Content |
+| --- | --- |
+| `EXPERIMENTAL-PREVIEW.m4b`, or `.wav` without `--ffmpeg` | the whole book, titled "EXPERIMENTAL PREVIEW (not qualified)". Accepted passages use their checkpoint. Each other passage uses a saved attempt, preferring a pass, then review-only, then rejection |
+| `LISTENING-NOTES.md` | every unresolved piece with its time, in two lists |
+| `preview.json` | the same with all findings, transcripts and hashes of the attempts and the audio |
+
+| List | Meaning |
+| --- | --- |
+| Verifier-rejected passages | the selected attempt received a rejection disposition from the experimental verifier; this is not proof of a synthesis defect |
+| Uncertain discrepancies | the selected attempt received a review disposition; this may be a recogniser error |
+
+**It cannot pass for an accepted book.**
+- It only reads the job, under the job's lock. It writes no checkpoint, review decision or marker, so the passages still await review afterwards and can still be regenerated or accepted one by one.
+- Its folder must be new and outside the narration workspace, and its record has its own schema, marked `experimental` and not accepted. The library and delivery code do not recognise it.
+- Nothing in the Workbench calls it. Mastering and delivery still refuse a book with open passages.
+- The recorded verifier disposition determines the list. Full selected-attempt verification evidence is retained; no finding is labelled human-confirmed.
+- Audio, notes and the sealed manifest are staged together in a temporary sibling directory, then the completed directory is renamed to the requested destination. Failed assembly does not publish a preview. A hard process kill can leave a hidden `.experimental-preview-*` staging directory, which can be removed after confirming no preview builder is active.
+- Choose a destination outside any Audiobookshelf watched library. The CLI does not publish to Audiobookshelf; manually placing files in a watched library is outside its safeguards.
 
 ## Word-by-word verification (`risk-v3`, experimental)
 
