@@ -14,8 +14,10 @@ from transcriber.narrator_synthesis import (
 from .audiobook_library import open_verified, record_for
 from .narrator_timeline import MAX_TIMELINE_BYTES, TIMELINE_NAME, build_timeline
 from .narrator_alignment import checkpoint_reader, reconstruct_timeline, verify_decoded
+from .narrator_piece_timing import collect_ranges, refinement_summary
 
 SCHEMA = "fitbaus.narrator-source-window-candidate/v2"
+PIECE_SCHEMA = "fitbaus.narrator-source-window-candidate/v3"
 MAX_PROBE_BYTES = 65536
 AAC_PRIMING_FRAMES = 1024
 MAX_DURATION_DELTA_FRAMES = 24
@@ -83,14 +85,14 @@ def milliseconds(frames):
     return (frames * 1000 + SAMPLE_RATE // 2) // SAMPLE_RATE
 
 
-def candidate_windows(timeline, timing):
+def candidate_windows(timeline, timing, *, ranges=None):
     end_ms = milliseconds(timing["duration_frames"])
     if end_ms <= 0:
         raise SynthesisError("Encoded duration is too short for a transcript candidate")
     windows = [{"start_ms": start, "end_ms": min(start + MAX_WINDOW_MS, end_ms), "cues": []}
                for start in range(0, end_ms, MAX_WINDOW_MS)]
     previous = 0
-    for row in timeline["segments"]:
+    for row in timeline["segments"] if ranges is None else ranges:
         start = milliseconds(row["start_frame"])
         end = min(milliseconds(row["end_frame"]), end_ms)
         if start < previous or end <= start:
@@ -101,8 +103,11 @@ def candidate_windows(timeline, timing):
             cue = Cue(max(start, window["start_ms"]), min(end, window["end_ms"]), row["source_text"])
             if len(window["cues"]) >= MAX_CUES:
                 raise SynthesisError("Narration candidate exceeds the window cue limit")
-            window["cues"].append({"start_ms": cue.start_ms, "end_ms": cue.end_ms,
-                                   "text": cue.text, "segment_index": row["segment_index"]})
+            value = {"start_ms": cue.start_ms, "end_ms": cue.end_ms,
+                     "text": cue.text, "segment_index": row["segment_index"]}
+            if ranges is not None:
+                value["piece_index"] = row["piece_index"]
+            window["cues"].append(value)
     return windows
 
 
@@ -136,7 +141,7 @@ def checked_timeline(directory, record, plan, rebuilt, *, reconstruct=False):
     return timeline, "captured"
 
 
-def build_candidate(config, job, executable, *, ffmpeg=None, reconstruct=False):
+def build_candidate(config, job, executable, *, ffmpeg=None, reconstruct=False, piece_timing=False):
     ffmpeg = ffmpeg or shutil.which("ffmpeg")
     if not ffmpeg:
         raise SynthesisError("FFmpeg not found on PATH")
@@ -148,6 +153,7 @@ def build_candidate(config, job, executable, *, ffmpeg=None, reconstruct=False):
         timeline, origin = checked_timeline(path.parent, record, plan, rebuilt, reconstruct=reconstruct)
         timing = encoded_timing(timeline, *probe_audio(executable, path))
         alignment = verify_decoded(ffmpeg, path, plan, timeline, load)
+        ranges = collect_ranges(config, retained_job, plan, timeline) if piece_timing else None
     with open_verified(config, job, record)[0]:
         if checked_plan(config, record, path.parent) != plan:
             raise SynthesisError("Narration inputs changed during timing validation")
@@ -156,15 +162,19 @@ def build_candidate(config, job, executable, *, ffmpeg=None, reconstruct=False):
             raise SynthesisError("Retained checkpoints changed during timing validation")
         if checked_timeline(path.parent, record, plan, rebuilt, reconstruct=reconstruct) != (timeline, origin):
             raise SynthesisError("Source timeline changed during timing validation")
+        if piece_timing and collect_ranges(config, current_job, plan, timeline) != ranges:
+            raise SynthesisError("Retained piece timing changed during validation")
     candidate = seal({
-        "schema": SCHEMA, "job_id": job, "book_id": record["book_id"],
+        "schema": PIECE_SCHEMA if piece_timing else SCHEMA, "job_id": job, "book_id": record["book_id"],
         "source_sha256": timeline["source_sha256"], "plan_sha256": record["plan_sha256"],
         "timeline_sha256": timeline["timeline_sha256"], "m4b_sha256": record["m4b_sha256"],
         "m4b_bytes": record["m4b_bytes"], "timing": timing,
         "timeline_origin": origin, "alignment": alignment,
-        "text_basis": "intended-source-text", "timing_granularity": "segment",
+        "text_basis": "intended-source-text",
+        "timing_granularity": "accepted-piece" if piece_timing else "segment",
         "playback_qualified": False, "publication_authorized": False,
-        "windows": candidate_windows(timeline, timing),
+        "windows": candidate_windows(timeline, timing, ranges=ranges),
+        **({"piece_ranges": ranges, "refinement": refinement_summary(ranges)} if piece_timing else {}),
     }, "candidate_sha256")
     if len(canonical(candidate)) > MAX_TIMELINE_BYTES:
         raise SynthesisError("Narration window candidate exceeds its size limit")
@@ -176,13 +186,15 @@ def main(argv=None):
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--reconstruct", action="store_true", help="Rebuild a missing timeline from verified checkpoints; never replace an existing timeline")
     args = parser.parse_args(argv)
+    parser.add_argument("--piece-timing", action="store_true", help="Reuse accepted synthesis piece timing and digital silence edges")
     from .narrator import read_config
 
     try:
         executable = shutil.which("ffprobe")
         if executable is None:
             raise SynthesisError("FFprobe not found on PATH")
-        candidate = build_candidate(read_config(), args.job_id, executable, reconstruct=args.reconstruct)
+        candidate = build_candidate(read_config(), args.job_id, executable, reconstruct=args.reconstruct,
+                                    piece_timing=args.piece_timing)
         sys.stdout.write(canonical(candidate).decode("ascii") + "\n")
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
         message = str(exc) if isinstance(exc, SynthesisError) else "Invalid or unavailable retained audiobook inputs"
