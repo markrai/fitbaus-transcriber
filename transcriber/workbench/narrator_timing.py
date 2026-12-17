@@ -30,8 +30,8 @@ def probe_json(executable, path, options):
         if len(result.stdout) > MAX_PROBE_BYTES:
             raise SynthesisError("Encoded timing probe exceeded its output limit")
         return json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        raise SynthesisError("Encoded timing probe failed") from exc
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise SynthesisError("Encoded timing probe failed") from None
 
 
 def probe_audio(executable, path):
@@ -47,6 +47,8 @@ def probe_audio(executable, path):
 
 
 def encoded_timing(timeline, streams, first):
+    if not isinstance(streams, dict) or not isinstance(first, dict):
+        raise SynthesisError("Invalid encoded timing probe response")
     audio = streams.get("streams")
     if not isinstance(audio, list) or len(audio) != 1 or not isinstance(audio[0], dict):
         raise SynthesisError("Expected exactly one encoded audio stream")
