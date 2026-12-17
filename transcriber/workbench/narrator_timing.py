@@ -13,8 +13,9 @@ from transcriber.narrator_synthesis import (
 )
 from .audiobook_library import open_verified, record_for
 from .narrator_timeline import MAX_TIMELINE_BYTES, TIMELINE_NAME, build_timeline
+from .narrator_alignment import checkpoint_reader, reconstruct_timeline, verify_decoded
 
-SCHEMA = "fitbaus.narrator-source-window-candidate/v1"
+SCHEMA = "fitbaus.narrator-source-window-candidate/v2"
 MAX_PROBE_BYTES = 65536
 AAC_PRIMING_FRAMES = 1024
 MAX_DURATION_DELTA_FRAMES = 24
@@ -105,7 +106,7 @@ def candidate_windows(timeline, timing):
     return windows
 
 
-def checked_inputs(config, record, directory):
+def checked_plan(config, record, directory):
     root = Path(config["work_dir"])
     inputs = root / "inputs"
     selected = inputs / record["plan_sha256"]
@@ -116,27 +117,51 @@ def checked_inputs(config, record, directory):
     review = read_object(selected / "review.json", MAX_JSON_BYTES)
     plan = read_object(selected / "plan.json", MAX_JSON_BYTES)
     verify_plan(source, review, plan, planners=PLANNERS)
-    timeline = read_object(directory / TIMELINE_NAME, MAX_TIMELINE_BYTES)
+    if plan["plan_sha256"] != record["plan_sha256"]:
+        raise SynthesisError("Retained plan does not match mastered book")
+    return plan
+
+
+def checked_timeline(directory, record, plan, rebuilt, *, reconstruct=False):
+    path = directory / TIMELINE_NAME
+    if not path.exists() and not path.is_symlink():
+        if not reconstruct:
+            raise SynthesisError("No retained source timeline; use --reconstruct with intact checkpoints")
+        return rebuilt, "reconstructed"
+    timeline = read_object(path, MAX_TIMELINE_BYTES)
     if not isinstance(timeline, dict) or not isinstance(timeline.get("segments"), list):
         raise SynthesisError("Invalid retained source timeline")
-    if build_timeline(plan, record, timeline["segments"]) != timeline:
-        raise SynthesisError("Retained source timeline does not match the plan and mastered book")
-    return timeline
+    if build_timeline(plan, record, timeline["segments"]) != timeline or rebuilt != timeline:
+        raise SynthesisError("Retained timeline disagrees with verified checkpoints")
+    return timeline, "captured"
 
 
-def build_candidate(config, job, executable):
+def build_candidate(config, job, executable, *, ffmpeg=None, reconstruct=False):
+    ffmpeg = ffmpeg or shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SynthesisError("FFmpeg not found on PATH")
     record, path = record_for(config, job)
     with open_verified(config, job, record)[0]:
-        timeline = checked_inputs(config, record, path.parent)
+        plan = checked_plan(config, record, path.parent)
+        retained_job, load = checkpoint_reader(config, record, plan)
+        rebuilt = reconstruct_timeline(plan, record, load)
+        timeline, origin = checked_timeline(path.parent, record, plan, rebuilt, reconstruct=reconstruct)
         timing = encoded_timing(timeline, *probe_audio(executable, path))
+        alignment = verify_decoded(ffmpeg, path, plan, timeline, load)
     with open_verified(config, job, record)[0]:
-        if checked_inputs(config, record, path.parent) != timeline:
+        if checked_plan(config, record, path.parent) != plan:
             raise SynthesisError("Narration inputs changed during timing validation")
+        current_job, current_load = checkpoint_reader(config, record, plan)
+        if current_job != retained_job or reconstruct_timeline(plan, record, current_load) != rebuilt:
+            raise SynthesisError("Retained checkpoints changed during timing validation")
+        if checked_timeline(path.parent, record, plan, rebuilt, reconstruct=reconstruct) != (timeline, origin):
+            raise SynthesisError("Source timeline changed during timing validation")
     candidate = seal({
         "schema": SCHEMA, "job_id": job, "book_id": record["book_id"],
         "source_sha256": timeline["source_sha256"], "plan_sha256": record["plan_sha256"],
         "timeline_sha256": timeline["timeline_sha256"], "m4b_sha256": record["m4b_sha256"],
         "m4b_bytes": record["m4b_bytes"], "timing": timing,
+        "timeline_origin": origin, "alignment": alignment,
         "text_basis": "intended-source-text", "timing_granularity": "segment",
         "playback_qualified": False, "publication_authorized": False,
         "windows": candidate_windows(timeline, timing),
@@ -149,6 +174,7 @@ def build_candidate(config, job, executable):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Generate a private, unqualified source-window candidate")
     parser.add_argument("--job-id", required=True)
+    parser.add_argument("--reconstruct", action="store_true", help="Rebuild a missing timeline from verified checkpoints; never replace an existing timeline")
     args = parser.parse_args(argv)
     from .narrator import read_config
 
@@ -156,7 +182,7 @@ def main(argv=None):
         executable = shutil.which("ffprobe")
         if executable is None:
             raise SynthesisError("FFprobe not found on PATH")
-        candidate = build_candidate(read_config(), args.job_id, executable)
+        candidate = build_candidate(read_config(), args.job_id, executable, reconstruct=args.reconstruct)
         sys.stdout.write(canonical(candidate).decode("ascii") + "\n")
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
         message = str(exc) if isinstance(exc, SynthesisError) else "Invalid or unavailable retained audiobook inputs"
