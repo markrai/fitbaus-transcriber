@@ -70,7 +70,7 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.files(), before)
         self.assertEqual((value["accepted"], value["synthesis_qualified"], value["verifier_qualified"], value["experimental"]),
                          (False, False, False, True))
-        self.assertEqual(value["counts"], {"confirmed-defect": 1, "uncertain": 1})
+        self.assertEqual(value["counts"], {"verifier-rejected": 1, "uncertain": 1})
         self.assertTrue(value["title"].startswith("EXPERIMENTAL PREVIEW"))
         self.assertEqual({p.name for p in self.out.iterdir()},
                          {"EXPERIMENTAL-PREVIEW.wav", "preview.json", "LISTENING-NOTES.md"})
@@ -78,15 +78,19 @@ class PreviewTests(unittest.TestCase):
         state = jobs.job_state(directory, jobs.plan_jobs(self.root, self.plan["plan_sha256"])[0], self.plan)
         self.assertEqual((state["needs_review"], state["complete"]), ([1, 2], False))
 
-    def test_confirmed_defects_and_uncertain_differences_are_listed_apart(self):
+    def test_verifier_rejections_and_uncertain_differences_are_listed_apart(self):
         self.narrate()
         rows = preview.build(self.root, self.source, self.plan, self.out)["unresolved"]
         self.assertEqual([(row["segment"], row["status"], row["reasons"]) for row in rows],
-                         [(1, "confirmed-defect", ["words-missing"]), (2, "uncertain", ["word-ending"])])
+                         [(1, "verifier-rejected", ["words-missing"]), (2, "uncertain", ["word-ending"])])
         self.assertEqual((rows[0]["attempt"], rows[0]["attempts_saved"]), (1, 3))
         notes = (self.out / "LISTENING-NOTES.md").read_text(encoding="utf-8")
         defects, uncertain = notes.split("## Uncertain discrepancies (1)")
-        self.assertIn("## Confirmed defects (1)", defects)
+        self.assertIn("## Verifier-rejected passages (1)", defects)
+        self.assertIn("This is not proof of a synthesis defect.", defects)
+        self.assertNotIn("Confirmed defects", notes)
+        self.assertEqual(rows[0]["verification"]["disposition"], "reject")
+        self.assertEqual(rows[1]["verification"]["disposition"], "review")
         self.assertIn("not heard: “heavy”", defects)
         self.assertIn("expected “claimed”, heard “claim”", uncertain)
         self.assertNotIn("heavy", uncertain)
@@ -117,6 +121,61 @@ class PreviewTests(unittest.TestCase):
         with self.assertRaises(SynthesisError):
             preview.build(self.root, self.source, self.plan, self.out.with_name("second"))
 
+    def test_failed_or_interrupted_assembly_never_publishes_a_preview(self):
+        self.narrate()
+        before = self.files()
+        for failure in (OSError("write failed"), KeyboardInterrupt()):
+            with self.subTest(failure=type(failure).__name__):
+                write = preview.atomic_bytes
+
+                def interrupted(path, raw):
+                    self.assertFalse(self.out.exists())
+                    if path.name == "preview.json":
+                        self.assertTrue((path.parent / "LISTENING-NOTES.md").is_file())
+                        self.assertTrue((path.parent / "EXPERIMENTAL-PREVIEW.wav").is_file())
+                        raise failure
+                    write(path, raw)
+
+                with patch.object(preview, "atomic_bytes", side_effect=interrupted):
+                    with self.assertRaises(type(failure)):
+                        preview.build(self.root, self.source, self.plan, self.out)
+                self.assertFalse(self.out.exists())
+                self.assertEqual(list(self.out.parent.glob(".experimental-preview-*")), [])
+                self.assertEqual(self.files(), before)
+        preview.build(self.root, self.source, self.plan, self.out)
+        self.assertTrue((self.out / "preview.json").is_file())
+
+    def test_mastering_failure_leaves_no_published_preview(self):
+        self.narrate()
+        before = self.files()
+
+        def fail(*args, **kwargs):
+            args[6].write_bytes(b"partial")
+            raise OSError("mastering failed")
+
+        with patch.object(preview.audiobook, "master_m4b", side_effect=fail):
+            with self.assertRaisesRegex(OSError, "mastering failed"):
+                preview.build(self.root, self.source, self.plan, self.out, ffmpeg="ffmpeg")
+        self.assertFalse(self.out.exists())
+        self.assertEqual(list(self.out.parent.glob(".experimental-preview-*")), [])
+        self.assertEqual(self.files(), before)
+
+    def test_destination_created_during_assembly_is_not_replaced(self):
+        self.narrate()
+        write = preview.atomic_bytes
+
+        def competing_destination(path, raw):
+            write(path, raw)
+            if path.name == "preview.json":
+                self.out.mkdir()
+                (self.out / "keep").write_text("existing", encoding="utf-8")
+
+        with patch.object(preview, "atomic_bytes", side_effect=competing_destination):
+            with self.assertRaisesRegex(SynthesisError, "Choose a new folder"):
+                preview.build(self.root, self.source, self.plan, self.out)
+        self.assertEqual({p.name for p in self.out.iterdir()}, {"keep"})
+        self.assertEqual(list(self.out.parent.glob(".experimental-preview-*")), [])
+
     def test_the_destination_must_be_new_and_outside_the_workspace(self):
         self.narrate()
         self.out.mkdir()
@@ -137,27 +196,39 @@ class PreviewTests(unittest.TestCase):
 
 
 class FindingTests(unittest.TestCase):
-    def record(self, reasons, attempt=0, outcome="rejected", differences=(), second=True):
-        return ({"outcome": outcome, "attempt": attempt, "verification": {"reasons": reasons, "checks": {"content": {
-            "differences": list(differences), "second": {"differences": []} if second else None}}}}, b"")
+    def record(self, reasons, attempt=0, outcome="rejected", differences=(), second=True, disposition=None):
+        disposition = disposition or ("accept" if outcome == "passed" else "reject")
+        return ({"outcome": outcome, "attempt": attempt, "verification": {"reasons": reasons, "disposition": disposition,
+                 "checks": {"content": {"differences": list(differences),
+                                        "second": {"differences": []} if second else None}}}}, b"")
 
     def row(self, reason, words=1):
         return {"reason": reason, "expected": "lamp", "heard": "", "words": words}
 
-    def test_audio_faults_unknown_reasons_and_long_runs_are_confirmed(self):
+    def test_audio_faults_unknown_reasons_and_long_runs_are_rejection_findings(self):
         for found in (self.record(["silence"]), self.record(["a-new-reason"]),
                       self.record(["words-missing"], differences=[{"expected": "a b c", "heard": "", "words": 3}], second=False)):
-            self.assertEqual({row["kind"] for row in preview.flagged(found[0])}, {preview.CONFIRMED})
+            self.assertEqual({row["kind"] for row in preview.flagged(found[0])}, {preview.REJECTED})
 
-    def test_every_review_reason_is_uncertain_and_every_rejection_is_confirmed(self):
+    def test_review_and_rejection_reason_labels(self):
         from transcriber import narrator_content
         self.assertEqual({preview.reason_kind(r) for r in narrator_content.REVIEWS}, {preview.UNCERTAIN})
-        self.assertEqual({preview.reason_kind(r) for r in narrator_content.REJECTIONS}, {preview.CONFIRMED})
+        self.assertEqual({preview.reason_kind(r) for r in narrator_content.REJECTIONS}, {preview.REJECTED})
+
+    def test_disposition_is_authoritative_and_invalid_records_are_refused(self):
+        rejected = self.record(["word-ending"], disposition="reject")
+        uncertain = self.record(["a-new-reason"], disposition="review")
+        self.assertEqual(preview.attempt_status(rejected[0]), preview.REJECTED)
+        self.assertEqual(preview.attempt_status(uncertain[0]), preview.UNCERTAIN)
+        self.assertIs(preview.best_attempt([rejected, uncertain]), uncertain)
+        with self.assertRaisesRegex(SynthesisError, "invalid verifier disposition"):
+            preview.attempt_status(self.record([], outcome="passed", disposition="reject")[0])
 
     def test_the_least_damaged_attempt_is_used(self):
         worse = self.record(["words-missing"], 0, differences=[self.row("words-missing", 4)])
         better = self.record(["words-missing"], 1, differences=[self.row("words-missing", 1)])
-        unsure = self.record(["word-ending"], 2, differences=[self.row("word-ending"), self.row("word-ending")])
+        unsure = self.record(["word-ending"], 2, differences=[self.row("word-ending"), self.row("word-ending")],
+                             disposition="review")
         passed = self.record([], 3, "passed")
         self.assertIs(preview.best_attempt([worse, better]), better)
         self.assertIs(preview.best_attempt([worse, better, unsure]), unsure)
