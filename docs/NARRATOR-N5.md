@@ -472,6 +472,31 @@ A deliberate vocal instruction would be a separate, sealed concept. It is not im
 
 **Sequence limit.** The official implementation stops at 2,048 positions. The installed MLX wrapper has no such check, and B1 alone takes 864 positions (164 for its text, 699 codec frames and one end frame). With the longest segments of the retained book that leaves 971 frames, about 78 s, which is more than the 60 s cap but less than the 1,500-token limit. The renderer now measures each prompt and lowers the token limit to what is left. Speech that reaches it is marked `token_limited`, which the verifier rejects. The attempt record keeps `prompt_positions` and `max_tokens`. Earlier policies are not limited, so their renders do not change.
 
+**Physical check on BOBBY (16 GB), 2026-12-16.** Two very small books written for the test, plus one forced worst case. This shows that the profile runs and recovers. It does not qualify it for a full book.
+
+| Measure | Result |
+| --- | --- |
+| Peak MLX memory, 53 s passage | 12.3 GB |
+| Peak MLX memory, full 2,048-position sequence (end token suppressed for the test) | 12.3 GB, 82 s of audio, stopped at the limit and rejected |
+| Breeze kept loaded during verification, plus the verifier | 7.6 GB plus 2.5 GB |
+| Swap written | 0.02 GB in the uninterrupted run. 0.6 to 1.3 GB in the first render after a pause in other sessions |
+| Time per second of audio | 2.1 s rendering and 0.4 s verifying |
+| Killed while rendering, while verifying and after a saved attempt, then stopped on request | all resumed. Accepted passages, reviews and every audio file are identical to the uninterrupted run. No saved attempt was rendered again |
+| Regeneration of the one passage in review | BF16 only, at most 3 attempts per round, no seed repeated, earlier attempts kept |
+
+A regeneration round continues the attempt numbers. If the first round ended in review after one attempt, its two unused attempts come first in the next round.
+
+**Brackets under BF16.** 36 sentences written for the test, 3 takes each way, read twice by the production verifier. A bracket counts if both readings show it lost or wrong.
+
+| Bracket | As printed | Between commas |
+| --- | --- | --- |
+| Vocal words, `(sighing)` | 18 of 18 | 0 of 18 |
+| Short asides, `(covenant)` | 9 of 36 | 1 of 36 |
+| Scripture references, `(2:282)`, `(Luke 8:15)` | 25 of 27 | 6 of 27 |
+| Dates, `(died 735)` | 6 of 27 | 5 of 27 |
+
+`spoken-v3` covers the first two rows. References are still spoken as printed, so many of them are likely to fail all three attempts and go to review. A rule for them is proposed and needs an owner decision. Dates gain nothing from commas.
+
 ## Word-by-word verification (`risk-v3`, experimental)
 
 Policies `mlx-b8d4-spoken-v1-r2`, `mlx-b8d4-spoken-notes-v1-r2`, `mlx-b8d4-spoken-v2-r2` and `mlx-b8d4-spoken-notes-v2-r2` change only the verification of their r1 counterparts. The code is in `transcriber/narrator_content.py`.
