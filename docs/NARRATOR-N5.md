@@ -454,6 +454,24 @@ Breeze documents `(laugh)`, `(cough)`, `(clears throat)` and `(sigh)` as vocal c
 
 A deliberate vocal instruction would be a separate, sealed concept. It is not implemented, and no source text is ever read as one.
 
+## BF16 quality profile (experimental, opt-in)
+
+`mlx-bf16-spoken-v3-r1`, and `mlx-bf16-spoken-notes-v3-r1` for note-aware plans, put sound quality before speed. They run only when selected by name. The production route and every earlier policy stay as they are.
+
+| Setting | Value |
+| --- | --- |
+| Precision | BF16 for every attempt and every regeneration round. There is no quantized fallback |
+| Voice and sampling | B1 and the official Breeze values for prose and structured text: temperature 0.9, top-k 50, top-p 1.0, repetition penalty 1.1, guidance 1.0 |
+| Presentation | `spoken-v3` or `spoken-notes-v3` |
+| Layout and decode | `sentence-cap-v2` with the 60 s cap, `bounded-chunked-v1`, 1 GB buffer cache, no compilation |
+| Sequence | at most 2,048 positions for prompt and output together |
+| Retries | 3 attempts with seeds 7, 1007 and 2007, then review. Serial only |
+| Verification | `risk-v3` |
+
+**Verification is not qualified.** `risk-v3` met 5 of 8 criteria in Phase 5D.3 and made the same decisions on correct passages as `risk-v4`, which also failed, in Phase 5D.6. The owner allows it for this trial only. It misses many repetitions, and it sends correct passages to review. A finished job is therefore an experimental result, not a qualified audiobook.
+
+**Sequence limit.** The official implementation stops at 2,048 positions. The installed MLX wrapper has no such check, and B1 alone takes 864 positions (164 for its text, 699 codec frames and one end frame). With the longest segments of the retained book that leaves 971 frames, about 78 s, which is more than the 60 s cap but less than the 1,500-token limit. The renderer now measures each prompt and lowers the token limit to what is left. Speech that reaches it is marked `token_limited`, which the verifier rejects. The attempt record keeps `prompt_positions` and `max_tokens`. Earlier policies are not limited, so their renders do not change.
+
 ## Word-by-word verification (`risk-v3`, experimental)
 
 Policies `mlx-b8d4-spoken-v1-r2`, `mlx-b8d4-spoken-notes-v1-r2`, `mlx-b8d4-spoken-v2-r2` and `mlx-b8d4-spoken-notes-v2-r2` change only the verification of their r1 counterparts. The code is in `transcriber/narrator_content.py`.

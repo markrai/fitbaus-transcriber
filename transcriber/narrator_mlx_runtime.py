@@ -112,6 +112,7 @@ class PolicyRenderer:
         self.release_s = 0.0
         self.last_release = None
         self.verification_active = False
+        self.reference_positions = None
 
     def release(self):
         import mlx.core as mx
@@ -170,6 +171,18 @@ class PolicyRenderer:
         self.loads += 1
         return base.model
 
+    def prompt_positions(self, model, text):
+        """Sequence positions the installed wrapper's prompt takes: the reference text, its codec frames and one end
+        frame, and the text to speak. Only shapes are read, so nothing is encoded twice."""
+        speaker = "[" + FIXED_OPTIONS["voice"] + "]"
+        try:
+            if self.reference_positions is None:
+                codes = model._encode_reference(str(self.reference_audio))
+                self.reference_positions = model._text_ids(speaker + self.reference_text).size + codes.shape[1] + 1
+            return self.reference_positions + model._text_ids(speaker + text).size
+        except (AttributeError, IndexError):
+            raise SynthesisError("Installed Breeze wrapper cannot report its prompt length.") from None
+
     def attempt(self, text, route):
         import mlx.core as mx
 
@@ -177,6 +190,13 @@ class PolicyRenderer:
             raise SynthesisError("Invalid narration piece")
         model = self.load(route["precision"])
         options = {**FIXED_OPTIONS, **route["generation"], "seed": route["seed"]}
+        limit = self.policy["runtime"].get("max_positions")
+        if limit is not None:
+            prompt = self.prompt_positions(model, text)
+            # As in the official implementation, the sequence ends one position before its limit.
+            options["max_tokens"] = min(options["max_tokens"], limit - 1 - prompt)
+            if options["max_tokens"] < 1:
+                raise SynthesisError("Narration piece leaves no room for speech in the model's sequence")
         swap_before = swap_counters()
         mx.synchronize()
         mx.reset_peak_memory()
@@ -201,5 +221,7 @@ class PolicyRenderer:
                   "cache_mlx_bytes": mx.get_cache_memory(),
                   "swapout_delta_bytes": (swap_after["swapouts_bytes"] - swap_before["swapouts_bytes"]
                                           if swap_before and swap_after else None)}
+        if limit is not None:
+            render.update(prompt_positions=prompt, max_tokens=options["max_tokens"])
         mx.clear_cache()
         return raw, render
