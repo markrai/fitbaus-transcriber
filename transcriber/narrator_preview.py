@@ -17,7 +17,7 @@ import traceback
 from . import narrator_content, narrator_jobs as jobs, narrator_review
 from .narrator_qualification import QualificationError, canonical, read_json, sha
 from .narrator_segmentation import join_wavs
-from .narrator_synthesis import MAX_JSON_BYTES, SAMPLE_RATE, SynthesisError, atomic_bytes, checked_source, job_lock, seal
+from .narrator_synthesis import MAX_AUDIO_BYTES, MAX_JSON_BYTES, SAMPLE_RATE, SynthesisError, atomic_bytes, checked_source, job_lock, seal
 from .workbench import audiobook
 
 
@@ -194,8 +194,12 @@ def build(root, source, plan, out, ffmpeg=None, epub=None):
         stage.mkdir()
         parts = stage / "parts"
         parts.mkdir()
+        staged_bytes = 0
         for kind, first, second in collect(root, plan):
             if kind == "audio":
+                staged_bytes += len(second) + int(audiobook.CHAPTER_PAUSE_S * SAMPLE_RATE * 2)
+                if len(second) > MAX_AUDIO_BYTES or staged_bytes >= audiobook.MAX_FFMPEG_BYTES:
+                    raise SynthesisError("Experimental preview exceeds the audio size limit")
                 (parts / ("%06d.wav" % first)).write_bytes(second)
             else:
                 job, rows = first, second
@@ -206,7 +210,8 @@ def build(root, source, plan, out, ffmpeg=None, epub=None):
         if ffmpeg is not None:
             meta, book = parts / "chapters.ffmeta", stage / (NAME + ".m4b")
             meta.write_bytes(audiobook.ffmetadata(title, source.get("author") or "", chapters))
-            mastering = audiobook.master_m4b(ffmpeg, program, meta, None, title, source.get("author") or "", book)
+            mastering = audiobook.master_m4b(ffmpeg, program, meta, None, title, source.get("author") or "", book,
+                                             seconds=seconds)
             program.unlink()
             program = book
         with program.open("r+b") as stream:
@@ -219,7 +224,10 @@ def build(root, source, plan, out, ffmpeg=None, epub=None):
                       "experimental": True, "accepted": False, "synthesis_qualified": False,
                       "verifier_qualified": False}, "preview_id")
         atomic_bytes(stage / "LISTENING-NOTES.md", notes(value).encode("utf-8"))
-        atomic_bytes(stage / "preview.json", canonical(value))
+        encoded = canonical(value)
+        if len(encoded) > MAX_JSON_BYTES:
+            raise SynthesisError("Experimental preview evidence exceeds the manifest size limit")
+        atomic_bytes(stage / "preview.json", encoded)
         for path in parts.iterdir():
             path.unlink()
         parts.rmdir()

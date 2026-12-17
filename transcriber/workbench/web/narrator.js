@@ -350,6 +350,8 @@ function stoppedProject() {
 
 function controls() {
     const busy = working || uploading || delivering || cleanupBusy || cleanupPending || Boolean(cleanupReview);
+    $("book-experimental-create").disabled = busy || !activeBook?.experimental_preview_available ||
+        activeBook.experimental_preview?.state === "building";
     const storageBusy = working || uploading || delivering || indexChecking || cleanupBusy;
     $("cleanup-confirm").disabled = storageBusy || cleanupPending || !cleanupReview ||
         (cleanupReview.kind === "release" && indexAuthState !== "connected");
@@ -574,7 +576,52 @@ const reviewReasons = {
 let reviewSignature = "";
 let reviewOpen = null;
 
+function showExperimentalPreview(book) {
+    const preview = book?.experimental_preview;
+    const ready = preview?.state === "ready" && Boolean(book?.job_id && preview.preview_id);
+    const visible = book?.state === "needs_review" && (book.experimental_preview_available || ready || preview?.state === "building");
+    $("book-experimental-preview").hidden = !visible;
+    $("book-experimental-create").hidden = ready || !book?.experimental_preview_available;
+    $("book-experimental-create").disabled = working || uploading || delivering || cleanupBusy || cleanupPending ||
+        Boolean(cleanupReview) || preview?.state === "building";
+    $("book-experimental-status").textContent = preview?.state === "building" ? "Assembling local preview…" :
+        preview?.state === "failed" ? preview.error : ready ?
+        "Saved experimental snapshot · " + preview.needs_review + " passages awaited review when assembled. " +
+        "This snapshot does not change if you review or regenerate passages later." : "";
+    $("book-experimental-files").hidden = !visible || !ready;
+    const player = $("book-experimental-audio");
+    const base = ready && visible ? "/api/narrator/experimental-preview/" + book.job_id + "/" + preview.preview_id : "";
+    if (base) {
+        if (player.getAttribute("src") !== base + "/audio") player.src = base + "/audio";
+        $("book-experimental-download").href = base + "/audio";
+        $("book-experimental-notes").href = base + "/notes";
+    } else if (player.hasAttribute("src")) {
+        player.pause();
+        player.removeAttribute("src");
+        player.load();
+        $("book-experimental-download").removeAttribute("href");
+        $("book-experimental-notes").removeAttribute("href");
+    }
+}
+
+$("book-experimental-create").addEventListener("click", async () => {
+    if (!activeBook?.experimental_preview_available || working) return;
+    $("book-experimental-create").disabled = true;
+    try {
+        await api("experimental-preview", {method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({job_id: activeBook.job_id})});
+        working = true;
+        error("");
+        await refresh();
+    } catch (failure) {
+        error(failure.message);
+    } finally {
+        controls();
+    }
+});
+
 function showReview(book) {
+    showExperimentalPreview(book);
     const reviewing = book.state === "needs_review";
     const passages = reviewing && Array.isArray(book.review) ? book.review : [];
     const resolved = reviewing ? (book.regenerating || []).length + (book.reviewed || []).length : 0;
@@ -815,6 +862,7 @@ function showBookProgress(book) {
 function showBook(book) {
     if (!book) {
         activeBook = null;
+        showExperimentalPreview(null);
         bookAudioKey = "";
         $("book-audio").pause();
         $("book-audio").removeAttribute("src");

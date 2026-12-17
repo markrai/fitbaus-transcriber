@@ -30,7 +30,7 @@ from .audiobook_index import check_delivery_index
 from . import audiobook_api_delivery as api_delivery
 from . import audiobook_cleanup as cleanup
 from . import audiobook_lifecycle as lifecycle
-from . import narrator_routes
+from . import narrator_routes, narrator_experimental
 from transcriber import narrator_jobs, narrator_review
 from transcriber.audiobookshelf import SourceError
 from transcriber import gpu_ownership
@@ -879,7 +879,9 @@ class NarratorWorkbench:
                   "policy": book.get("policy"), "needs_review_segments": len(book.get("flagged", ())),
                   "review": book.get("review_passages"),
                   "regenerating": sorted(book.get("regenerating", ())),
-                  "reviewed": sorted(book.get("reviewed", ()))}
+                  "reviewed": sorted(book.get("reviewed", ())),
+                  "experimental_preview_available": self.experimental_preview_available(book),
+                  "experimental_preview": book.get("experimental_preview")}
         return output
 
     def status(self):
@@ -910,6 +912,8 @@ class NarratorWorkbench:
                          "needs_review": "Audiobook needs passage review"}[audiobook["state"]]
                 if audiobook["delivery"] == "transferring":
                     state = "Delivering audiobook"
+                if (audiobook.get("experimental_preview") or {}).get("state") == "building":
+                    state = "Assembling experimental listening preview"
                 error = audiobook["error"]
             return {"source": source_summary(self.source, self.titles, self.cover is not None), "running": self.running,
                     "state": state, "error": error,
@@ -1161,6 +1165,84 @@ class NarratorWorkbench:
             book["generated"] = generated_before + generated
             book["audio_frames"] = event["audio_frames"]
         return completed if baseline is None else baseline
+
+    @staticmethod
+    def experimental_preview_available(book):
+        return bool(book and book["state"] == "needs_review" and book.get("job_id")
+                    and narrator_experimental.supports(book.get("policy"))
+                    and book.get("flagged") and not book.get("regenerating")
+                    and book["completed"] + len(book["flagged"]) == book["plan"]["segment_count"])
+
+    def start_experimental_preview(self, request):
+        if (not isinstance(request, dict) or set(request) != {"job_id"}
+                or not is_digest(request["job_id"])):
+            raise NarratorUIError("Invalid experimental preview identity.", 400)
+        if not self.delivery_lock.acquire(blocking=False):
+            raise NarratorUIError("Wait for the current audiobook operation.", 409)
+        started = False
+        try:
+            with self.lock:
+                book = self.book
+                if (self.running or not self.experimental_preview_available(book)
+                        or book["job_id"] != request["job_id"]):
+                    raise NarratorUIError("Experimental preview requires a fully narrated job awaiting review.", 409)
+                self.require_clean_storage(book["config"])
+                self.running = True
+                book["experimental_preview"] = {"state": "building"}
+                worker = threading.Thread(target=self.run_experimental_preview, args=(book,), daemon=False)
+                try:
+                    worker.start()
+                    started = True
+                except RuntimeError:
+                    self.running = False
+                    book["experimental_preview"] = {"state": "failed", "error": "Cannot start preview assembly."}
+                    raise NarratorUIError("Cannot start preview assembly.", 500) from None
+        finally:
+            if not started:
+                self.delivery_lock.release()
+
+    def run_experimental_preview(self, book):
+        result = {"state": "failed", "error": "Preview assembly interrupted."}
+        try:
+            directory, job = narrator_routes.opened_job(Path(book["config"]["work_dir"]), book["plan"],
+                                                        book["job_id"], book["adapter_sha256"])
+            state = narrator_jobs.job_state(directory, job, book["plan"])
+            if state["pending"] or not state["needs_review"]:
+                raise SynthesisError("Experimental preview needs a completed narration awaiting review")
+            result = narrator_experimental.prepare(book, require_ffmpeg())
+        except (OSError, SynthesisError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
+            result = {"state": "failed", "error": "Preview could not be assembled or verified. Check local disk space, "
+                      "FFmpeg and the saved narration. Existing checkpoints were retained."}
+        finally:
+            with self.lock:
+                if self.book is book:
+                    book["experimental_preview"] = result
+                    self.running = False
+            self.delivery_lock.release()
+
+    def experimental_preview_target(self, job_id, preview_id):
+        with self.lock:
+            book = self.book
+            if (not is_digest(job_id) or not is_digest(preview_id) or not book or book.get("job_id") != job_id
+                    or not book.get("experimental_preview")
+                    or book["experimental_preview"].get("state") != "ready"
+                    or book["experimental_preview"].get("preview_id") != preview_id):
+                raise NarratorUIError("Experimental preview is unavailable.", 404)
+            return book["config"], book["plan"]["plan_sha256"]
+
+    def open_experimental_preview(self, job_id, preview_id):
+        config, plan = self.experimental_preview_target(job_id, preview_id)
+        try:
+            return narrator_experimental.open_audio(config, job_id, plan, preview_id)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            raise NarratorUIError("Experimental preview audio failed integrity verification.", 404) from None
+
+    def experimental_preview_notes(self, job_id, preview_id):
+        config, plan = self.experimental_preview_target(job_id, preview_id)
+        try:
+            return narrator_experimental.listening_notes(config, job_id, plan, preview_id)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            raise NarratorUIError("Experimental preview notes failed integrity verification.", 404) from None
 
     def review_target(self, job_id, index):
         book = self.book
