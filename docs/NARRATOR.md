@@ -445,3 +445,13 @@ Before production promotion, qualify complete audiobook generation, precision-sp
 ### N5: versioned generation policies
 
 N5 integrates the qualified B8D4 configuration behind explicit, versioned generation policies and v2 transactional checkpoints. Existing v1 jobs, the BF16 adapter, the Q8 checkpoint branch and TITAN's CUDA path are unchanged. See [NARRATOR-N5.md](NARRATOR-N5.md).
+
+### Experimental full-book listening preview
+
+When a completed `risk-v3` narration has passages awaiting review, the Workbench review panel offers **Prepare listening preview**. It assembles retained audio into an experimental chaptered M4B and provides an inline player and downloads for the M4B and listening notes. No passage is accepted by this action. Normal mastering and Audiobookshelf delivery remain blocked until the existing review requirements are satisfied.
+
+The preview is a local snapshot, not a qualified audiobook. It is stored under `fitbaus-narrator-experimental-previews/<job_id>` beside the private narration workspace, outside the normal library and delivery directories. Keep the private workspace parent outside all Audiobookshelf watched folders. The Workbench refuses overlap with a configured filesystem delivery destination.
+
+Only a fully narrated job with no pending regeneration is eligible. The action uses the existing local-only HTTP boundaries, exact job and plan identity, exclusive Workbench operation and job lock, free-space admission and bounded staging. Downloads verify the sealed preview manifest and output integrity. One completed snapshot is retained per job; it can be reopened by restoring the project and returning to passage review. Later acceptance or regeneration does not change that snapshot. An operator can remove the external snapshot directory while the Workbench is idle to request a new one. The regular library and cleanup workflow do not manage these external snapshots.
+
+This is not production promotion, automatic review acceptance, or an alternative Audiobookshelf delivery mechanism.
