@@ -120,7 +120,7 @@ def report_progress(progress, stage, completed=None, total=None, attempt=1):
         progress({"stage": stage, "completed": completed, "total": total, "attempt": attempt})
 
 
-def assemble_checkpoint_program(segments, load, destination, titles, *, progress=None):
+def assemble_checkpoint_program(segments, load, destination, titles, *, progress=None, capture=None):
     peak, total_frames = 0, 0
     report_progress(progress, "verify_checkpoints", 0, len(segments))
     for position, segment in enumerate(segments, 1):
@@ -155,7 +155,10 @@ def assemble_checkpoint_program(segments, load, destination, titles, *, progress
                     chapters.append({"title": titles.get(index, "Section %d" % (index + 1)),
                                      "start_s": round(cursor / SAMPLE_RATE, 3)})
                     prior = index
-                frames = read_wav(load(segment["index"]))
+                raw = load(segment["index"])
+                frames = read_wav(raw)
+                if capture is not None:
+                    capture(segment, cursor, len(frames), hashlib.sha256(raw).hexdigest())
                 if gain != 1.0:
                     frames = [round(sample * gain) for sample in frames]
                 audio.writeframesraw(struct.pack("<%dh" % len(frames), *frames))
