@@ -280,6 +280,11 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(check["state"], "indexed")
             self.assertEqual(app.deliver_api(library, request, target)["state"], "indexed")
             self.assertEqual(state["uploads"], 1)
+            state["files"]["source.epub"] = b"x" * len(raw)
+            self.assertEqual(app.check_index(library, {"job_id": self.job, "book_id": self.record["book_id"]})["state"],
+                             "conflict")
+            self.assertEqual(state["uploads"], 1)
+            state["files"]["source.epub"] = raw
             state["files"]["book.m4b"] = b"x" * len(self.raw)
             self.assertEqual(app.check_index(library, {"job_id": self.job, "book_id": self.record["book_id"]})["state"],
                              "conflict")
