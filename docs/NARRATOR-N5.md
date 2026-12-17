@@ -472,6 +472,34 @@ A deliberate vocal instruction would be a separate, sealed concept. It is not im
 
 **Sequence limit.** The official implementation stops at 2,048 positions. The installed MLX wrapper has no such check, and B1 alone takes 864 positions (164 for its text, 699 codec frames and one end frame). With the longest segments of the retained book that leaves 971 frames, about 78 s, which is more than the 60 s cap but less than the 1,500-token limit. The renderer now measures each prompt and lowers the token limit to what is left. Speech that reaches it is marked `token_limited`, which the verifier rejects. The attempt record keeps `prompt_positions` and `max_tokens`. Earlier policies are not limited, so their renders do not change.
 
+## Experimental listening preview (`transcriber/narrator_preview.py`, proposed)
+
+A verified job can finish with dozens of passages awaiting review, and the normal route then refuses to assemble a book. That rule stays. The preview makes a separate file for listening, so nobody has to judge passages first.
+
+```bash
+python -m transcriber.narrator_preview --work-dir WORK --source source.json --plan plan.json --out NEW_FOLDER \
+    --original-epub book.epub --ffmpeg /opt/homebrew/bin/ffmpeg
+```
+
+It needs a job in which every passage has been narrated, under a `risk-v3` policy. It writes three files to a new folder:
+
+| File | Content |
+| --- | --- |
+| `EXPERIMENTAL-PREVIEW.m4b`, or `.wav` without `--ffmpeg` | the whole book, titled "EXPERIMENTAL PREVIEW (not qualified)". Accepted passages use their checkpoint. Each other passage uses its least damaged saved attempt |
+| `LISTENING-NOTES.md` | every unresolved piece with its time, in two lists |
+| `preview.json` | the same with all findings, transcripts and hashes of the attempts and the audio |
+
+| List | Meaning |
+| --- | --- |
+| Confirmed defects | both readings show the fault, three or more words in a row are missing or added, or the audio failed a check (silence, length, token limit) |
+| Uncertain discrepancies | the readings disagree, or the difference is a name, a word ending or a printed note number. Many are recogniser errors |
+
+**It cannot pass for an accepted book.**
+- It only reads the job, under the job's lock. It writes no checkpoint, review decision or marker, so the passages still await review afterwards and can still be regenerated or accepted one by one.
+- Its folder must be new and outside the narration workspace, and its record has its own schema, marked `experimental` and not accepted. The library and delivery code do not recognise it.
+- Nothing in the Workbench calls it. Mastering and delivery still refuse a book with open passages.
+- A reason it does not know is listed as a confirmed defect.
+
 ## Word-by-word verification (`risk-v3`, experimental)
 
 Policies `mlx-b8d4-spoken-v1-r2`, `mlx-b8d4-spoken-notes-v1-r2`, `mlx-b8d4-spoken-v2-r2` and `mlx-b8d4-spoken-notes-v2-r2` change only the verification of their r1 counterparts. The code is in `transcriber/narrator_content.py`.
