@@ -70,6 +70,27 @@ Phase IDs C.0–C.4 are the active migration sequence. The previous optional dis
 | C.3 | Reuse the existing scheduler and static model profiles; optional authenticated direct native publication, guarded retries and checkpoint progress. Preserve SSH operator workflow, exact source/profile and candidate validation. Browser-triggered heavy parsing and CPU visual delivery remain open integration items; do not expose them without resource admission and source/profile-safe retrieval. Decide their release scope explicitly before C.4. |
 | C.4 | Qualify existing data/checkpoint migration, upgrade and rollback, API/Trainer compatibility, Workbench parity and Linux/Windows workflows as applicable. Archive Heavy only after a supported migration path exists; preserve Git history, licenses and links. |
 
+## Narrator milestone (N): quality first
+
+Owner decision, 2026-12-16: naturalness, fidelity and reliability come before generation speed. Long runs on BOBBY are acceptable. The production route (`narrator_mlx.py`: BF16, unverified, `sentence-chunks-v1`) stays the default until an owner promotion.
+
+| Work | Status | Scope / gate |
+| --- | --- | --- |
+| N.1 Verified policy pipeline | Merged, experimental, opt-in | Planner v2, note-aware planning, spoken presentation, word-by-word verification with bounded retries, durable checkpoints, review and recovery. See [NARRATOR-N5](NARRATOR-N5.md). No policy has passed every fidelity criterion. |
+| N.2 `risk-v4` verification | Open PR #220, not merged | On hold. In independent qualification it met 4 of 9 criteria; repetitions and false flags are the main failures. |
+| N.3 BF16 quality profile | **Proposed, awaiting owner review** | BF16 without quantized fallback, official Breeze sampling, and the N.1 pipeline. Needs its own qualification for memory, review load and time. Not implemented. |
+| N.4 Literary parentheses | Proposed with N.3 | Breeze uses `(sigh)` as a vocal command. A versioned rule, `spoken-v3`, would speak short lower-case parentheses as words and leave the source unchanged. Deliberate vocal instructions are a separate matter and are refused. Not implemented. |
+| N.5 B8D4 profile | Experimental performance alternative | Kept registered and tested. No further quantization or speed work. |
+| N.6 Prosody | **Deferred until after the first production release** | See the backlog below. |
+
+Prosody backlog (N.6):
+
+- Mastering joins passages within a chapter with no added silence. Only chapters are separated, by 1.0 s. The effect on rushed joins has not been measured. A change here would not need new synthesis.
+- The original BF16 Muhammad audiobook sometimes has too little pause between sentences (owner observation).
+- Reference length and voice direction. Both would change the voice or delivery and need separate qualification.
+
+Stopped by owner decision: further quantization and speed experiments, repetition-detector research, `risk-v5`, additional recognisers, alternative TTS models and listening questionnaires.
+
 ## Operational decisions retained
 
 - Compatible prepared Large-v3, Small, Base and Tiny are ranked in that order for exact source/item/revision/configured profile and window bounds. Missing coverage retains fallback. Stale job IDs return conflict, never replacement bytes under old identity.
