@@ -479,7 +479,7 @@ A deliberate vocal instruction would be a separate, sealed concept. It is not im
 | Peak MLX memory, 53 s passage | 12.3 GB |
 | Peak MLX memory, full 2,048-position sequence (end token suppressed for the test) | 12.3 GB, 82 s of audio, stopped at the limit and rejected |
 | Breeze kept loaded during verification, plus the verifier | 7.6 GB plus 2.5 GB |
-| Swap written | 0.02 GB in the uninterrupted run. 0.6 to 1.3 GB in the first render after a pause in other sessions |
+| Swap written | 0.02 GB in the uninterrupted run. 0.6 to 1.3 GB in the first render of the two other sessions |
 | Time per second of audio | 2.1 s rendering and 0.4 s verifying |
 | Killed while rendering, while verifying and after a saved attempt, then stopped on request | all resumed. Accepted passages, reviews and every audio file are identical to the uninterrupted run. No saved attempt was rendered again |
 | Regeneration of the one passage in review | BF16 only, at most 3 attempts per round, no seed repeated, earlier attempts kept |
