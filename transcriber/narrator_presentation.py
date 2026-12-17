@@ -13,9 +13,12 @@ SPOKEN_PRESENTATION_V2 = "spoken-v2"
 NOTES_PRESENTATION_V2 = "spoken-notes-v2"
 SPOKEN_PRESENTATION_V3 = "spoken-v3"
 NOTES_PRESENTATION_V3 = "spoken-notes-v3"
-NOTES_PRESENTATIONS = (NOTES_PRESENTATION, NOTES_PRESENTATION_V2, NOTES_PRESENTATION_V3)
+SPOKEN_PRESENTATION_V4 = "spoken-v4"
+NOTES_PRESENTATION_V4 = "spoken-notes-v4"
+NOTES_PRESENTATIONS = (NOTES_PRESENTATION, NOTES_PRESENTATION_V2, NOTES_PRESENTATION_V3, NOTES_PRESENTATION_V4)
 VERSIONS = {SPOKEN_PRESENTATION: 1, NOTES_PRESENTATION: 1, SPOKEN_PRESENTATION_V2: 2, NOTES_PRESENTATION_V2: 2,
-            SPOKEN_PRESENTATION_V3: 3, NOTES_PRESENTATION_V3: 3}
+            SPOKEN_PRESENTATION_V3: 3, NOTES_PRESENTATION_V3: 3,
+            SPOKEN_PRESENTATION_V4: 4, NOTES_PRESENTATION_V4: 4}
 SPOKEN_PRESENTATIONS = tuple(VERSIONS)
 PRESENTATIONS = (PRESENTATION, *SPOKEN_PRESENTATIONS)
 CLASSIFICATION = "structured-blocks-v1"
@@ -193,7 +196,11 @@ def is_short_aside(content):
                and all(c.isalpha() or c in WORD_MARKS or unicodedata.combining(c) for c in word) for word in words)
 
 
-def literary_parentheses(text):
+REFERENCE_ASIDE = re.compile(r"(?:[A-Z][^\W\d_]*(?:[ \t]+[^\W\d_]+){0,2}[ \t]+)?"
+                             r"[1-9][0-9]{0,2}:[1-9][0-9]{0,2}(?:[ \t]*[-–—][ \t]*[1-9][0-9]{0,2})?")
+
+
+def literary_parentheses(text, *, references=False):
     """The spoken-v3 edits: only brackets and the spaces beside them change, never a letter, digit or note marker."""
     rows = []
     for match in SHORT_ASIDE.finditer(text):
@@ -201,7 +208,9 @@ def literary_parentheses(text):
         content = raw.replace(MASK, "").strip()
         event = VOCAL_EVENT.fullmatch(content) is not None
         head, tail = text[:match.start()].rstrip(MASK), text[match.end():].lstrip(MASK)
-        if not event and (not is_short_aside(content) or head[-1:].isalnum() or tail[:1].isalnum()):
+        reference = (references and MASK not in raw and REFERENCE_ASIDE.fullmatch(content) is not None
+                     and head.rstrip()[-1:] != "(" and tail.lstrip()[:1] != ")")
+        if not event and (not (is_short_aside(content) or reference) or head[-1:].isalnum() or tail[:1].isalnum()):
             continue
         # A quotation mark that touches the bracket opens a quotation; after a space it closes the one before.
         line = head.rstrip(" \t\u00a0")
@@ -228,8 +237,9 @@ def literary_parentheses(text):
             closing = ","
         if tail[:1].isalnum():
             closing = (closing or ",") + " "
-        rows += [(start, match.end(), start, match.end("before"), opening, "literary-parenthesis"),
-                 (start, match.end(), stop if stopped else match.start("after"), match.end(), closing, "literary-parenthesis")]
+        rule = "parenthesized-reference" if reference else "literary-parenthesis"
+        rows += [(start, match.end(), start, match.end("before"), opening, rule),
+                 (start, match.end(), stop if stopped else match.start("after"), match.end(), closing, rule)]
     return rows
 
 
@@ -241,7 +251,8 @@ def refuse_vocal_command(spoken):
 
 def spoken_rules(text, version, section_start=False):
     rows = spoken_rules_v2(text, section_start)
-    return rows if version == 2 else sorted(rows + literary_parentheses(text), key=lambda row: row[2:4])
+    return rows if version == 2 else sorted(rows + literary_parentheses(text, references=version >= 4),
+                                            key=lambda row: row[2:4])
 
 
 def protected_spans(text, presentation=SPOKEN_PRESENTATION, notes=None, section_start=False):
