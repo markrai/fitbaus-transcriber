@@ -141,6 +141,24 @@ def content_checked(policy):
 for _key in ("spoken-v1", "spoken-notes-v1", "spoken-v2", "spoken-notes-v2"):
     REGISTRY[f"mlx-b8d4-{_key}-r2"] = content_checked(REGISTRY[f"mlx-b8d4-{_key}-r1"])
 
+BREEZE_POSITIONS = 2048
+
+
+def quality_first(presentation):
+    """BF16 for every attempt, the official sampling for both content classes, and the official limit on prompt plus
+    output. risk-v3 is allowed for this trial only: it did not qualify in Phases 5D.3 and 5D.6. Experimental."""
+    policy = candidate("mlx-bf16-" + presentation, "bf16", copy.deepcopy(REVIEW_ONLY))
+    verified = REGISTRY["mlx-b8d4-spoken-v2-r2"]
+    policy.update(presentation={"name": presentation}, segmentation=copy.deepcopy(verified["segmentation"]),
+                  verification=copy.deepcopy(verified["verification"]),
+                  generation={key: generation(0.9) for key in CONTENT_CLASSES})
+    policy["runtime"]["max_positions"] = BREEZE_POSITIONS
+    return policy
+
+
+for _key in ("spoken-v3", "spoken-notes-v3"):
+    REGISTRY[f"mlx-bf16-{_key}-r1"] = quality_first(_key)
+
 
 def exact(value, keys, label):
     if not isinstance(value, dict) or set(value) != set(keys):
@@ -213,7 +231,11 @@ def checked_policy(policy):
     decode = component(policy, "decode", ("chunk_frames", "left_context_frames"))
     positive_int(decode["chunk_frames"], "decode chunk", 4096)
     positive_int(decode["left_context_frames"], "decode context", decode["chunk_frames"] - 1)
-    runtime = exact(policy["runtime"], {"mlx_cache_limit_bytes", "compile"}, "runtime")
+    limited = isinstance(policy["runtime"], dict) and "max_positions" in policy["runtime"]
+    runtime = exact(policy["runtime"], {"mlx_cache_limit_bytes", "compile", *(("max_positions",) if limited else ())},
+                    "runtime")
+    if limited:
+        positive_int(runtime["max_positions"], "sequence limit", BREEZE_POSITIONS)
     if runtime["compile"] is not False:
         raise SynthesisError("Compiled generation is not qualified")
     positive_int(runtime["mlx_cache_limit_bytes"], "cache limit", 8 << 30)
