@@ -19,7 +19,16 @@
 </ol>
 <div class="narrator-metrics"><div><small>Session elapsed</small><strong id="elapsed">—</strong></div><div><small>Narration ETA</small><strong id="remaining">—</strong></div><div><small>Chapters complete</small><strong id="completed">—</strong></div><div><small>Audio retained</small><strong id="audio-created">—</strong></div></div>
 <div id="book-chapters" class="narrator-chapter-progress"></div>
-<div id="book-review" hidden><p id="book-review-summary" role="status"></p><div id="book-review-passages" class="narrator-chapter-progress"></div>
+<div id="book-review" hidden><p id="book-review-summary" role="status"></p>
+<div id="book-experimental-preview" hidden>
+<h3>Experimental listening preview</h3>
+<p class="muted">Listen without accepting unresolved passages. This local snapshot is not qualified and will not be delivered to Audiobookshelf.</p>
+<button id="book-experimental-create" type="button" class="secondary">Prepare listening preview</button>
+<p id="book-experimental-status" role="status"></p>
+<div id="book-experimental-files" hidden><audio id="book-experimental-audio" controls preload="none"></audio>
+<div class="actions"><a id="book-experimental-download" class="review-link" download="EXPERIMENTAL-PREVIEW.m4b">Download preview M4B</a>
+<a id="book-experimental-notes" class="review-link" download="LISTENING-NOTES.md">Download listening notes</a></div></div>
+</div><div id="book-review-passages" class="narrator-chapter-progress"></div>
 <div id="book-review-detail" hidden><h3 id="book-review-title"></h3><p id="book-review-reasons" class="muted"></p><div id="book-review-pieces"></div>
 <label for="book-review-note">What did you check? (required to accept)</label><textarea id="book-review-note" rows="2" maxlength="1024"></textarea>
 <div class="actions"><button id="book-review-accept" type="button">Accept selected attempts</button><button id="book-review-regenerate" type="button" class="secondary">Regenerate</button><button id="book-review-close" type="button" class="secondary">Close</button></div></div>
