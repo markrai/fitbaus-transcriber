@@ -571,6 +571,16 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path.startswith("/api/narrator/cover/"):
                 raw, media = narrator.cover_image(self.path.removeprefix("/api/narrator/cover/"))
                 self.send(200, media, raw)
+            elif self.path.startswith("/api/narrator/experimental-preview/"):
+                job, preview_id, kind = self.path.removeprefix("/api/narrator/experimental-preview/").split("/")
+                if kind == "audio":
+                    stream, size = narrator.open_experimental_preview(job, preview_id)
+                    with stream:
+                        self.send_audiobook_stream(stream, size)
+                elif kind == "notes":
+                    self.send(200, "text/plain; charset=utf-8", narrator.experimental_preview_notes(job, preview_id))
+                else:
+                    self.json({"error": "Unknown experimental preview resource"}, 404)
             elif self.path.startswith("/api/narrator/audiobook/"):
                 job = self.path.removeprefix("/api/narrator/audiobook/")
                 stream, size = narrator.open_audiobook(job)
@@ -637,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
                                             "/api/narrator/cancel", "/api/narrator/restore-project", "/api/narrator/deliver",
                                             "/api/narrator/check-index", "/api/narrator/storage",
                                             "/api/narrator/review-accept", "/api/narrator/review-regenerate",
-                                            "/api/narrator/review-continue"):
+                                            "/api/narrator/review-continue", "/api/narrator/experimental-preview"):
             return self.json({"error": "Unknown Narrator route"}, 404)
         kind = "application/octet-stream" if upload else "application/json"
         if self.headers.get_content_type() != kind:
@@ -693,6 +703,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(narrator.accept_passage(json.loads(raw)))
             elif self.path == "/api/narrator/review-regenerate":
                 self.json(narrator.regenerate_passage(json.loads(raw)))
+            elif self.path == "/api/narrator/experimental-preview":
+                narrator.start_experimental_preview(json.loads(raw))
+                self.json({"accepted": True}, 202)
             elif self.path == "/api/narrator/review-continue":
                 narrator.continue_review()
                 self.json({"accepted": True}, 202)
