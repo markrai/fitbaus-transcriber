@@ -2,14 +2,16 @@
 
 The normal route refuses to assemble a book while any passage awaits review, and it still does. This module makes a
 separate file for listening instead. It accepts nothing: it only reads the job, uses the best saved attempt for each
-unresolved passage, and lists every such passage with its evidence. Confirmed defects, which both readings show, are
-kept apart from uncertain discrepancies. The result has its own schema and name and lives outside the narration
+unresolved passage, and lists every such passage with its evidence. Verifier-rejected passages are kept apart from
+uncertain discrepancies. Neither category is a human-confirmed synthesis defect. The result has its own schema and name and lives outside the narration
 workspace, so mastering, delivery and collection code never sees it.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 import traceback
 
 from . import narrator_content, narrator_jobs as jobs, narrator_review
@@ -22,44 +24,54 @@ from .workbench import audiobook
 SCHEMA = "fitbaus.narrator-experimental-preview/v1"
 NAME = "EXPERIMENTAL-PREVIEW"
 TITLE = "EXPERIMENTAL PREVIEW (not qualified): "
-CONFIRMED, UNCERTAIN = "confirmed-defect", "uncertain"
+REJECTED, UNCERTAIN = "verifier-rejected", "uncertain"
 AUDIO_REASONS = ("duration-short", "duration-long", "over-cap", "silence", "token-limit", "unscorable")
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def reason_kind(reason):
-    """A reason the verifier does not know is treated as a defect."""
-    return UNCERTAIN if reason in narrator_content.REVIEWS else CONFIRMED
+    """Classify a verifier reason without asserting that the audio is actually defective."""
+    return UNCERTAIN if reason in narrator_content.REVIEWS else REJECTED
 
 
 def flagged(record):
-    """The differences and audio faults of one attempt, each marked as confirmed or uncertain."""
+    """Report verifier findings, not human-confirmed defects."""
     verification = record["verification"]
     evidence = verification["checks"].get("content") or {}
-    rows = [{"kind": CONFIRMED, "reason": reason} for reason in verification["reasons"] if reason in AUDIO_REASONS]
+    rows = [{"kind": REJECTED, "reason": reason} for reason in verification["reasons"] if reason in AUDIO_REASONS]
     for reading, found in (("first", evidence.get("differences")),
                            ("second", (evidence.get("second") or {}).get("differences"))):
         for row in found or ():
             # A run of missing or added words rejects at once, without a second reading or a reason of its own.
             reason = row.get("reason") if evidence.get("second") else "long-run"
             if reason is not None:
-                rows.append({"kind": CONFIRMED if reason == "long-run" else reason_kind(reason), "reason": reason,
+                rows.append({"kind": REJECTED if reason == "long-run" else reason_kind(reason), "reason": reason,
                              "reading": reading, "expected": row["expected"], "heard": row["heard"],
                              "words": row["words"]})
-    if not any(row["kind"] == CONFIRMED for row in rows):
-        # Nothing the verifier rejected may look merely uncertain, whatever the detail says.
-        rows += [{"kind": CONFIRMED, "reason": reason} for reason in verification["reasons"]
-                 if reason_kind(reason) == CONFIRMED]
+    represented = {row["reason"] for row in rows}
+    rows += [{"kind": reason_kind(reason), "reason": reason} for reason in verification["reasons"]
+             if reason not in represented]
     return rows
 
 
+def attempt_status(record):
+    disposition = record["verification"].get("disposition")
+    if record["outcome"] == "passed" and disposition == "accept":
+        return "passed"
+    if record["outcome"] == "rejected" and disposition in ("reject", "review"):
+        return REJECTED if disposition == "reject" else UNCERTAIN
+    raise SynthesisError("Preview attempt has an invalid verifier disposition")
+
+
 def best_attempt(history):
-    """The saved attempt with the least confirmed damage, then the fewest open questions, then the earliest."""
+    """Prefer passed, then review-only, then rejected attempts; rank findings within each category."""
     def damage(found):
-        rows = flagged(found[0])
-        confirmed = [row for row in rows if row["kind"] == CONFIRMED]
-        return (found[0]["outcome"] != "passed", bool(confirmed), sum(row.get("words", 100) for row in confirmed),
-                len(rows), found[0]["attempt"])
+        record = found[0]
+        status = attempt_status(record)
+        rows = flagged(record)
+        rejected = [row for row in rows if row["kind"] == REJECTED]
+        return (("passed", UNCERTAIN, REJECTED).index(status),
+                sum(row.get("words", 100) for row in rejected), len(rows), record["attempt"])
     return min(history, key=damage)
 
 
@@ -76,10 +88,11 @@ def unresolved(directory, job, policy, segment):
         if record["outcome"] != "passed":
             found = flagged(record)
             rows.append({"segment": segment["index"], "section": segment["section_index"], "piece": piece,
-                         "status": CONFIRMED if any(row["kind"] == CONFIRMED for row in found) else UNCERTAIN,
+                         "status": attempt_status(record),
                          "reasons": record["verification"]["reasons"], "findings": found,
                          "text": segment["text"][span["start"]:span["end"]],
-                         "transcript": record["verification"]["transcript"], "attempt": record["attempt"],
+                         "transcript": record["verification"]["transcript"], "verification": record["verification"],
+                         "attempt": record["attempt"],
                          "attempts_saved": len(history), "audio_sha256": record["audio_sha256"],
                          "record_sha256": sha(canonical(record)), "start": at, "frames": record["frames"]})
         at += record["frames"]
@@ -146,8 +159,8 @@ def notes(value):
              "- Passages: %d, of which %d await review" % (value["job"]["segments"], value["job"]["needs_review"]),
              "- Policy: `%s`" % value["job"]["policy"], "- Length: %s" % clock(value["seconds"])]
     for status, title, text in (
-            (CONFIRMED, "Confirmed defects", "Both readings show the same fault, or the audio itself failed a check. "
-             "The best saved attempt is used."),
+            (REJECTED, "Verifier-rejected passages", "The experimental verifier rejected the selected attempt. "
+             "This is not proof of a synthesis defect. The best saved attempt is used."),
             (UNCERTAIN, "Uncertain discrepancies", "The readings disagree, or the difference is a name or a word ending. "
              "Many of these are recogniser errors.")):
         rows = [row for row in value["unresolved"] if row["status"] == status]
@@ -166,7 +179,7 @@ def checked_destination(out, root):
     target = out.parent.resolve() / out.name
     if target.is_relative_to(root.resolve()) or target.is_relative_to(ROOT):
         raise SynthesisError("The preview must be outside the narration workspace and the repository")
-    return out
+    return target
 
 
 def build(root, source, plan, out, ffmpeg=None, epub=None):
@@ -176,39 +189,42 @@ def build(root, source, plan, out, ffmpeg=None, epub=None):
         raise SynthesisError("Source and plan do not belong together")
     title = TITLE + (source.get("title") or "Untitled")
     titles = audiobook.epub_presentation(epub, source)[0] if epub is not None else {}
-    out.mkdir()
-    parts = out / "parts"
-    parts.mkdir()
-    try:
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".experimental-preview-") as temporary:
+        stage = Path(temporary) / "ready"
+        stage.mkdir()
+        parts = stage / "parts"
+        parts.mkdir()
         for kind, first, second in collect(root, plan):
             if kind == "audio":
                 (parts / ("%06d.wav" % first)).write_bytes(second)
             else:
                 job, rows = first, second
-        program = out / (NAME + ".wav")
+        program = stage / (NAME + ".wav")
         chapters, seconds = audiobook.assemble_checkpoint_program(
             plan["segments"], lambda index: (parts / ("%06d.wav" % index)).read_bytes(), program, titles)
         mastering = None
         if ffmpeg is not None:
-            meta, book = parts / "chapters.ffmeta", out / (NAME + ".m4b")
+            meta, book = parts / "chapters.ffmeta", stage / (NAME + ".m4b")
             meta.write_bytes(audiobook.ffmetadata(title, source.get("author") or "", chapters))
             mastering = audiobook.master_m4b(ffmpeg, program, meta, None, title, source.get("author") or "", book)
             program.unlink()
             program = book
-        with program.open("rb") as stream:
+        with program.open("r+b") as stream:
+            os.fsync(stream.fileno())
             digest, size = audiobook.file_digest(stream)
         value = seal({"schema": SCHEMA, "title": title, "plan_sha256": plan["plan_sha256"], "job": job,
                       "audio": {"file": program.name, "sha256": digest, "bytes": size}, "seconds": seconds,
                       "chapters": chapters, "mastering": mastering, "unresolved": rows,
-                      "counts": {status: sum(row["status"] == status for row in rows) for status in (CONFIRMED, UNCERTAIN)},
+                      "counts": {status: sum(row["status"] == status for row in rows) for status in (REJECTED, UNCERTAIN)},
                       "experimental": True, "accepted": False, "synthesis_qualified": False,
                       "verifier_qualified": False}, "preview_id")
-        atomic_bytes(out / "LISTENING-NOTES.md", notes(value).encode("utf-8"))
-        atomic_bytes(out / "preview.json", canonical(value))
-    finally:
+        atomic_bytes(stage / "LISTENING-NOTES.md", notes(value).encode("utf-8"))
+        atomic_bytes(stage / "preview.json", canonical(value))
         for path in parts.iterdir():
             path.unlink()
         parts.rmdir()
+        checked_destination(out, root)
+        os.rename(stage, out)
     return value
 
 
