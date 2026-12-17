@@ -1202,6 +1202,7 @@ class NarratorWorkbench:
                 self.delivery_lock.release()
 
     def run_experimental_preview(self, book):
+        result = {"state": "failed", "error": "Preview assembly interrupted."}
         try:
             directory, job = narrator_routes.opened_job(Path(book["config"]["work_dir"]), book["plan"],
                                                         book["job_id"], book["adapter_sha256"])
@@ -1215,8 +1216,7 @@ class NarratorWorkbench:
         finally:
             with self.lock:
                 if self.book is book:
-                    book["experimental_preview"] = locals().get("result", {"state": "failed",
-                                                                            "error": "Preview assembly interrupted."})
+                    book["experimental_preview"] = result
                     self.running = False
             self.delivery_lock.release()
 
