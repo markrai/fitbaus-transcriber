@@ -77,11 +77,16 @@ Owner decision, 2026-12-16: naturalness, fidelity and reliability come before ge
 | Work | Status | Scope / gate |
 | --- | --- | --- |
 | N.1 Verified policy pipeline | Merged, experimental, opt-in | Planner v2, note-aware planning, spoken presentation, word-by-word verification with bounded retries, durable checkpoints, review and recovery. See [NARRATOR-N5](NARRATOR-N5.md). No policy has passed every fidelity criterion. |
-| N.2 `risk-v4` verification | Open PR #220, not merged | On hold. In independent qualification it met 4 of 9 criteria; repetitions and false flags are the main failures. |
-| N.3 BF16 quality profile | **Proposed, awaiting owner review** | BF16 without quantized fallback, official Breeze sampling, and the N.1 pipeline. Needs its own qualification for memory, review load and time. Not implemented. |
-| N.4 Literary parentheses | Proposed with N.3 | Breeze uses `(sigh)` as a vocal command. A versioned rule, `spoken-v3`, would speak short lower-case parentheses as words and leave the source unchanged. Deliberate vocal instructions are a separate matter and are refused. Not implemented. |
+| N.2 `risk-v4` verification | **Closed without qualification** | Independent qualification met 4 of 9 criteria; repetitions and false flags failed. PR #220 is closed unmerged and its branch is kept as evidence. No further verifier research. |
+| N.3 BF16 quality profile | **Merged, opt-in trial**, PR #223 | BF16 for every attempt, B1, official Breeze sampling (temperature 0.9 for structured text too), prompt plus output limited to 2,048 positions, bounded retries, serial. `risk-v3` is allowed for this trial only; it did not qualify. Memory, sequence limit, recovery and regeneration were checked on BOBBY on small books (peak 12.3 GB). Full-book operation and review workload remain unqualified. No promotion. |
+| N.4 Literary parentheses | **Merged**, PR #222 | `spoken-v3` speaks short lower-case parentheses as words and leaves the source unchanged. In a BF16 test, vocal words in brackets were silent in 18 of 18 takes, and in 0 of 18 with the rule. Deliberate vocal instructions stay a separate matter and are not implemented. |
+| N.4a Scripture references | **Approved, pending implementation** | In the same test, bracketed references such as `(3:155)` were lost or misread in 25 of 27 takes, against 6 of 27 between commas. Implement a separately versioned, source-preserving presentation rule; preserve every numeric value and reference. Leave date presentation unchanged. No broad synthesis experiment. |
+| N.4b Experimental listening preview | **Merged**, PR #224; CLI only | Lets the owner hear a trial book without judging open passages first. It accepts nothing and reports verifier-rejected passages separately from uncertain discrepancies, without claiming either is a human-confirmed defect. The complete preview bundle is published separately from the narration workspace; normal mastering and delivery safeguards remain unchanged. |
 | N.5 B8D4 profile | Experimental performance alternative | Kept registered and tested. No further quantization or speed work. |
 | N.6 Prosody | **Deferred until after the first production release** | See the backlog below. |
+| N.7 Workbench preview | Pending | Add a separately scoped preview action with explicit experimental status and no acceptance or delivery bypass. |
+| N.8 First full-book BF16 trial | Pending owner authorization | Finish N.4a and N.7, verify CI and retained physical qualification evidence, then generate a real audiobook for personal listening. Measure memory, time, regeneration and review load; retain unresolved evidence. No additional listening questionnaire. |
+| N.9 Initial production release | Pending owner review | Evaluate full-book reliability and practical listening quality. Do not label an experimental verifier qualified or change production defaults without explicit approval. |
 
 Prosody backlog (N.6):
 
