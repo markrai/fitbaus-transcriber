@@ -12,6 +12,7 @@ from uuid import uuid4
 from transcriber.audiobookshelf import SourceError, identifier, valid_bearer
 from transcriber.narrator_synthesis import SynthesisError, atomic_bytes, canonical, is_digest, read_object, seal, sha
 from .audiobook_delivery import READER, delivery_receipt
+from .audiobook_index import verify_grouped_item
 from .audiobook_library import library_root, open_verified, record_for, retained_record
 from .audiobook_projects import list_projects, read_project
 
@@ -232,8 +233,11 @@ def find_index(library, target, record, project):
         if time.monotonic() >= deadline:
             return {"state": "inconclusive"}
         data = library.get_json(endpoint + f"/items?limit=100&page={page}&minified=1&collapseseries=0")
+        if not isinstance(data, dict):
+            return {"state": "inconclusive"}
         rows, total = data.get("results"), data.get("total")
-        if not isinstance(rows, list) or len(rows) > 100 or type(total) is not int or total < 0:
+        if (not isinstance(rows, list) or len(rows) > 100 or type(total) is not int or total < 0
+                or not all(isinstance(row, dict) for row in rows)):
             return {"state": "inconclusive"}
         matches.extend(row for row in rows if row.get("path") == str(root))
         if len(matches) > 1:
@@ -248,33 +252,12 @@ def find_index(library, target, record, project):
         return {"state": "not_indexed"}
     item_id = identifier(matches[0]["id"])
     item = library.get_json("/api/items/" + item_id + "?expanded=1")
-    if (item.get("id") != item_id or item.get("libraryId") != target["library"]
+    if (not isinstance(item, dict) or item.get("id") != item_id or item.get("libraryId") != target["library"]
             or item.get("path") != str(root) or item.get("isMissing") is not False or item.get("isInvalid") is not False):
         return {"state": "conflict"}
-    media = item.get("media") or {}
-    audio = media.get("audioFiles")
-    ebook = media.get("ebookFile")
-    if not isinstance(audio, list) or len(audio) != 1 or not isinstance(ebook, dict):
-        return {"state": "incomplete"}
-    files = [(audio[0], "book.m4b", record["m4b_bytes"], record["m4b_sha256"]),
-             (ebook, "source.epub", project["source_bytes"], project["source_sha256"])]
-    for row, name, size, digest in files:
-        metadata = row.get("metadata") or {}
-        if metadata.get("path") != str(root / name) or metadata.get("size") != size or row.get("exclude") or row.get("error"):
-            return {"state": "incomplete"}
-        file_id = identifier(row["ino"])
-
-        def verify(token):
-            actual = hashlib.sha256()
-            length = 0
-            with library.source._get("/api/items/" + item_id + "/file/" + file_id, token) as response:
-                for chunk in library.source._chunks(response, size, time.monotonic() + TRANSFER_SECONDS):
-                    actual.update(chunk)
-                    length += len(chunk)
-            return length == size and actual.hexdigest() == digest
-
-        if not library.authorized(verify):
-            return {"state": "conflict"}
+    state = verify_grouped_item(library, item_id, item, root, record, project)
+    if state != "indexed":
+        return {"state": state}
     return {"state": "indexed", "item_id": item_id, "url": target["server"] + "/item/" + item_id}
 
 
