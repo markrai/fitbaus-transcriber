@@ -1,4 +1,5 @@
 import copy
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
 from pathlib import PurePosixPath
@@ -6,6 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from transcriber.audiobookshelf import SourceError
 from transcriber.narrator_synthesis import SynthesisError
 from transcriber.workbench import audiobook_epub_audit as audit
 
@@ -100,6 +102,40 @@ class EpubAuditTests(unittest.TestCase):
         self.attach(primary=True, data=b"x" * len(EPUB))
         self.assertEqual(self.run_audit()["state"], "different_ebook")
 
+    def test_non_epub_only_primary_and_attached(self):
+        row = file_row("source.pdf", "pdf", b"PDF", "ebook")
+        self.library.item["libraryFiles"].append(row)
+        self.assertEqual(self.run_audit()["state"], "non_epub_only")
+        self.library.item["media"]["ebookFile"] = copy.deepcopy(row)
+        self.assertEqual(self.run_audit()["state"], "non_epub_only")
+
+    def test_wrong_epub_with_pdf_is_still_different_ebook(self):
+        row = file_row("source.pdf", "pdf", b"PDF", "ebook")
+        self.library.item["libraryFiles"].append(row)
+        self.library.item["media"]["ebookFile"] = copy.deepcopy(row)
+        self.attach(data=b"x" * len(EPUB))
+        self.assertEqual(self.run_audit()["state"], "different_ebook")
+
+    def test_exact_epub_with_pdf_primary_is_not_primary(self):
+        row = file_row("source.pdf", "pdf", b"PDF", "ebook")
+        self.library.item["libraryFiles"].append(row)
+        self.library.item["media"]["ebookFile"] = copy.deepcopy(row)
+        self.attach()
+        self.assertEqual(self.run_audit()["state"], "exact_attached_not_primary")
+
+    def test_item_not_found_has_specific_blocker(self):
+        with patch.object(self.library, "get_json", side_effect=SourceError("not_found")):
+            with self.assertRaises(audit.AuditBlocked) as caught:
+                self.run_audit()
+        self.assertEqual(caught.exception.code, "item_lookup_not_found")
+
+    def test_missing_local_record_has_specific_blocker(self):
+        with patch.object(audit, "retained_record", side_effect=FileNotFoundError("private path")):
+            with self.assertRaises(audit.AuditBlocked) as caught:
+                self.run_audit()
+        self.assertEqual(caught.exception.code, "local_record")
+        self.assertNotIn("private path", str(caught.exception))
+
     def test_duplicate_exact_ebooks_are_ambiguous(self):
         self.attach(primary=True)
         self.attach(ident="duplicate")
@@ -178,6 +214,37 @@ class DeliveryBindingTests(unittest.TestCase):
                 patch.object(audit, "delivery_receipt", return_value={}):
             with self.assertRaisesRegex(SynthesisError, "Conflicting delivery receipts"):
                 audit.delivery_binding({}, self.library, self.record)
+
+
+class DiagnosticCLITests(unittest.TestCase):
+    def run_cli(self, *, job=JOB, auth_error=None, config_error=None):
+        stderr, stdout = io.StringIO(), io.StringIO()
+        with patch("transcriber.workbench.narrator.read_config", side_effect=config_error, return_value={}), \
+                patch("transcriber.workbench.abs_auth.authenticate", side_effect=auth_error), \
+                redirect_stderr(stderr), redirect_stdout(stdout):
+            status = audit.main(["--job-id", job, "--item-id", "item", "--abs-url", "https://example.test"])
+        self.assertEqual(status, 2)
+        self.assertEqual(stdout.getvalue(), "")
+        return stderr.getvalue()
+
+    def test_invalid_job(self):
+        self.assertIn("[invalid_job_id]", self.run_cli(job="invalid"))
+
+    def test_configuration_failure_redacts_details(self):
+        result = self.run_cli(config_error=ValueError("private configuration"))
+        self.assertIn("[configuration]", result)
+        self.assertNotIn("private configuration", result)
+
+    def test_server_and_login_failures_are_distinct(self):
+        for reason in ("login_unavailable", "login_rejected"):
+            with self.subTest(reason=reason):
+                result = self.run_cli(auth_error=SourceError(reason))
+                self.assertIn("[authentication_" + reason + "]", result)
+
+    def test_unknown_source_error_is_redacted(self):
+        result = self.run_cli(auth_error=SourceError("secret upstream detail"))
+        self.assertIn("[authentication_source_error]", result)
+        self.assertNotIn("secret upstream detail", result)
 
 
 if __name__ == "__main__":
