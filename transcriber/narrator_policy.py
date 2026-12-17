@@ -12,7 +12,7 @@ PRECISIONS = {"bf16": None, "q8": (8, 8), "b8d4": (8, 4)}
 GENERATION_KEYS = {"temperature", "top_k", "top_p", "repetition_penalty", "max_tokens", "cfg_scale"}
 COMPONENTS = {
     "presentation": {"pause-v1", "spoken-v1", "spoken-notes-v1", "spoken-v2", "spoken-notes-v2",
-                     "spoken-v3", "spoken-notes-v3"},
+                     "spoken-v3", "spoken-notes-v3", "spoken-v4", "spoken-notes-v4"},
     "segmentation": {"sentence-cap-v1", "sentence-cap-v2"},
     "classification": {"structured-blocks-v1"},
     "seeds": {"derived-v1"},
@@ -22,7 +22,7 @@ COMPONENTS = {
 }
 IMPLEMENTED = {"seeds": {"derived-v1"}, "decode": {"bounded-chunked-v1"}, 
                "presentation": {"pause-v1", "spoken-v1", "spoken-notes-v1", "spoken-v2", "spoken-notes-v2",
-                                "spoken-v3", "spoken-notes-v3"},
+                                "spoken-v3", "spoken-notes-v3", "spoken-v4", "spoken-notes-v4"},
                "segmentation": {"sentence-cap-v1", "sentence-cap-v2"}, "classification": {"structured-blocks-v1"},
                "verification": {"risk-v1", "risk-v2", "risk-v3"}, "fallback": {"q8-then-review-v1", "review-only-v1"}}
 MAX_ATTEMPTS = 4
@@ -156,7 +156,7 @@ def quality_first(presentation):
     return policy
 
 
-for _key in ("spoken-v3", "spoken-notes-v3"):
+for _key in ("spoken-v3", "spoken-notes-v3", "spoken-v4", "spoken-notes-v4"):
     REGISTRY[f"mlx-bf16-{_key}-r1"] = quality_first(_key)
 
 

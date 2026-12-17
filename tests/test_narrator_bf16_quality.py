@@ -44,7 +44,7 @@ class QualityPolicyTests(unittest.TestCase):
 
     def test_historical_policies_keep_their_settings(self):
         for key in policies.REGISTRY:
-            if key not in (KEY, NOTES_KEY):
+            if key not in (KEY, NOTES_KEY, "mlx-bf16-spoken-v4-r1", "mlx-bf16-spoken-notes-v4-r1"):
                 policy = policies.registered(key)
                 self.assertEqual(policy["generation"]["structured"]["temperature"], 0.6, key)
                 self.assertNotIn("max_positions", policy["runtime"])

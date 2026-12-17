@@ -495,7 +495,10 @@ A regeneration round continues the attempt numbers. If the first round ended in 
 | Scripture references, `(2:282)`, `(Luke 8:15)` | 25 of 27 | 6 of 27 |
 | Dates, `(died 735)` | 6 of 27 | 5 of 27 |
 
-`spoken-v3` covers the first two rows. References are still spoken as printed, so many of them are likely to fail all three attempts and go to review. A rule for them is proposed and needs an owner decision. Dates gain nothing from commas.
+`spoken-v3` covers the first two rows. Dates gain nothing from commas. The reference findings support a separate versioned presentation rule, not a change to earlier presentations.
+
+`spoken-v4` and `spoken-notes-v4` add the approved punctuation-only rule for bounded parenthesized chapter:verse-shaped references, optionally preceded by a short capitalized title and optionally followed by a verse range. For example, `submission (3:155) but` becomes `submission, 3:155, but`. The rule does not identify the source as scripture, add words, or rewrite numbers. Existing range presentation still applies. Ambiguous forms, nested brackets, dates and authenticated note markers inside the reference are left to existing rules. The source and exact edit provenance are retained, and layout protects the reference. Select `mlx-bf16-spoken-v4-r1` with `sentence-chunks-v2`, or `mlx-bf16-spoken-notes-v4-r1` with `sentence-notes-v1`. The BF16 profile, risk-v3 and retry limits are otherwise unchanged. These remain experimental opt-in policies; previous policy identities and production defaults are unchanged. As with prior presentation changes, unfinished contract jobs need their creating checkout.
+
 ## Experimental listening preview (`transcriber/narrator_preview.py`)
 
 A verified job can finish with dozens of passages awaiting review, and the normal route then refuses to assemble a book. That rule stays. The preview makes a separate file for listening, so nobody has to judge passages first.
