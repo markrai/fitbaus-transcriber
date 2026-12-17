@@ -11,9 +11,12 @@ SPOKEN_PRESENTATION = "spoken-v1"
 NOTES_PRESENTATION = "spoken-notes-v1"
 SPOKEN_PRESENTATION_V2 = "spoken-v2"
 NOTES_PRESENTATION_V2 = "spoken-notes-v2"
-NOTES_PRESENTATIONS = (NOTES_PRESENTATION, NOTES_PRESENTATION_V2)
-V2_PRESENTATIONS = (SPOKEN_PRESENTATION_V2, NOTES_PRESENTATION_V2)
-SPOKEN_PRESENTATIONS = (SPOKEN_PRESENTATION, NOTES_PRESENTATION, SPOKEN_PRESENTATION_V2, NOTES_PRESENTATION_V2)
+SPOKEN_PRESENTATION_V3 = "spoken-v3"
+NOTES_PRESENTATION_V3 = "spoken-notes-v3"
+NOTES_PRESENTATIONS = (NOTES_PRESENTATION, NOTES_PRESENTATION_V2, NOTES_PRESENTATION_V3)
+VERSIONS = {SPOKEN_PRESENTATION: 1, NOTES_PRESENTATION: 1, SPOKEN_PRESENTATION_V2: 2, NOTES_PRESENTATION_V2: 2,
+            SPOKEN_PRESENTATION_V3: 3, NOTES_PRESENTATION_V3: 3}
+SPOKEN_PRESENTATIONS = tuple(VERSIONS)
 PRESENTATIONS = (PRESENTATION, *SPOKEN_PRESENTATIONS)
 CLASSIFICATION = "structured-blocks-v1"
 SEGMENTATION = "sentence-cap-v1"
@@ -32,7 +35,7 @@ MAX_LEVEL = 3
 
 
 def present(span_text, presentation=PRESENTATION, *, note_omissions=None, section_start=False):
-    version = 2 if presentation in V2_PRESENTATIONS else 1
+    version = VERSIONS.get(presentation, 1)
     if presentation in NOTES_PRESENTATIONS:
         if note_omissions is None:
             raise SynthesisError("Note presentation requires a sealed omission list")
@@ -168,9 +171,83 @@ def spoken_rules_v2(text, section_start=False):
     return sorted(rows, key=lambda row: row[2:4])
 
 
+# spoken-v3. Breeze documents "(laugh)", "(cough)", "(clears throat)" and "(sigh)" as vocal commands, so a short literary
+# aside in round brackets can be taken for one and left unspoken. The brackets become punctuation; the words stay.
+SHORT_ASIDE = re.compile(r"\((?P<before>\s*)(?P<content>[^()\n]{1,80}?)(?P<after>\s*)\)")
+VOCAL_EVENT = re.compile(r"(?i:laugh(?:s|ed|ing|ter)?|cough(?:s|ed|ing)?|sigh(?:s|ed|ing)?"
+                         r"|clear(?:s|ed|ing)?[ \t]+(?:(?:his|her|their|my|your|its|the)[ \t]+)?throat)[.!?…]*")
+VOCAL_COMMAND = re.compile(r"\(\s*" + VOCAL_EVENT.pattern + r"\s*\)")
+MAX_ASIDE_WORDS = 3
+WORD_MARKS = "'’‘ʼ-‐‑"
+QUOTES = "\"'“”‘’«»"
+
+
+def is_short_aside(content):
+    """One to three lower-case words. A single letter or numeral, "(a)" or "(iv)", numbers a list and is left alone."""
+    words = content.split()
+    if not 1 <= len(words) <= MAX_ASIDE_WORDS or content != content.lower():
+        return False
+    if len(words) == 1 and (sum(c.isalpha() for c in content) < 2 or chapter_number(content.upper()) is not None):
+        return False
+    return all(any(c.islower() for c in word)
+               and all(c.isalpha() or c in WORD_MARKS or unicodedata.combining(c) for c in word) for word in words)
+
+
+def literary_parentheses(text):
+    """The spoken-v3 edits: only brackets and the spaces beside them change, never a letter, digit or note marker."""
+    rows = []
+    for match in SHORT_ASIDE.finditer(text):
+        raw = match.group("content")
+        content = raw.replace(MASK, "").strip()
+        event = VOCAL_EVENT.fullmatch(content) is not None
+        head, tail = text[:match.start()].rstrip(MASK), text[match.end():].lstrip(MASK)
+        if not event and (not is_short_aside(content) or head[-1:].isalnum() or tail[:1].isalnum()):
+            continue
+        # A quotation mark that touches the bracket opens a quotation; after a space it closes the one before.
+        line = head.rstrip(" \t\u00a0")
+        said = line.rstrip(QUOTES + ")]")
+        opens = not line or line[-1] == "\n" or line == head and head[-1] in QUOTES or said[-1:] in (".", "!", "?", "…")
+        start = match.start()
+        if opens or line[-1] in ",;:—–-([":
+            opening = ""
+        else:
+            opening = ", "
+            while text[start - 1] in " \t\u00a0":
+                start -= 1
+        # A stop inside the bracket, "(Laughs.)", goes with it.
+        stop = match.start("content") + len(raw.rstrip(".!?…"))
+        stopped = stop < match.end("content")
+        following = tail.lstrip(" \t\u00a0")
+        last = not following.strip(QUOTES + " \t\u00a0\n")
+        # At the end, a piece that stops on a bracket or a quotation mark gets no terminal pause of its own.
+        if not stopped and content[-1] in ".!?…" or (text.rstrip()[-1] == MASK if last else following[0] in ".,;:!?…—–)]\n"):
+            closing = ""
+        elif last or (opens or stopped) and following.lstrip(QUOTES)[:1].isupper():
+            closing = "."
+        else:
+            closing = ","
+        if tail[:1].isalnum():
+            closing = (closing or ",") + " "
+        rows += [(start, match.end(), start, match.end("before"), opening, "literary-parenthesis"),
+                 (start, match.end(), stop if stopped else match.start("after"), match.end(), closing, "literary-parenthesis")]
+    return rows
+
+
+def refuse_vocal_command(spoken):
+    """The last check before rendering: no bracket that Breeze documents as a vocal command may reach it."""
+    if VOCAL_COMMAND.search(spoken):
+        raise SynthesisError("Spoken text still contains a bracketed vocal command")
+
+
+def spoken_rules(text, version, section_start=False):
+    rows = spoken_rules_v2(text, section_start)
+    return rows if version == 2 else sorted(rows + literary_parentheses(text), key=lambda row: row[2:4])
+
+
 def protected_spans(text, presentation=SPOKEN_PRESENTATION, notes=None, section_start=False):
-    if presentation in V2_PRESENTATIONS:
-        return [(a, b) for a, b, *_ in spoken_rules_v2(masked(text, notes), section_start)]
+    version = VERSIONS.get(presentation, 1)
+    if version >= 2:
+        return [(a, b) for a, b, *_ in spoken_rules(masked(text, notes), version, section_start)]
     spans = [(match.start() - 1, match.end(3)) for match in HISTORICAL_DATE.finditer(text)]
     spans.extend((match.start(), match.end()) for match in CHAPTER_HEADING.finditer(text)
                  if chapter_number(match.group("number")) is not None)
@@ -205,8 +282,8 @@ def present_spoken(span_text, version=1, section_start=False, notes=None):
         add(0, offset, "", "trim")
     if end < len(span_text):
         add(end, len(span_text), "", "trim")
-    if version == 2:
-        for _, _, start, stop, spoken, rule in spoken_rules_v2(masked(span_text, notes), section_start):
+    if version >= 2:
+        for _, _, start, stop, spoken, rule in spoken_rules(masked(span_text, notes), version, section_start):
             add(start, stop, spoken, rule)
     else:
         for match in HISTORICAL_DATE.finditer(stripped):
@@ -226,7 +303,10 @@ def present_spoken(span_text, version=1, section_start=False, notes=None):
     if stripped[-1] not in ".!?\"'”’)":
         add(end, end, ".", "terminal-pause")
     edits.sort(key=lambda edit: (edit["source_start"], edit["source_end"]))
-    return apply_spoken_edits(span_text, edits), edits
+    spoken = apply_spoken_edits(span_text, edits)
+    if version >= 3 and notes is None:
+        refuse_vocal_command(spoken)
+    return spoken, edits
 
 
 def local_notes(notes, start, end):
@@ -262,6 +342,8 @@ def present_notes(source, notes, version=1, section_start=False):
     spoken = apply_spoken_edits(source, edits)
     if not any(c.isalnum() for c in spoken):
         raise SynthesisError("Note omission would leave no spoken words")
+    if version >= 3:
+        refuse_vocal_command(spoken)
     return spoken, edits
 
 

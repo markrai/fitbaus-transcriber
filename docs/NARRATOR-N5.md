@@ -432,6 +432,28 @@ Breeze often drops a short opening number. In development renders of 12 openings
 
 **Limits.** Breeze can still misread a number that is presented well: "993 to 1002" failed in one of 12 development renders. Finding that is the verifier's task. Ranges with decimals, thousands separators or currency signs are left as printed.
 
+## Literary parentheses (`spoken-v3` and `spoken-notes-v3`, experimental)
+
+Breeze documents `(laugh)`, `(cough)`, `(clears throat)` and `(sigh)` as vocal commands. A short literary aside has the same form, and in the retained B8D4 book 2 of 15 single lower-case words in round brackets were not spoken. The third presentation keeps every `spoken-v2` rule and adds one, `literary-parenthesis`: the brackets become punctuation and the words stay.
+
+| Source | Spoken |
+| --- | --- |
+| `full submission (islam) but had not` | full submission, islam, but had not |
+| `he replied (sighing).` | he replied, sighing. |
+| `(Laughs) You came back.` | Laughs. You came back. |
+
+**What it changes.** A bracket on one line that holds one to three words, all in lower case, or a documented vocal command or a form of it ("Laughs", "clearing her throat") in any capitalisation.
+
+**What it leaves alone.** Anything with a capital, a digit or inner punctuation: `(3:155)`, `(Success 48:4)`, `(circa 1538 to 1574)`, `(PBUH)`. Also longer phrases, list labels such as `(a)` and `(iv)`, brackets inside a word such as `person(s)`, and square brackets.
+
+**Safeguards.**
+- The sealed source, its hashes and its offsets do not change. Each edit covers a bracket, the spaces beside it and a full stop inside it, never a letter or digit, and is recorded with its source text and rule.
+- A piece boundary never separates an aside from the word before it. Sealed note markers keep their own rule.
+- Text that still contains a bracketed vocal command is refused before rendering. This happens only with nested brackets such as `((laughs))`.
+- Earlier presentations are unchanged, and text without such a bracket is spoken exactly as under `spoken-v2`. In the retained book the rule touches 23 places in 22 of 544 segments and moves no piece boundary.
+
+A deliberate vocal instruction would be a separate, sealed concept. It is not implemented, and no source text is ever read as one.
+
 ## Word-by-word verification (`risk-v3`, experimental)
 
 Policies `mlx-b8d4-spoken-v1-r2`, `mlx-b8d4-spoken-notes-v1-r2`, `mlx-b8d4-spoken-v2-r2` and `mlx-b8d4-spoken-notes-v2-r2` change only the verification of their r1 counterparts. The code is in `transcriber/narrator_content.py`.
