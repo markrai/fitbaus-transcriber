@@ -217,7 +217,10 @@ def literary_parentheses(text, *, references=False):
         said = line.rstrip(QUOTES + ")]")
         opens = not line or line[-1] == "\n" or line == head and head[-1] in QUOTES or said[-1:] in (".", "!", "?", "…")
         start = match.start()
-        if opens or line[-1] in ",;:—–-([":
+        adjacent = references and rows and rows[-1][1] == len(line) and rows[-1][4] in (",", ".")
+        if adjacent:
+            opening = " " if line == head else ""
+        elif opens or line[-1] in ",;:—–-([":
             opening = ""
         else:
             opening = ", "
