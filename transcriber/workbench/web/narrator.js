@@ -749,7 +749,7 @@ $("book-review-continue").addEventListener("click", () => reviewAction("review-c
 
 function deliveryLabel(state) {
     return ({pending: "Audiobookshelf delivery pending", transferring: "Transferring to Audiobookshelf…",
-        transferred: "Transferred to Audiobookshelf",
+        transferred: "Transferred · Audiobookshelf verification pending",
         uncertain: "Upload result uncertain · check Audiobookshelf before retrying",
         audio_only: "Existing audiobook already transferred · EPUB not copied",
         failed: "Delivery failed · local audiobook retained; retry from Library",
@@ -1048,8 +1048,8 @@ $("delivery-confirm").addEventListener("click", async () => {
 });
 
 const indexLabels = {
-    indexed: "Audiobook and EPUB indexed in one item",
-    indexed_audio_only: "Audiobook indexed (no EPUB delivered)",
+    indexed: "Audiobook and original EPUB verified in one item",
+    indexed_audio_only: "Legacy audio-only item indexed (no EPUB delivered)",
     not_indexed: "Not found yet · wait for Audiobookshelf to scan",
     incomplete: "Item found · expected files not fully indexed",
     conflict: "Index identity conflict · inspect Audiobookshelf",
@@ -1160,7 +1160,7 @@ async function refreshLibrary() {
                     book.api_delivery?.state === "indexed" ?
                         (observation && observation.state !== "indexed" ?
                             "Previously published · last check: " + (indexLabels[observation.state] || "unconfirmed") :
-                            "Previously verified in Audiobookshelf") : deliveryLabel(book.delivery);
+                            "Audiobook and original EPUB previously verified") : deliveryLabel(book.delivery);
                 if (delivery) {
                     const note = document.createElement("small");
                     note.textContent = delivery;
