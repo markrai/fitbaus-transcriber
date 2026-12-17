@@ -80,12 +80,12 @@ Owner decision, 2026-12-16: naturalness, fidelity and reliability come before ge
 | N.2 `risk-v4` verification | **Closed without qualification** | Independent qualification met 4 of 9 criteria; repetitions and false flags failed. PR #220 is closed unmerged and its branch is kept as evidence. No further verifier research. |
 | N.3 BF16 quality profile | **Merged, opt-in trial**, PR #223 | BF16 for every attempt, B1, official Breeze sampling (temperature 0.9 for structured text too), prompt plus output limited to 2,048 positions, bounded retries, serial. `risk-v3` is allowed for this trial only; it did not qualify. Memory, sequence limit, recovery and regeneration were checked on BOBBY on small books (peak 12.3 GB). Full-book operation and review workload remain unqualified. No promotion. |
 | N.4 Literary parentheses | **Merged**, PR #222 | `spoken-v3` speaks short lower-case parentheses as words and leaves the source unchanged. In a BF16 test, vocal words in brackets were silent in 18 of 18 takes, and in 0 of 18 with the rule. Deliberate vocal instructions stay a separate matter and are not implemented. |
-| N.4a Scripture references | **Approved, pending implementation** | In the same test, bracketed references such as `(3:155)` were lost or misread in 25 of 27 takes, against 6 of 27 between commas. Implement a separately versioned, source-preserving presentation rule; preserve every numeric value and reference. Leave date presentation unchanged. No broad synthesis experiment. |
+| N.4a Scripture references | **Merged**, PR #226 | In the same test, bracketed references such as `(3:155)` were lost or misread in 25 of 27 takes, against 6 of 27 between commas. Implement a separately versioned, source-preserving presentation rule; preserve every numeric value and reference. Leave date presentation unchanged. No broad synthesis experiment. |
 | N.4b Experimental listening preview | **Merged**, PR #224; CLI only | Lets the owner hear a trial book without judging open passages first. It accepts nothing and reports verifier-rejected passages separately from uncertain discrepancies, without claiming either is a human-confirmed defect. The complete preview bundle is published separately from the narration workspace; normal mastering and delivery safeguards remain unchanged. |
 | N.5 B8D4 profile | Experimental performance alternative | Kept registered and tested. No further quantization or speed work. |
 | N.6 Prosody | **Deferred until after the first production release** | See the backlog below. |
-| N.7 Workbench preview | Pending | Add a separately scoped preview action with explicit experimental status and no acceptance or delivery bypass. |
-| N.8 First full-book BF16 trial | Pending owner authorization | Finish N.4a and N.7, verify CI and retained physical qualification evidence, then generate a real audiobook for personal listening. Measure memory, time, regeneration and review load; retain unresolved evidence. No additional listening questionnaire. |
+| N.7 Workbench preview | **Merged**, PR #227 | Separately scoped preview action with explicit experimental status and no acceptance or delivery bypass. |
+| N.8 First full-book BF16 trial | In progress, owner reported | BOBBY readiness and three-passage smoke test reported by operator; Frankenstein trial started. Measure memory, time, regeneration and review load; retain unresolved evidence. No additional listening questionnaire. |
 | N.9 Initial production release | Pending owner review | Evaluate full-book reliability and practical listening quality. Do not label an experimental verifier qualified or change production defaults without explicit approval. |
 
 Prosody backlog (N.6):
@@ -95,6 +95,19 @@ Prosody backlog (N.6):
 - Reference length and voice direction. Both would change the voice or delivery and need separate qualification.
 
 Stopped by owner decision: further quantization and speed experiments, repetition-detector research, `risk-v5`, additional recognisers, alternative TTS models and listening questionnaires.
+
+## Narrator / Read Along source continuity (E)
+
+Accepted 2026-12-17. Keep the original source edition associated with each narrated audiobook and avoid redundant speech recognition. Independent of the active N.8 BF16 trial. Do not change an active narration runtime, introduce mandatory verification on CUDA, or change production model defaults.
+
+| Phase | Status | Scope / exit gate |
+| --- | --- | --- |
+| E.A Existing EPUB associations | A.1 audit implementation | Audit existing generated books by exact retained project, mastered audio digest and authorized Audiobookshelf item; distinguish missing metadata, attached non-primary EPUB, conflicting edition, legacy audio-only and exact primary. A.2: use actual evidence to repair affected items with explicit owner approval, preserve existing item IDs, progress, audio, original EPUB and other files; verify exact source bytes and primary association after repair. No blind upload, overwrite, deletion, title matching or automatic migration. |
+| E.B New delivery completeness | Planned | Make successful new bundled delivery distinct from transfer and contingent on verified primary EPUB association and byte integrity. Reuse existing receipts and readback; no premature success, duplicate upload or weakening of preview isolation. Test both transports and physical indexing. Preserve explicit local-only output and clearly distinguish legacy audio-only. |
+| E.C Narrator-derived synchronized transcript | Planned | Derive a versioned, exact-source transcript from accepted narration checkpoints and final mastered sample/time mapping, including chapter pauses and output duration. Preserve intended-versus-observed speech provenance; exclude unresolved experimental previews. Use authenticated publication and exact audiobook revision binding; do not mislabel as ASR or silently supersede existing transcript profiles. Qualify timing and Read Along playback before automatic publication. |
+| E.D EPUB-assisted Read Along | Planned | For externally acquired audiobooks, use retained or on-demand ASR timing with conservatively aligned original EPUB text. Preserve actual spoken deviations, reject edition mismatches, fall back on ASR for uncertain/uncovered spans, preserve prepared Large-v3 precedence and authorization. Qualify representative aligned and mismatched editions and Trainer/Roku playback. |
+
+Phase E.A.1 is read-only and supports a single explicitly identified item per invocation. A metadata omission does not prove a file is absent on disk. See [EPUB association audit and repair procedure](operations/NARRATOR-EPUB-ASSOCIATION.md). Physical evidence on the existing library is required before selecting an E.A.2 repair. No full-book regeneration or new GPU inference is needed for E.A or E.B.
 
 ## Operational decisions retained
 
