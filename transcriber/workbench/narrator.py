@@ -30,7 +30,7 @@ from .audiobook_index import check_delivery_index
 from . import audiobook_api_delivery as api_delivery
 from . import audiobook_cleanup as cleanup
 from . import audiobook_lifecycle as lifecycle
-from . import narrator_routes, narrator_experimental
+from . import narrator_routes, narrator_experimental, narrator_timeline
 from transcriber import narrator_jobs, narrator_review
 from transcriber.audiobookshelf import SourceError
 from transcriber import gpu_ownership
@@ -293,10 +293,15 @@ def assemble_audiobook(config, source, plan, result, epub_raw, *, progress=None)
     # The uncompressed program (~172 MB per audio hour) is only mastering input;
     # it is rebuilt from verified checkpoints on every assembly, so never retain it.
     program = directory / "program.wav"
+    ranges = []
+
+    def capture(segment, start, frames, digest):
+        ranges.append(narrator_timeline.segment_range(segment, start, frames, digest))
+
     try:
         chapters, seconds = assemble_checkpoint_program(
             plan["segments"], lambda index: verified_audio(root, plan, result, index),
-            program, titles, progress=progress)
+            program, titles, progress=progress, capture=capture)
         title = source.get("title") or "Untitled"
         author = source.get("author") or ""
         atomic_bytes(directory / "chapters.ffmeta", ffmetadata(title, author, chapters))
@@ -318,17 +323,22 @@ def assemble_audiobook(config, source, plan, result, epub_raw, *, progress=None)
             report_progress(progress, "finalize")
             with candidate.open("rb") as stream:
                 digest, size = file_digest(stream)
+            book = seal({"schema": MASTERED_BOOK_SCHEMA, "job_id": result["job_id"],
+                         "plan_sha256": plan["plan_sha256"], "title": title, "author": author,
+                         "chapters": chapters, "seconds": seconds, "m4b_sha256": digest,
+                         "m4b_bytes": size, "peak_dbfs": PEAK_DBFS,
+                         "chapter_pause_s": CHAPTER_PAUSE_S, "bitrate": BITRATE,
+                         "mastering": mastering, "research_only": True, "synthesis_qualified": False}, "book_id")
+            timeline = narrator_timeline.timeline_bytes(plan, book, ranges)
+            timeline_path = directory / narrator_timeline.TIMELINE_NAME
+            if timeline_path.is_symlink():
+                raise SynthesisError("Invalid source timeline output")
             os.replace(candidate, m4b_path)
+            atomic_bytes(timeline_path, timeline)
         finally:
             Path(temporary).unlink(missing_ok=True)
     finally:
         program.unlink(missing_ok=True)
-    book = seal({"schema": MASTERED_BOOK_SCHEMA, "job_id": result["job_id"],
-                 "plan_sha256": plan["plan_sha256"], "title": title, "author": author,
-                 "chapters": chapters, "seconds": seconds, "m4b_sha256": digest,
-                 "m4b_bytes": size, "peak_dbfs": PEAK_DBFS,
-                 "chapter_pause_s": CHAPTER_PAUSE_S, "bitrate": BITRATE,
-                 "mastering": mastering, "research_only": True, "synthesis_qualified": False}, "book_id")
     atomic_bytes(directory / "book.json", canonical(book))
     return directory, book
 

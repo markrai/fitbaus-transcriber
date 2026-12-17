@@ -600,13 +600,42 @@ class AudiobookWorkerTests(unittest.TestCase):
             self.assertEqual((directory / "book.m4b").read_bytes(), b"m4b")
             self.assertEqual(book["m4b_sha256"], sha(b"m4b"))
             self.assertFalse((directory / "program.wav").exists())
+            timeline_path = directory / "source-timeline.json"
+            timeline_raw = timeline_path.read_bytes()
+            timeline = json.loads(timeline_raw)
+            self.assertEqual(timeline["book_id"], book["book_id"])
+            self.assertEqual(timeline["m4b_sha256"], book["m4b_sha256"])
+            self.assertEqual(timeline["text_basis"], "intended-source-text")
+            self.assertFalse(timeline["playback_qualified"])
+            self.assertEqual(timeline["program_frames"], 2400 * plan["segment_count"] + 24000)
+            cursor = 0
+            previous = None
+            for segment, row in zip(plan["segments"], timeline["segments"]):
+                if previous is not None and previous != segment["section_index"]:
+                    cursor += 24000
+                self.assertEqual(row["start_frame"], cursor)
+                self.assertEqual(row["end_frame"], cursor + 2400)
+                self.assertEqual(row["source_text"], segment["text"])
+                self.assertEqual(row["source_text_sha256"], segment["text_sha256"])
+                self.assertEqual(row["checkpoint_audio_sha256"], sha(wav_bytes(tone(2400))))
+                cursor += 2400
+                previous = segment["section_index"]
+            from transcriber.workbench import narrator_timeline
+            self.assertEqual(narrator_timeline.build_timeline(plan, book, timeline["segments"]), timeline)
+            invalid = [dict(row) for row in timeline["segments"]]
+            invalid[0]["start_frame"] += 1
+            with self.assertRaises(narrator.SynthesisError):
+                narrator_timeline.build_timeline(plan, book, invalid)
+            with self.assertRaises(narrator.SynthesisError):
+                narrator_timeline.build_timeline(plan, book, timeline["segments"][:-1])
             with patch.object(narrator, "master_m4b", side_effect=failing_master):
                 with self.assertRaises(narrator.SynthesisError):
                     narrator.assemble_audiobook(config, source, plan, result, b"not an epub")
             self.assertFalse((directory / "program.wav").exists())
             self.assertEqual((directory / "book.m4b").read_bytes(), b"m4b")
             self.assertEqual(sorted(path.name for path in directory.iterdir()),
-                             ["book.json", "book.m4b", "chapters.ffmeta"])
+                             ["book.json", "book.m4b", "chapters.ffmeta", "source-timeline.json"])
+            self.assertEqual(timeline_path.read_bytes(), timeline_raw)
 
     def test_audiobook_serves_only_verified_bytes(self):
         app = NarratorWorkbench()
