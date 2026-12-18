@@ -69,8 +69,13 @@ def validate_bundle(raw, expected, config):
         raise ValueError("Narration source does not match configured source")
     identifier(binding["library_id"])
     duration = integer(manifest["duration_ms"], 1, MAX_BOOK_MS)
-    if (binding["candidate_duration_ms"] != duration or binding["duration_delta_ms"] != 0
-            or milliseconds(candidate["timing"]["duration_frames"]) != duration):
+    timing = candidate["timing"]
+    frames = integer(timing["duration_frames"], 1, MAX_BOOK_MS * 24)
+    if (timing.get("sample_rate") != SAMPLE_RATE or timing.get("start_frame") != 0
+            or timing.get("basis") != "aac-stream-metadata-and-first-packet"
+            or timing.get("priming_frames") != 1024
+            or binding["candidate_duration_ms"] != duration or binding["duration_delta_ms"] != 0
+            or milliseconds(frames) != duration):
         raise ValueError("Narration staging requires exact duration; no retiming")
     if (not isinstance(manifest["tracks"], list) or len(manifest["tracks"]) != 1
             or manifest["tracks"][0] != {"file_id": identifier(manifest["tracks"][0]["file_id"]),
@@ -107,7 +112,7 @@ def validate_bundle(raw, expected, config):
             raise ValueError("Invalid retained source span")
         last_source = row["source_end_char"]
         previous, last_segment, last_piece = b, segment, piece
-    if abs(previous - candidate["timing"]["duration_frames"]) > 24:
+    if abs(previous - frames) > 24 or timing.get("duration_delta_frames") != frames - previous:
         raise ValueError("Incomplete retained audio coverage")
     windows = candidate_windows({"segments": []}, candidate["timing"], ranges=ranges)
     if windows != candidate["windows"]:
@@ -188,7 +193,7 @@ def stage(data_dir, source, token, raw, expected):
     provenance = canonical(binding)
     size = len(provenance) + sum(len(row[2]) for row in rows)
     path = database_path(data_dir)
-    if path.is_symlink():
+    if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError("Invalid private staging store")
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=5)
@@ -246,7 +251,8 @@ def preview(data_dir, source, token, item_id, revision, start, end):
     if row is None:
         raise SourceError("not_found")
     binding_id, raw_binding, snapshot, raw, digest = row
-    if len(raw) > MAX_RESULT_BYTES or sha(raw) != digest or len(raw_binding) > MAX_BUNDLE_BYTES:
+    if (not isinstance(raw, bytes) or not isinstance(raw_binding, bytes)
+            or len(raw) > MAX_RESULT_BYTES or sha(raw) != digest or len(raw_binding) > MAX_BUNDLE_BYTES):
         raise ValueError("Stored narration window is corrupt")
     binding = json.loads(raw_binding)
     checked_seal(binding, "binding_sha256")
