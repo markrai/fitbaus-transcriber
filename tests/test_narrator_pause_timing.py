@@ -3,9 +3,14 @@ import struct
 import unittest
 import wave
 
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
 from transcriber.narrator_synthesis import SynthesisError, seal, sha
 from transcriber.workbench.narrator_pause_timing import measure_boundaries
-from transcriber.workbench.narrator_sentence_timing import SCHEMA, development_exclusions, select_pieces
+from transcriber.workbench.narrator_sentence_timing import SCHEMA, BOUNDARY_SCHEMA, development_exclusions, exclusion_history, select_pieces
 
 
 RATE = 24000
@@ -48,6 +53,20 @@ class PauseTimingTests(unittest.TestCase):
         self.assertEqual(cues[0]["end_frame"], RATE + 51600)
         self.assertEqual(cues[1]["start_frame"], cues[0]["end_frame"])
         self.assertEqual(evidence[0]["state"], "accepted")
+
+    @unittest.skipIf(np is None, "NumPy is not installed in this test environment")
+    def test_numpy_scalars_preserve_pause_policy_result(self):
+        words = [{**row, **{key: np.float64(row[key]) for key in
+                            ("start_s", "end_s", "probability")}} for row in self.words]
+        raw = audio([(48000, 55200)])
+        self.assertEqual(measure_boundaries(self.row, words, raw),
+                         measure_boundaries(self.row, self.words, raw))
+        for invalid in (np.float64(float("nan")), np.float64(float("inf")),
+                        np.bool_(True), True, "0.95"):
+            words[3]["probability"] = invalid
+            cues, _, evidence = measure_boundaries(self.row, words, raw)
+            self.assertIsNone(cues)
+            self.assertEqual(evidence[0]["reason"], "uncertain_anchor_timing")
 
     def test_word_mismatch_outside_anchor_does_not_discard_cut(self):
         words = [word("Many", .2, .4), *self.words[1:]]
@@ -97,6 +116,41 @@ class PauseTimingTests(unittest.TestCase):
         self.assertNotIn(2, [row["segment_index"] for row in selected])
         with self.assertRaises(SynthesisError):
             development_exclusions({**report, "book_id": "e" * 64}, keys, ranges)
+
+    def test_exclusion_history_covers_both_examined_samples(self):
+        identity = {"job_id": "a" * 64, "book_id": "b" * 64,
+                    "m4b_sha256": "c" * 64, "timeline_sha256": "d" * 64}
+        ranges = [{**self.row, "segment_index": i, "piece_index": 0,
+                   "source_text_sha256": sha(self.text.encode()), "end_frame": RATE * 21}
+                  for i in range(24)]
+
+        def report(schema, indices, **extra):
+            rows = [{**{k: ranges[i][k] for k in
+                        ("segment_index", "piece_index", "source_text_sha256")},
+                     "piece_start_frame": RATE, "piece_end_frame": RATE * 7} for i in indices]
+            return seal({"schema": schema, **identity, "model_sha256": "e" * 64,
+                         "versions": {"faster-whisper": "1.2.1"}, "sampled_pieces": len(rows),
+                         "results": rows, **extra}, "pilot_sha256")
+
+        first = report(SCHEMA, [2, 4])
+        second = report(BOUNDARY_SCHEMA, [6, 8], development_pilot_sha256=first["pilot_sha256"],
+                        excluded_pieces=[[2, 0], [4, 0]])
+        excluded, digests = exclusion_history([first, second], identity, ranges)
+        self.assertEqual(excluded, {(2, 0), (4, 0), (6, 0), (8, 0)})
+        self.assertEqual(digests, [first["pilot_sha256"], second["pilot_sha256"]])
+        selected, eligible = select_pieces(ranges, 8, excluded=excluded)
+        self.assertEqual(eligible, 20)
+        self.assertFalse({(row["segment_index"], row["piece_index"]) for row in selected} & excluded)
+        for invalid in ([second], [first, first], [first, second, second],
+                        [first, report(BOUNDARY_SCHEMA, [2, 6],
+                                       development_pilot_sha256=first["pilot_sha256"],
+                                       excluded_pieces=[[2, 0], [4, 0]])],
+                        [first, report(BOUNDARY_SCHEMA, [6],
+                                       development_pilot_sha256=first["pilot_sha256"],
+                                       excluded_pieces=[[2, 0]])]):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(SynthesisError):
+                    exclusion_history(invalid, identity, ranges)
 
 
 if __name__ == "__main__":
