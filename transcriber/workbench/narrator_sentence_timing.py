@@ -213,8 +213,9 @@ def run_pilot(config, job, ffprobe, model_path, count, *, development_report=Non
         if development_report is not None and len(selected) != count:
             raise SynthesisError("Not enough fresh eligible pieces for the frozen pilot")
         reader = OfflineWords(model_path)
-        if development_report is not None and reader.digest != development_report.get("model_sha256"):
-            raise SynthesisError("Use the same prepared model as the development pilot")
+        if development_report is not None and (reader.digest != development_report.get("model_sha256")
+                or reader.versions != development_report.get("versions")):
+            raise SynthesisError("Use the same prepared model and verifier environment as the development pilot")
         results = []
         for row in selected:
             segment_index = row["segment_index"]
@@ -274,7 +275,10 @@ def run_pilot(config, job, ffprobe, model_path, count, *, development_report=Non
                      "development_pilot_sha256": development_report["pilot_sha256"],
                      "excluded_pieces": [list(key) for key in sorted(excluded)],
                      "accepted_boundaries": sum(b["state"] == "accepted" for row in results for b in row["boundaries"]),
-                     "total_boundaries": sum(len(row["boundaries"]) for row in results)}
+                     "total_boundaries": sum(len(row["boundaries"]) for row in results),
+                     "original_cues_over_15s": sum(frames > MIN_CUE_FRAMES for frames in before),
+                     "refined_cues_over_15s": sum(frames > MIN_CUE_FRAMES for frames in after),
+                     "refined_cue_count": len(after)}
                     if development_report is not None else {})}, "pilot_sha256")
     if len(canonical(report)) > MAX_PILOT_BYTES:
         raise SynthesisError("Private pilot report exceeds size limit")
