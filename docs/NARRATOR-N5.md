@@ -568,3 +568,112 @@ Policies `mlx-b8d4-spoken-v1-r2`, `mlx-b8d4-spoken-notes-v1-r2`, `mlx-b8d4-spoke
 | Correct structured text rejected or sent to review | 13 of 40 (32.5%) | 5% | **not met** |
 
 Most false flags are words that sound the same ("Ink", "Inc"), numbers the recogniser joins ("328,336") and differences in only one reading. Changing the rules for these needs another test on fresh text. Faults already confirmed are kept as tests in `tests/test_narrator_fidelity_regressions.py`.
+
+## Spoken equivalence v3 and same-defect corroboration (`risk-v3c`, Phase FR.3A, offline only)
+
+The first full BF16 book (Frankenstein, 596 passages, `mlx-bf16-spoken-v4-r1`) finished with 537 passages accepted and 59 in review. The forensic audit found that many held passages differ from the text only in how the recogniser spelled a correctly spoken word. Phase FR.3A corrects two faults in the deterministic verifier. It adds no model, changes no existing policy, and is not used by any job.
+
+| Module | Identity | Role |
+| --- | --- | --- |
+| `transcriber/narrator_equivalence_v3.py` | `spoken-equivalence-v3` | `spoken-equivalence-v2` plus five closed rules |
+| `transcriber/narrator_content_v3c.py` | `risk-v3c`, corroboration `same-defect-v1` | `risk-v3` with v3 equivalence and same-defect corroboration |
+| `transcriber/narrator_replay.py` | — | offline replay of a `risk-v3` job's retained verdict evidence |
+
+**Equivalence v3.** The rules below come from English spelling. None is a list of words from one book. Each rule only adds spoken forms to v2's units, so v3 never reports a difference v2 did not report. There is no similarity threshold, phonetic key or new homophone group.
+
+1. A standalone "O" (not "O." and not "O'") is the interjection "oh".
+2. "Ay" followed by punctuation, the end of the text or another "ay" is "aye". "Ay" heard as "I" stays a difference.
+3. "2d" and "3d" are the old spellings of "2nd" and "3rd", but only next to a month or after "the". Otherwise "2d" is twopence. 12 and 13 are excluded.
+4. Spelling variants:
+   - a doubled "l" before "-ity" or "-ize" ("tranquillity");
+   - the British verbs without a final "l" ("fulfil", "instil");
+   - a small table of archaic spellings with an unchanged pronunciation ("nought", "shew", "gaol", "despatch").
+5. Inflected homophones: the "-s" forms of a v2 homophone group ("airs" and "heirs") share a form only when every member's "-s" form is in the lexicon. This applies to 21 of 173 groups.
+
+These stay differences: "residence"/"residents", "fishermen"/"fisherman", "assistants"/"assistance", "allusion"/"illusion", "pause"/"pours", and "two" heard for "too".
+
+**Same-defect corroboration.** `risk-v3` rejects a difference of the first reading when any second-reading difference is `near` it. That test has two faults:
+
+- it is inclusive, so spans that only touch count;
+- it ignores what the difference is.
+
+As a result, a wrong word was "confirmed" by a missing neighbour, and a missing word by another word heard in its place. `risk-v3c` confirms a first-reading difference only with a second-reading difference that reports the same defect:
+
+- **Missing words:** confirmed only by missing words over at least one of the same reference words.
+- **Heard words** (wrong words, wrong numbers, added words): confirmed only when the other reading heard the same words, by spoken equivalence, at the same place. The two readings can describe one heard word differently, for example a junk word after "17" in one and "17" heard as that word in the other. The heard word makes them one defect.
+
+A difference that is confirmed by neither reading goes to review as `readings-disagree`. A second-reading difference that confirms nothing is now always judged by risk-v3's second-reading rule: a missing first or last word rejects. Previously it was skipped whenever it touched an unrelated first-reading difference. Everything else is unchanged from `risk-v3`:
+
+- the categories and thresholds;
+- the long-run rule;
+- reference marks and stock phrases;
+- the rule that the second reading never clears the first.
+
+The checks before the words (duration, silence, cap) are the same as in the production verifier, and a test keeps them equal.
+
+**Scope and contract.** `risk-v3c` is not in `COMPONENTS` and no registered policy names it. `derived_policy` makes an unregistered copy of a `risk-v3` policy, for offline replay only. The new modules are not bound by any contract schema, and no bound module imports them. Every existing job identity and contract is therefore unchanged. Running `risk-v3c` in jobs would need:
+
+- a policy revision;
+- verifier dispatch in bound code;
+- a contract schema that binds the new modules.
+
+That is a later, separately qualified phase.
+
+**Replay.** `python -m transcriber.narrator_replay --job DIR --plan plan.json --out report.json` reads JSON records only. First, `risk-v3` replayed over the stored transcripts must reproduce every stored verdict, every difference in both readings, every context kind, and the attempts and levels in each passage's checkpoint. Then n5's attempt loop runs over the retained attempts with `risk-v3c`. Each passage is classed as:
+
+- **complete:** every needed second reading was made after the same context audio;
+- **screened:** a stored second reading stands in for one that would have been made after other audio;
+- **undetermined:** an attempt was never rendered.
+
+**Frankenstein result (development evidence, not qualification).**
+
+Fidelity is exact:
+
+- 945 of 945 attempts reproduce their verdict and differences;
+- 911 second-reading contexts were rebuilt with the stored kind (113 silence, 232 previous piece, 566 previous passage);
+- all 596 passages reproduce their real outcome, attempts and layout level.
+
+Under `risk-v3c`, 13 of the 59 passages in review would be accepted: 80, 206, 208, 227, 244, 315, 358, 384, 454, 473, 476, 477 and 564.
+
+- Complete: 9 of them.
+- Screened: 244, 315, 477 and 564, because a later piece or passage would have been read after other audio.
+- No accepted passage changes.
+
+Over all readings, v3 drops these differences and nothing else:
+
+| Pair | Count |
+| --- | --- |
+| Oh/O | 55 |
+| nought/naught | 16 |
+| Ay/Aye | 13 |
+| fulfil/fulfill | 6 |
+| 2d/2nd | 6 |
+| tranquillity/tranquility | 5 |
+| airs/heirs | 1 |
+
+Corroboration alone changes the verdict of 7 attempts and the outcome of no passage. Two rejections become review: in passages 92 and 105, the two readings heard different junk words.
+
+**Context alignment.** The second reading hears only the last 6 s of the preceding audio, but its context text is the whole preceding piece or passage. Measured as a median, that text is 8.1 times the words that fit in 6 s. Over all 798 second readings made after real context audio, trimming the context text to the words that fit gave identical differences. So the alignment shows no artifact from the mismatch.
+
+The seam itself has a smaller effect: three second-reading substitutions at a piece's first word ("It" for "I", "and" for "When", "Ah" for "Oh"). They decided nothing. Edge verification is unchanged.
+
+**Known false-negative risks, unchanged in `risk-v3c`.** In attempts `risk-v3` accepted:
+
+- **33 second-reading-only differences decided nothing.** Under the second-reading rule, only a missing first or last word, or a repetition, counts. These 33 include 11 interior missing words and inflections ("friend"/"friends" at the end).
+- **139 set-asides were rare-word variants.** These are similarity-based, inherited from v2. Most are names ("Safie"/"Safi"), but some are different English words absent from the lexicon ("cottagers"/"cottages", "conformation"/"confirmation", "preyed"/"prayed").
+- **42 "Thank you" stock phrases were set aside.** 41 were in second readings.
+
+A listening sample of these is the next step before any rule change.
+
+**Tests:**
+
+- `tests/test_narrator_equivalence_v3.py`: the documented failures, contexts where the rules must not apply, negative controls, and v2's whole equivalence corpus.
+- `tests/test_narrator_content_v3c.py`: adjacency and different-content false confirmations, preserved `risk-v3` semantics, negative controls, and scope.
+- `tests/test_narrator_replay.py`: a real fixture job, with complete, screened and unfaithful replays.
+
+**Remaining uncertainties:**
+
+- All of the above is replay over stored transcripts. The 4 screened passages and every later passage would be read after other audio.
+- No listening has confirmed the 13. FR.2's answers are pending.
+- Strict heard-word agreement sends rejections to review when two readings spell one junk word differently.
+- The inflected-homophone and archaic-ordinal rules are proven only on this book and on tests.
