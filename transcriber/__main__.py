@@ -76,6 +76,15 @@ def main(argv=None):
     notation = commands.add_parser("stage-notation")
     notation.add_argument("--token-stdin", action="store_true", required=True)
     notation.add_argument("--candidate-id", required=True)
+    narration = commands.add_parser("stage-narrator-source")
+    narration.add_argument("--token-stdin", action="store_true", required=True)
+    narration.add_argument("--binding-id", required=True)
+    narration_preview = commands.add_parser("preview-narrator-source")
+    narration_preview.add_argument("--token-stdin", action="store_true")
+    narration_preview.add_argument("--item-id", required=True)
+    narration_preview.add_argument("--revision", required=True)
+    narration_preview.add_argument("--start-ms", type=int, required=True)
+    narration_preview.add_argument("--end-ms", type=int, required=True)
     enrichment = commands.add_parser("prepare-epub")
     enrichment.add_argument("--job-id", required=True)
     enrichment.add_argument("--file-id", required=True)
@@ -297,6 +306,17 @@ def main(argv=None):
                                      Audiobookshelf(config.source), config.engine, token, raw,
                                      args.candidate_id)
             print(json.dumps(result, separators=(",", ":")))
+        elif args.command in ("stage-narrator-source", "preview-narrator-source"):
+            from .narrator_source_store import MAX_BUNDLE_BYTES as MAX_NARRATOR_BUNDLE, stage, preview
+            token = source_credential(config, args.token_stdin)
+            source = Audiobookshelf(config.source)
+            if args.command == "stage-narrator-source":
+                raw = sys.stdin.read(MAX_NARRATOR_BUNDLE + 1).encode("ascii")
+                output = stage(config.data_dir, source, token, raw, args.binding_id)
+            else:
+                output = preview(config.data_dir, source, token, args.item_id,
+                                 args.revision, args.start_ms, args.end_ms)
+            print(json.dumps(output, ensure_ascii=True, separators=(",", ":")))
         elif args.command == "prepare-model":
             prepare_model(config.data_dir)
             print("Whisper CPU model prepared", file=sys.stderr)
