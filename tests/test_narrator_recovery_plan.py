@@ -3,8 +3,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tests.test_narrator_replay import ReplayTests, OH, LATER
+from tests import test_narrator_replay as fixture_replay
 from transcriber import narrator_recovery_plan as recovery, narrator_acoustic_evidence as acoustic
+from transcriber import narrator_recovery_triage as triage
 from transcriber.narrator_qualification import sha, canonical
 from transcriber.narrator_synthesis import SynthesisError
 
@@ -21,10 +22,10 @@ class FakeProbe:
 
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
-        fixture = ReplayTests()
+        fixture = fixture_replay.ReplayTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        self.directory, self.plan = fixture.run_job([OH, LATER])
+        self.directory, self.plan = fixture.run_job([fixture_replay.OH, fixture_replay.LATER])
 
     def test_parent_inventory_is_read_only_and_no_acceptance_is_authorized(self):
         before = recovery.snapshot(self.directory)
@@ -33,6 +34,8 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(report["acoustic_requests"])
         self.assertIn("accepted-control", {r["role"] for r in report["acoustic_requests"]})
         self.assertFalse(report["acceptance_authorized"])
+        inherited = [r for r in report["segments"] if r["state"] == "parent-accepted"]
+        self.assertTrue(all("presentation_projections" in r for r in inherited))
         self.assertTrue(all(not r["acceptance_authorized"] for r in report["segments"]))
         self.assertEqual(recovery.checked_recovery(report), report)
         self.assertEqual(before, recovery.snapshot(self.directory))
@@ -49,6 +52,12 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(result["acceptance_authorized"])
         self.assertEqual(result["processed_requests"], 1)
         self.assertEqual(result["rows"][0]["request"], report["acoustic_requests"][0])
+        ledger = triage.triage(report, result)
+        self.assertFalse(ledger["acceptance_authorized"])
+        self.assertEqual(len(ledger["segments"]), len(report["segments"]))
+        bad = dict(result, evidence_sha256="0" * 64)
+        with self.assertRaises(SynthesisError):
+            triage.triage(report, bad)
         self.assertEqual(result["evidence_sha256"], sha(canonical({k: v for k, v in result.items() if k != "evidence_sha256"})))
         path = self.directory / (report["acoustic_requests"][0]["stem"] + ".wav")
         raw = path.read_bytes()

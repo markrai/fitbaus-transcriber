@@ -28,3 +28,15 @@ Use --limit for a bounded smoke run, not qualification. Each WAV and attempt rec
 ## Next gate
 
 Replay #242 against the complete retained evidence; review control and flagged acoustic outcomes, measure false acceptance/rejection, then qualify a real derived-job contract with explicit parent references, per-piece target-policy verification, restart-safe commits and mastering/source-binding compatibility. No result from this phase grants production acceptance. The actual derived-job writer and retry execution remain pending.
+
+## Recovery triage
+
+Accepted checkpoints now include a comparison with the proposed presentation, distinguishing identical source-coordinate spoken text from changed or unresolved preparation. A read-only ledger joins acoustic evidence by exact request identity, reports control disagreements and unprobed requests, and identifies candidates for target re-verification without authorizing acceptance.
+
+```sh
+python -m transcriber.narrator_recovery_triage --job /path/to/narrator-research/JOB_ID --recovery recovery.json --evidence evidence.json --out triage.json
+```
+
+## LR.2 CI findings
+
+PR #244's completed pull-request CI run 50356853479 evaluated all 2,364 cases. Both equivalence versions detected all 116 local negative controls at the text-comparison level. NeMo: 310 no-edits, 4 variant-only, 191 differences, 4 unscorable for each version. Whisper: v2 1,427 no-edits, 283 variant-only, 29 differences; v3 1,449 no-edits, 264 variant-only, 26 differences. Spoken-v4 and the v5 candidate each had 9 exact reference-text matches, 498 different-text and 2 unscorable. The strict presentation metric does not account for Breeze verbalizing raw text. This is evidence against premature promotion, not a measured narration defect rate. Full NeMo grammar integration remains an open research/qualification task.

@@ -134,3 +134,5 @@ LR.2: offline pinned normalization fixtures and contrastive harness implemented;
 Combined LR.2 / FR.3B / FR.3C-D offline follow-up: CI corpus report, `spoken-v5-candidate-v1` source-coordinate proposal and risk detection, `repair-routing-v1` bounded next-action recommendations. Not production-bound. Independent audio evidence, retry execution, derived-job recovery and promotion remain pending.
 
 FR.4A recovery foundation: sealed-parent read-only inventory and recovery manifest, exact attempt/audio binding, deterministic accepted controls, optional distinct local Vosk evidence runner. See [NARRATOR-RECOVERY.md](NARRATOR-RECOVERY.md). No derived checkpoint writer or production acceptance yet.
+
+FR.4A follow-up: compare inherited presentation identities, produce sealed acoustic triage ledger, record #244 CI corpus findings. Target re-verification and production derived commits remain separate gates.

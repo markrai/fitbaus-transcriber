@@ -121,8 +121,10 @@ def run(directory, manifest, probe, *, limit=None):
     rows = []
     for request in selected:
         raw = checked_input(directory, request)
-        if read_object(directory / (request["stem"] + ".json"), 262144)["job_id"] != job["job_id"]:
-            raise SynthesisError("Acoustic request belongs to another job")
+        record = read_object(directory / (request["stem"] + ".json"), 262144)
+        if (record["job_id"] != job["job_id"] or record["policy_sha256"] != job["policy_sha256"]
+                or sha(canonical(record)) != request["record_sha256"]):
+            raise SynthesisError("Acoustic request belongs to another job or policy")
         result = probe.transcribe(raw)
         if not isinstance(result, dict) or not isinstance(result.get("transcript"), str):
             raise SynthesisError("Acoustic probe returned invalid evidence")

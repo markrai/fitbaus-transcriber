@@ -6,7 +6,7 @@ import re
 
 from . import narrator_jobs as jobs, narrator_presentation as presentation
 from . import narrator_presentation_v5_candidate as candidate, narrator_repair_routing as routing
-from .narrator_linguistic_resources import Catalog
+from .narrator_linguistic_resources import Catalog, ROOT
 from .narrator_qualification import canonical, is_digest, sha
 from .narrator_synthesis import (MAX_SEGMENTS, SynthesisError, read_object, seal, audio_info)
 
@@ -54,24 +54,36 @@ def ref(record, raw):
             "outcome": record["outcome"], "reasons": record["verification"]["reasons"]}
 
 
-def inspect_piece(directory, job, policy, segment, layout, piece, catalog):
-    span = layout["pieces"][piece]
+def projection(policy, segment, span, catalog):
     old, _ = presentation.present_piece(segment, span, policy["presentation"]["name"])
     source = segment["text"][span["start"]:span["end"]]
+    if sha(old.encode("utf-8")) != span["spoken_sha256"]:
+        raise SynthesisError("Original spoken representation does not match the layout")
     if segment.get("note_omissions"):
-        proposed = {"spoken": old, "risks": [{"kind": "sealed-note-omissions"}]}
+        proposed = {"spoken": None, "risks": [{"kind": "sealed-note-omissions"}]}
     else:
-        proposed = candidate.propose(source, catalog,
-                                     section_start=span["start"] == 0 and presentation.opens_section(segment))
+        try:
+            proposed = candidate.propose(source, catalog,
+                                         section_start=span["start"] == 0 and presentation.opens_section(segment))
+        except SynthesisError:
+            proposed = {"spoken": None, "risks": [{"kind": "candidate-presentation-unavailable"}]}
+    proposed_text = proposed["spoken"]
+    return {"start": span["start"], "end": span["end"], "source_sha256": sha(source.encode("utf-8")),
+            "original_spoken": old, "candidate_spoken": proposed_text,
+            "candidate_spoken_sha256": sha(proposed_text.encode("utf-8")) if proposed_text is not None else None,
+            "presentation_changed": None if proposed_text is None else old != proposed_text,
+            "risks": proposed["risks"]}
+
+
+def inspect_piece(directory, job, policy, segment, layout, piece, catalog):
+    span = layout["pieces"][piece]
+    proposed = projection(policy, segment, span, catalog)
     history = jobs.piece_attempts(directory, job, segment, layout, piece, jobs.MAX_ATTEMPT_FILES)
     records = [ref(record, raw) for record, raw in history]
     reasons = sorted({reason for record in records for reason in record["reasons"]})
     action = routing.recommend(accepted=False, reasons=reasons,
                                presentation_risks=proposed["risks"], retained_candidates=len(records))
-    return {"piece": piece, "start": span["start"], "end": span["end"],
-            "source_sha256": sha(source.encode("utf-8")), "original_spoken": old,
-            "candidate_spoken": proposed["spoken"], "presentation_changed": old != proposed["spoken"],
-            "risks": proposed["risks"], "attempts": records, "recommendation": action}
+    return {"piece": piece, **proposed, "attempts": records, "recommendation": action}
 
 
 def build(directory, plan, *, control_count=12):
@@ -103,6 +115,12 @@ def build(directory, plan, *, control_count=12):
                        checkpoint_sha256=sha(canonical(marker)), audio_sha256=sha(raw),
                        frames=marker["frames"], decision=marker["decision"], layout=marker["layout"],
                        pieces=marker["pieces"])
+            row["presentation_projections"] = [
+                {"piece": i, **projection(policy, segment, span, catalog)}
+                for i, span in enumerate(marker["layout"]["pieces"])]
+            row["exact_presentation_candidate"] = all(
+                item["presentation_changed"] is False and not item["risks"]
+                for item in row["presentation_projections"])
             accepted.append((segment, marker))
         elif review is not None:
             layout = presentation.layout_segment(segment, policy, jobs.layout_level(directory, index))
@@ -111,10 +129,16 @@ def build(directory, plan, *, control_count=12):
             pieces = [inspect_piece(directory, job, policy, segment, layout, i, catalog)
                       for i in range(len(layout["pieces"]))]
             by_hash = {a["record_sha256"]: a for p in pieces for a in p["attempts"]}
+            seen, review_reasons = set(), set()
             for a in review["attempts"]:
                 retained = by_hash.get(a["record_sha256"])
-                if retained is None or any(retained[k] != a[k] for k in ("piece", "attempt", "outcome")):
+                if (retained is None or a["record_sha256"] in seen
+                        or any(retained[k] != a[k] for k in ("piece", "attempt", "outcome"))):
                     raise SynthesisError("Review attempt identity mismatch")
+                seen.add(a["record_sha256"])
+                review_reasons.update(retained["reasons"])
+            if not seen or sorted(review_reasons) != review["reasons"]:
+                raise SynthesisError("Review reasons do not match retained records")
             row.update(state="parent-review", action="adjudicate-or-repair",
                        review_sha256=sha(canonical(review)), layout=layout, reasons=review["reasons"], pieces=pieces)
             for piece in pieces:
@@ -140,6 +164,9 @@ def build(directory, plan, *, control_count=12):
                  "parent_policy_sha256": job["policy_sha256"], "parent_contract_sha256": job["adapter_sha256"],
                  "parent_verifier": contract["verification"]["verifier"],
                  "target_candidate": TARGET, "resource_identity": catalog.summary()["identity"],
+                 "resource_manifest_sha256": sha((ROOT / "manifest.json").read_bytes()),
+                 "candidate_implementation_sha256": sha(Path(candidate.__file__).read_bytes()),
+                 "routing_implementation_sha256": sha(Path(routing.__file__).read_bytes()),
                  "acceptance_authorized": False, "counts": dict(Counter(r["state"] for r in rows)),
                  "segments": rows, "acoustic_requests": requests}, "recovery_sha256")
 
