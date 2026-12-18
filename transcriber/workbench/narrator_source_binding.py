@@ -14,7 +14,7 @@ from .audiobook_epub_audit import audit, checked_item, delivery_binding, snapsho
 from .audiobook_library import record_for, open_verified
 from .narrator_timeline import MAX_TIMELINE_BYTES
 from .narrator_timing import PIECE_SCHEMA, build_candidate, milliseconds
-from .narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined
+from .narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined, provenance
 
 SCHEMA = "fitbaus.narrator-source-revision-binding/v1"
 MAX_DURATION_DELTA_MS = 1
@@ -98,7 +98,8 @@ def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None, model_di
                   "remote_audio_verified": True, "remote_primary_epub_verified": True,
                   "text_basis": "intended-source-text", "playback_qualified": False,
                   "publication_authorized": False,
-                  **({"timing_granularity": GRANULARITY} if candidate["schema"] == REFINED_SCHEMA else {})}, "binding_sha256")
+                  **({"timing_granularity": GRANULARITY, "refinement_provenance": provenance(candidate)}
+                     if candidate["schema"] == REFINED_SCHEMA else {})}, "binding_sha256")
     result = {"binding": proof, "candidate": candidate}
     if len(canonical(result)) > MAX_TIMELINE_BYTES:
         raise SynthesisError("Private bound candidate exceeds its size limit")
