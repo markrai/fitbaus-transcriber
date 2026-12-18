@@ -15,13 +15,16 @@ import wave
 from transcriber.model import MODEL_FILES, model_present
 from transcriber.narrator_fidelity import normalized_words
 from transcriber.narrator_planner import sentence_starts
-from transcriber.narrator_synthesis import SAMPLE_RATE, SynthesisError, audio_info, canonical, seal, sha
+from transcriber.narrator_synthesis import SAMPLE_RATE, SynthesisError, audio_info, canonical, read_object, seal, sha
 from .audiobook_library import open_verified, record_for
 from .narrator_alignment import checkpoint_reader, reconstruct_timeline
 from .narrator_piece_timing import collect_ranges
+from . import narrator_pause_timing as pause_timing
 from .narrator_timing import build_candidate, checked_plan, checked_timeline
 
 SCHEMA = "fitbaus.narrator-sentence-timing-pilot/v1"
+BOUNDARY_SCHEMA = "fitbaus.narrator-pause-timing-pilot/v1"
+MAX_PILOT_BYTES = 64 * 1024 * 1024
 MAX_PIECES = 12
 MIN_CUE_FRAMES = 15 * SAMPLE_RATE
 MAX_WORDS = 2000
@@ -34,10 +37,12 @@ def sentence_spans(text):
     return [(a, b) for a, b in zip(cuts, cuts[1:]) if text[a:b].strip()]
 
 
-def select_pieces(ranges, count):
+def select_pieces(ranges, count, *, excluded=()):
     if type(count) is not int or not 1 <= count <= MAX_PIECES:
         raise SynthesisError("Select between one and twelve pilot pieces")
-    eligible = [row for row in ranges if row["end_frame"] - row["start_frame"] > MIN_CUE_FRAMES
+    excluded = set(excluded)
+    eligible = [row for row in ranges if (row["segment_index"], row["piece_index"]) not in excluded
+                and row["end_frame"] - row["start_frame"] > MIN_CUE_FRAMES
                 and len(sentence_spans(row["source_text"])) > 1]
     if len(eligible) <= count:
         return eligible, len(eligible)
@@ -168,7 +173,30 @@ class OfflineWords:
         return words
 
 
-def run_pilot(config, job, ffprobe, model_path, count):
+def development_exclusions(report, candidate, ranges):
+    if (not isinstance(report, dict) or report.get("schema") != SCHEMA
+            or any(report.get(key) != candidate[key] for key in
+                   ("job_id", "book_id", "m4b_sha256", "timeline_sha256"))
+            or seal({k: v for k, v in report.items() if k != "pilot_sha256"}, "pilot_sha256") != report):
+        raise SynthesisError("Development report does not match the exact retained book")
+    results = report.get("results")
+    if (not isinstance(results, list) or not 1 <= len(results) <= MAX_PIECES
+            or report.get("sampled_pieces") != len(results)):
+        raise SynthesisError("Invalid development sample inventory")
+    known = {(row["segment_index"], row["piece_index"]): row for row in ranges}
+    excluded = set()
+    for result in results:
+        key = (result["segment_index"], result["piece_index"])
+        row = known.get(key)
+        if (row is None or key in excluded or result.get("source_text_sha256") != row["source_text_sha256"]
+                or result.get("piece_start_frame") != row["untrimmed_start_frame"]
+                or result.get("piece_end_frame") != row["untrimmed_end_frame"]):
+            raise SynthesisError("Development piece identity changed")
+        excluded.add(key)
+    return excluded
+
+
+def run_pilot(config, job, ffprobe, model_path, count, *, development_report=None):
     candidate = build_candidate(config, job, ffprobe, reconstruct=True, piece_timing=True)
     record, path = record_for(config, job)
     with open_verified(config, job, record)[0]:
@@ -179,8 +207,15 @@ def run_pilot(config, job, ffprobe, model_path, count):
         if (record["book_id"] != candidate["book_id"] or timeline["timeline_sha256"] != candidate["timeline_sha256"]
                 or ranges != candidate["piece_ranges"]):
             raise SynthesisError("Pilot inputs differ from verified source candidate")
-        selected, eligible = select_pieces(ranges, count)
+        excluded = (development_exclusions(development_report, candidate, ranges)
+                    if development_report is not None else set())
+        selected, eligible = select_pieces(ranges, count, excluded=excluded)
+        if development_report is not None and len(selected) != count:
+            raise SynthesisError("Not enough fresh eligible pieces for the frozen pilot")
         reader = OfflineWords(model_path)
+        if development_report is not None and (reader.digest != development_report.get("model_sha256")
+                or reader.versions != development_report.get("versions")):
+            raise SynthesisError("Use the same prepared model and verifier environment as the development pilot")
         results = []
         for row in selected:
             segment_index = row["segment_index"]
@@ -188,7 +223,11 @@ def run_pilot(config, job, ffprobe, model_path, count):
             started = time.perf_counter()
             words = reader(raw)
             inference_s = round(time.perf_counter() - started, 3)
-            cues, reason = measure_sentences(row, words)
+            if development_report is None:
+                cues, reason = measure_sentences(row, words)
+                evidence = None
+            else:
+                cues, reason, evidence = pause_timing.measure_boundaries(row, words, raw)
             results.append({"segment_index": segment_index, "piece_index": row["piece_index"],
                             "checkpoint_audio_sha256": timeline["segments"][segment_index]["checkpoint_audio_sha256"],
                             "probe_audio_sha256": sha(raw), "source_text_sha256": row["source_text_sha256"],
@@ -197,7 +236,8 @@ def run_pilot(config, job, ffprobe, model_path, count):
                             "inference_s": inference_s,
                             "original_cue_frames": row["end_frame"] - row["start_frame"],
                             "state": "measured_candidate" if cues is not None else "retain_piece",
-                            "reason": reason, "sentences": cues or []})
+                            "reason": reason, "sentences": cues or [],
+                            **({"boundaries": evidence} if evidence is not None else {})})
     with open_verified(config, job, record)[0]:
         if checked_plan(config, record, path.parent) != plan:
             raise SynthesisError("Source plan changed during pilot")
@@ -213,7 +253,8 @@ def run_pilot(config, job, ffprobe, model_path, count):
     after = [frames for row in results for frames in (
         [cue["end_frame"] - cue["start_frame"] for cue in row["sentences"]]
         or [row["original_cue_frames"]])]
-    return seal({"schema": SCHEMA, "job_id": job, "book_id": record["book_id"],
+    report = seal({"schema": BOUNDARY_SCHEMA if development_report is not None else SCHEMA,
+                 "job_id": job, "book_id": record["book_id"],
                  "m4b_sha256": record["m4b_sha256"], "timeline_sha256": timeline["timeline_sha256"],
                  "candidate_sha256": candidate["candidate_sha256"],
                  "model_sha256": reader.digest, "versions": reader.versions,
@@ -229,7 +270,19 @@ def run_pilot(config, job, ffprobe, model_path, count):
                  "mean_refined_cue_s": round(sum(after) / len(after) / SAMPLE_RATE, 3) if after else None,
                  "max_refined_cue_s": round(max(after) / SAMPLE_RATE, 3) if after else None,
                  "publication_authorized": False, "playback_qualified": False,
-                 "results": results}, "pilot_sha256")
+                 "results": results,
+                 **({"boundary_policy": pause_timing.settings(),
+                     "development_pilot_sha256": development_report["pilot_sha256"],
+                     "excluded_pieces": [list(key) for key in sorted(excluded)],
+                     "accepted_boundaries": sum(b["state"] == "accepted" for row in results for b in row["boundaries"]),
+                     "total_boundaries": sum(len(row["boundaries"]) for row in results),
+                     "original_cues_over_15s": sum(frames > MIN_CUE_FRAMES for frames in before),
+                     "refined_cues_over_15s": sum(frames > MIN_CUE_FRAMES for frames in after),
+                     "refined_cue_count": len(after)}
+                    if development_report is not None else {})}, "pilot_sha256")
+    if len(canonical(report)) > MAX_PILOT_BYTES:
+        raise SynthesisError("Private pilot report exceeds size limit")
+    return report
 
 
 def main(argv=None):
@@ -237,6 +290,7 @@ def main(argv=None):
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--model-directory", type=Path, required=True)
     parser.add_argument("--sample-count", type=int, default=8, choices=range(1, MAX_PIECES + 1))
+    parser.add_argument("--exclude-pilot", type=Path, help="Use frozen pause policy on fresh pieces, excluding the exact earlier development report")
     args = parser.parse_args(argv)
     from .narrator import read_config
 
@@ -244,8 +298,12 @@ def main(argv=None):
         executable = shutil.which("ffprobe")
         if executable is None:
             raise SynthesisError("FFprobe not found on PATH")
+        prior = read_object(args.exclude_pilot, MAX_PILOT_BYTES) if args.exclude_pilot else None
+        if args.exclude_pilot and not isinstance(prior, dict):
+            raise SynthesisError("Invalid development report")
         result = run_pilot(read_config(), args.job_id, executable,
-                           args.model_directory.resolve(strict=True), args.sample_count)
+                           args.model_directory.resolve(strict=True), args.sample_count,
+                           development_report=prior)
         sys.stdout.write(canonical(result).decode("ascii") + "\n")
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError):
         print("Sentence timing pilot blocked: check retained inputs, decoded integrity and local model.",
