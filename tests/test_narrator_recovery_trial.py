@@ -152,3 +152,19 @@ class TrialTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VerifierCommandTests(unittest.TestCase):
+    def test_virtual_environment_python_symlink_is_not_resolved(self):
+        import os
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary) / "base-python"
+            base.write_text("")
+            link = Path(temporary) / "venv" / "bin" / "python"
+            link.parent.mkdir(parents=True)
+            try:
+                os.symlink(base, link)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks unavailable")
+            self.assertEqual(trial.verifier_command(link), str(link))
+            self.assertNotEqual(trial.verifier_command(link), str(base.resolve()))
