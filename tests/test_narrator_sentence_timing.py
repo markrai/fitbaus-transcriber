@@ -3,10 +3,16 @@ import struct
 import unittest
 import wave
 from unittest.mock import patch
+from types import SimpleNamespace
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 from transcriber.narrator_synthesis import SynthesisError, sha
 from transcriber.workbench import narrator_timing
-from transcriber.workbench.narrator_sentence_timing import measure_sentences, piece_audio, select_pieces
+from transcriber.workbench.narrator_sentence_timing import measure_sentences, piece_audio, select_pieces, OfflineWords
 
 
 def word(text, start, end, probability=.95):
@@ -36,6 +42,27 @@ class SentenceTimingTests(unittest.TestCase):
                          [(26400, 43200), (57600, 79200)])
         self.assertEqual("".join(c["text"] for c in cues), self.row["source_text"])
         self.assertEqual([c["source_start_char"] for c in cues], [100, 113])
+
+    @unittest.skipIf(np is None, "NumPy is not installed in this test environment")
+    def test_numpy_scalars_match_python_float_results(self):
+        words = [{**row, **{key: np.float64(row[key]) for key in
+                            ("start_s", "end_s", "probability")}} for row in self.words]
+        self.assertEqual(measure_sentences(self.row, words), measure_sentences(self.row, self.words))
+        words[0]["probability"] = np.float64(.59)
+        self.assertEqual(measure_sentences(self.row, words), (None, "uncertain_word"))
+
+    @unittest.skipIf(np is None, "NumPy is not installed in this test environment")
+    def test_live_recognizer_output_normalizes_to_json_scalars(self):
+        reader = OfflineWords.__new__(OfflineWords)
+        recognized = SimpleNamespace(word="Hello", start=np.float64(.1),
+                                     end=np.float32(.4), probability=np.float64(.95))
+        reader.model = SimpleNamespace(transcribe=lambda *args, **kwargs:
+                                       ([SimpleNamespace(words=[recognized])], None))
+        words = reader(wav([1, 2, 3, 4, 5, 6]))
+        for key in ("start_s", "end_s", "probability"):
+            self.assertIs(type(words[0][key]), float)
+        from transcriber.narrator_synthesis import canonical
+        canonical(words)
 
     def test_uncertain_or_different_reading_keeps_piece(self):
         for words in (self.words[:-1], [*self.words[:3], word("evening", 1.7, 2.3)],
