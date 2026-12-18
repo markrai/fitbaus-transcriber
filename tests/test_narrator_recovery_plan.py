@@ -1,0 +1,71 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from tests.test_narrator_replay import ReplayTests, OH, LATER
+from transcriber import narrator_recovery_plan as recovery, narrator_acoustic_evidence as acoustic
+from transcriber.narrator_qualification import sha, canonical
+from transcriber.narrator_synthesis import SynthesisError
+
+
+class FakeProbe:
+    identity = {"engine": "test-distinct-recognizer", "model_sha256": "f" * 64, "source_conditioning": False}
+
+    def transcribe(self, raw):
+        return {"transcript": "The keeper climbed the old stair.", "words": []}
+
+    def finish(self):
+        pass
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        fixture = ReplayTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.directory, self.plan = fixture.run_job([OH, LATER])
+
+    def test_parent_inventory_is_read_only_and_no_acceptance_is_authorized(self):
+        before = recovery.snapshot(self.directory)
+        report = recovery.build(self.directory, self.plan, control_count=1)
+        self.assertEqual(report["counts"], {"parent-review": 1, "parent-accepted": 2})
+        self.assertTrue(report["acoustic_requests"])
+        self.assertIn("accepted-control", {r["role"] for r in report["acoustic_requests"]})
+        self.assertFalse(report["acceptance_authorized"])
+        self.assertTrue(all(not r["acceptance_authorized"] for r in report["segments"]))
+        self.assertEqual(recovery.checked_recovery(report), report)
+        self.assertEqual(before, recovery.snapshot(self.directory))
+        self.assertEqual(report, recovery.build(self.directory, self.plan, control_count=1))
+
+    def test_changed_plan_and_checkpoint_fail_closed(self):
+        self.plan["segments"][0]["text"] += " altered"
+        with self.assertRaises(SynthesisError):
+            recovery.build(self.directory, self.plan)
+
+    def test_acoustic_evidence_is_bound_to_retained_audio(self):
+        report = recovery.build(self.directory, self.plan, control_count=0)
+        result = acoustic.run(self.directory, report, FakeProbe(), limit=1)
+        self.assertFalse(result["acceptance_authorized"])
+        self.assertEqual(result["processed_requests"], 1)
+        self.assertEqual(result["rows"][0]["request"], report["acoustic_requests"][0])
+        self.assertEqual(result["evidence_sha256"], sha(canonical({k: v for k, v in result.items() if k != "evidence_sha256"})))
+        path = self.directory / (report["acoustic_requests"][0]["stem"] + ".wav")
+        raw = path.read_bytes()
+        path.write_bytes(raw[:-2] + b"\x01\x02")
+        with self.assertRaises(SynthesisError):
+            acoustic.run(self.directory, report, FakeProbe(), limit=1)
+
+    def test_report_cannot_be_written_inside_parent(self):
+        with self.assertRaises(SynthesisError):
+            recovery.write_new(self.directory / "recovery.json", {}, self.directory)
+
+
+class ModelDigestTests(unittest.TestCase):
+    def test_digest_binds_paths_and_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "model").write_bytes(b"first")
+            before = acoustic.model_digest(root)
+            (root / "model").write_bytes(b"second")
+            self.assertNotEqual(before, acoustic.model_digest(root))
