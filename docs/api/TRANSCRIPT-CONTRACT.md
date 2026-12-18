@@ -61,3 +61,17 @@ The [job API](JOB-API.md) exposes authorized bounded windows and distinguishes q
 Do not enable access to cached transcripts merely because the caller knows an item ID. Each request must be scoped to the configured source and the caller's authorized library access. The operator token in the foundation is not a substitute for this authorization model.
 
 Engine or network failure must not interfere with audiobook audio playback.
+
+## Published narrator source windows
+
+Servers advertising `narrator_source_api: true` support a separate read-only endpoint:
+
+```text
+GET /v1/items/{item_id}/narrator-source/{audio_revision}/{start_ms}/{end_ms}
+```
+
+Use the same operator or paired-device bearer authorization and `X-Audiobookshelf-Token` header as the existing job API. Request exact canonical five-minute windows (final short window allowed). The source is the server-configured ABS instance. The service authorizes the item, checks the current revision, publication marker and exact window digest, then rechecks remote audio/primary EPUB metadata and device authorization before responding. Full remote byte readback is performed at explicit publication, not per window. Metadata-hidden upstream changes are not detectable on every request.
+
+A 200 response is an envelope with schema `fitbaus.narrator-published-source/v1`, `state: published`, `binding_sha256`, `text_basis: intended-source-text`, `timing_granularity` (`accepted-piece` or `pause-refined-piece`), `publication_authorized: true`, `playback_qualified: false`, optional `refinement_provenance`, and `window` containing the ordinary `fitbaus.transcript/v1` object. The window is intended source text and is not an observed ASR result. Do not assign it a Whisper profile or a synthetic job ID. Its provenance and selection must remain separate from job-bound summary/notation/visual features unless those features explicitly support it.
+
+A 404 with `error: narrator_source_unavailable` means no active publication for the exact authorized revision (including withdrawal). A client may fall back to its ordinary ASR path in that case or when the capability is absent. Other errors (including authentication, stale revision, busy or corrupt data) must retain their existing meaning; do not interpret them as silence or successful publication. Clients must validate the envelope, identity and bounds, prevent stale cached publication use, and avoid mixing source types within an active book revision without an explicit selection transition. This endpoint does not implement client selection, change existing prepared ASR precedence or expose a public publication mutation API.

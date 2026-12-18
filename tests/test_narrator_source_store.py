@@ -1,15 +1,20 @@
 import copy
 import io
 import json
+import sqlite3
+import threading
 from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from transcriber.audiobookshelf import SourceConfig, SourceError, parse_manifest
 from transcriber.narrator_synthesis import canonical, seal, sha
 from transcriber.narrator_source_store import stage, preview, database_path, validate_bundle
 from transcriber.workbench.narrator_timing import candidate_windows
+from transcriber.narrator_source_publication import publish, withdraw, published_window, UNAVAILABLE
+from transcriber.server import Handler
 from transcriber.workbench.narrator_refined_candidate import make_candidate, provenance, GRANULARITY
 from transcriber.workbench.narrator_pause_timing import settings
 
@@ -199,6 +204,110 @@ class NarratorSourceStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "do not reproduce"):
             self.stage()
         self.assertEqual(self.remote.reads, [])
+
+    def publish(self):
+        return publish(self.root, self.remote, "token", "book", self.revision, self.ident)
+
+    def published(self):
+        return published_window(self.root, self.remote, "token", "book", self.revision, 0, 1000)
+
+    def withdraw(self):
+        return withdraw(self.root, SOURCE, "book", self.revision, self.ident)
+
+    def test_staging_is_private_until_explicit_publication(self):
+        self.stage()
+        with self.assertRaisesRegex(SourceError, UNAVAILABLE):
+            self.published()
+        result = self.publish()
+        self.assertTrue(result["publication_authorized"])
+        self.assertFalse(result["playback_qualified"])
+        self.assertTrue(self.publish()["reused"])
+        visible = self.published()
+        self.assertEqual(visible["window"], self.preview()["window"])
+        self.assertTrue(visible["publication_authorized"])
+        self.assertFalse(self.preview()["publication_authorized"])
+        self.withdraw()
+        with self.assertRaisesRegex(SourceError, UNAVAILABLE):
+            self.published()
+        self.assertEqual(self.preview()["state"], "staged")
+        self.assertTrue(self.withdraw()["state"] == "withdrawn")
+        self.assertFalse(self.publish()["reused"])
+
+    def test_publication_requires_current_remote_bytes_and_permission(self):
+        self.stage()
+        self.remote.allowed = False
+        with self.assertRaises(SourceError):
+            self.publish()
+        self.remote.allowed = True
+        self.remote.files["audio"] = b"x" * len(AUDIO)
+        with self.assertRaises(SourceError):
+            self.publish()
+        self.remote.files["audio"] = AUDIO
+        self.publish()
+        self.remote.allowed = False
+        with self.assertRaises(SourceError):
+            self.published()
+        self.withdraw()
+
+    def test_missing_staged_window_blocks_publication(self):
+        self.stage()
+        with sqlite3.connect(database_path(self.root)) as db:
+            db.execute("DELETE FROM windows")
+        with self.assertRaisesRegex(ValueError, "Incomplete staged book"):
+            self.publish()
+        with self.assertRaisesRegex(SourceError, UNAVAILABLE):
+            self.published()
+
+    def test_published_inventory_rejects_resealed_window_changes(self):
+        self.stage()
+        self.publish()
+        with sqlite3.connect(database_path(self.root)) as db:
+            row = db.execute("SELECT result FROM windows").fetchone()
+            value = json.loads(row[0])
+            value["cues"][0]["text"] = "Changed text."
+            raw = canonical(value)
+            db.execute("UPDATE windows SET result=?,digest=?", (raw, sha(raw)))
+        with self.assertRaisesRegex(ValueError, "Published source window changed"):
+            self.published()
+
+    def test_withdrawal_during_window_read_blocks_result(self):
+        self.stage()
+        self.publish()
+        from transcriber import narrator_source_publication as publication
+        original = publication.preview
+
+        def revoked(*args, **kwargs):
+            result = original(*args, **kwargs)
+            self.withdraw()
+            return result
+
+        with patch.object(publication, "preview", side_effect=revoked):
+            with self.assertRaisesRegex(SourceError, UNAVAILABLE):
+                self.published()
+
+    def test_http_handler_checks_source_credential_and_pairing_guard(self):
+        self.stage()
+        self.publish()
+        handler = Handler.__new__(Handler)
+        handler.server = SimpleNamespace(config=SimpleNamespace(data_dir=self.root), source=self.remote,
+                                         narrator_source_slot=threading.BoundedSemaphore(2))
+        handler._json = Mock()
+        handler._source_token = Mock(return_value=None)
+        handler._device_guard = Mock(return_value=lambda: True)
+        handler._narrator_source_request("book", self.revision, 0, 1000)
+        handler._json.assert_not_called()
+        handler._source_token.return_value = "token"
+        handler._device_guard.return_value = lambda: False
+        handler._narrator_source_request("book", self.revision, 0, 1000)
+        handler._json.assert_called_with(401, {"error": "unauthorized"})
+        handler._device_guard.return_value = lambda: True
+        handler._narrator_source_request("book", self.revision, 0, 1000)
+        status, result = handler._json.call_args.args
+        self.assertEqual(status, 200)
+        self.assertTrue(result["publication_authorized"])
+        self.withdraw()
+        handler._narrator_source_request("book", self.revision, 0, 1000)
+        handler._json.assert_called_with(404, {"error": UNAVAILABLE})
 
 
 if __name__ == "__main__":

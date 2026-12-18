@@ -85,6 +85,13 @@ def main(argv=None):
     narration_preview.add_argument("--revision", required=True)
     narration_preview.add_argument("--start-ms", type=int, required=True)
     narration_preview.add_argument("--end-ms", type=int, required=True)
+    for action in ("publish", "withdraw"):
+        command = commands.add_parser(action + "-narrator-source")
+        command.add_argument("--item-id", required=True)
+        command.add_argument("--revision", required=True)
+        command.add_argument("--binding-id", required=True)
+        if action == "publish":
+            command.add_argument("--token-stdin", action="store_true")
     enrichment = commands.add_parser("prepare-epub")
     enrichment.add_argument("--job-id", required=True)
     enrichment.add_argument("--file-id", required=True)
@@ -317,6 +324,18 @@ def main(argv=None):
                 output = preview(config.data_dir, source, token, args.item_id,
                                  args.revision, args.start_ms, args.end_ms)
             print(json.dumps(output, ensure_ascii=True, separators=(",", ":")))
+        elif args.command in ("publish-narrator-source", "withdraw-narrator-source"):
+            from .narrator_source_publication import publish, withdraw
+            if config.source is None:
+                raise ValueError("Audiobookshelf source not configured")
+            if args.command == "publish-narrator-source":
+                token = source_credential(config, args.token_stdin)
+                output = publish(config.data_dir, Audiobookshelf(config.source), token,
+                                 args.item_id, args.revision, args.binding_id)
+            else:
+                output = withdraw(config.data_dir, config.source, args.item_id,
+                                  args.revision, args.binding_id)
+            print(json.dumps(output, separators=(",", ":")))
         elif args.command == "prepare-model":
             prepare_model(config.data_dir)
             print("Whisper CPU model prepared", file=sys.stderr)
