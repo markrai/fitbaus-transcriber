@@ -10,8 +10,8 @@ two spellings stand for the same word:
    interjection "oh". Recognisers write the vocative "O" and "oh" interchangeably.
 2. Assent ay: "ay" followed by punctuation, the end of the text or another "ay" is the archaic spelling of "aye".
    "I", although it sounds the same, is another word and stays a difference.
-3. Archaic ordinals: "2d", "3d", "22d" are the old spellings of "2nd", "3rd", "22nd". Only next to a month name or
-   after "the", because "2d" is also twopence.
+3. Archaic ordinals: "2d", "3d", "22d" are the old spellings of "2nd", "3rd", "22nd". Only in explicit date constructions,
+   because "2d" is also twopence. Ambiguous contexts remain differences.
 4. Spelling variants: doubled "l" before "-ity" and "-ize" ("tranquillity"), the verbs that drop a final "l" in
    British spelling ("fulfil", "instil"), and archaic spellings with an unchanged pronunciation ("nought"/"naught",
    "shew"/"show", "gaol"/"jail"). These extend spoken-equivalence-v2's British and American rules.
@@ -21,7 +21,7 @@ two spellings stand for the same word:
 What v3 does not do, on purpose: no similarity threshold, no phonetic key, no new homophone groups. Words that
 differ in a sound, even slightly ("residence" and "residents", "fishermen" and "fisherman", "assistants" and
 "assistance", "allusion" and "illusion", "pause" and "pours"), remain differences, and so do numbers heard for words
-("two" for "too"). Every rule only adds spoken forms, so v3 never reports a difference that v2 did not report.
+("two" for "too"). Word rules add spoken forms, but ordinal token grouping and changed alignment can change reported differences.
 
 spoken-equivalence-v2 and every policy that names it are unchanged: this module reuses v2's tokenizer, alignment and
 edit resolution and changes only the forms of the units it produces.
@@ -99,7 +99,8 @@ def word_forms(unit, after, text):
 
 
 def is_month(unit):
-    return unit is not None and (unit.text.lower().rstrip(".") in v2.MONTHS or unit.text.lower() in v2.MONTH_NAMES)
+    return (unit is not None and unit.text[:1].isupper()
+            and (unit.text.lower().rstrip(".") in v2.MONTHS or unit.text.lower() in v2.MONTH_NAMES))
 
 
 def archaic_ordinal(units, n, text):
@@ -109,10 +110,17 @@ def archaic_ordinal(units, n, text):
     if (letter is None or letter.text.lower() != "d" or number.end != letter.start or not digits.isdigit()
             or digits[-1] not in ORDINAL_SUFFIX or digits[-2:] in ("12", "13")):
         return False
+    if len(digits) > 2 or not 1 <= int(digits) <= 31 or digits.startswith("0"):
+        return False
     before = units[n - 1] if n else None
-    nearby_after = units[n + 2:n + 5]
-    return (is_month(before) or any(is_month(u) for u in nearby_after)
-            or before is not None and before.text.lower() == "the")
+    after = units[n + 2] if n + 2 < len(units) else None
+    month = units[n + 3] if n + 3 < len(units) else None
+    if is_month(before):
+        gap = text[before.end:number.start]
+        if gap.isspace() or (before.text.lower() in v2.MONTHS and re.fullmatch(r"\.\s+", gap)):
+            return True
+    return (after is not None and after.text.lower() == "of" and is_month(month)
+            and text[letter.end:after.start].isspace() and text[after.end:month.start].isspace())
 
 
 def tokens(text):
@@ -124,8 +132,8 @@ def tokens(text):
         unit = units[n]
         if unit.kind == "number" and archaic_ordinal(units, n, plain):
             letter = units[n + 1]
-            forms = {"".join(words) for words in v2.number_forms(unit.text, ORDINAL_SUFFIX[unit.text[-1]])}
-            out.append(v2.Unit(plain[unit.start:letter.end], unit.forms | forms, "number", unit.start, letter.end))
+            forms = {"".join(v2.ordinal(v2.cardinal(int(unit.text))))}
+            out.append(v2.Unit(plain[unit.start:letter.end], forms, "number", unit.start, letter.end))
             n += 2
             continue
         if unit.kind == "word":

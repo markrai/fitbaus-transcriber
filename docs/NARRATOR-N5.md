@@ -579,11 +579,11 @@ The first full BF16 book (Frankenstein, 596 passages, `mlx-bf16-spoken-v4-r1`) f
 | `transcriber/narrator_content_v3c.py` | `risk-v3c`, corroboration `same-defect-v1` | `risk-v3` with v3 equivalence and same-defect corroboration |
 | `transcriber/narrator_replay.py` | — | offline replay of a `risk-v3` job's retained verdict evidence |
 
-**Equivalence v3.** The rules below come from English spelling. None is a list of words from one book. Each rule only adds spoken forms to v2's units, so v3 never reports a difference v2 did not report. There is no similarity threshold, phonetic key or new homophone group.
+**Equivalence v3.** The rules below come from English spelling. None is a list of words from one book. The word rules add forms to v2 units, but changed tokenization and alignment can change reported differences. There is no general monotonicity guarantee. There is no similarity threshold, phonetic key or new homophone group.
 
 1. A standalone "O" (not "O." and not "O'") is the interjection "oh".
 2. "Ay" followed by punctuation, the end of the text or another "ay" is "aye". "Ay" heard as "I" stays a difference.
-3. "2d" and "3d" are the old spellings of "2nd" and "3rd", but only next to a month or after "the". Otherwise "2d" is twopence. 12 and 13 are excluded.
+3. "2d" and "3d" are the old spellings of "2nd" and "3rd", but only in explicit month-day or day-of-month date constructions, with adjacent capitalized month names or abbreviations and a valid day. A bare "the" is insufficient: historical currency and other ambiguous uses remain unresolved. The joined token contains ordinal forms only; an ASR transcript written as bare date digits can still be acoustically ambiguous.
 4. Spelling variants:
    - a doubled "l" before "-ity" or "-ize" ("tranquillity");
    - the British verbs without a final "l" ("fulfil", "instil");
@@ -599,7 +599,7 @@ These stay differences: "residence"/"residents", "fishermen"/"fisherman", "assis
 
 As a result, a wrong word was "confirmed" by a missing neighbour, and a missing word by another word heard in its place. `risk-v3c` confirms a first-reading difference only with a second-reading difference that reports the same defect:
 
-- **Missing words:** confirmed only by missing words over at least one of the same reference words.
+- **Missing words:** exact shared reference positions are corroborated, with half-open spans and uncorroborated remainders retained separately. A shared omission can reject while the remainder is recorded as disagreement; second-reading-only remainder spans are evaluated separately.
 - **Heard words** (wrong words, wrong numbers, added words): confirmed only when the other reading heard the same words, by spoken equivalence, at the same place. The two readings can describe one heard word differently, for example a junk word after "17" in one and "17" heard as that word in the other. The heard word makes them one defect.
 
 A difference that is confirmed by neither reading goes to review as `readings-disagree`. A second-reading difference that confirms nothing is now always judged by risk-v3's second-reading rule: a missing first or last word rejects. Previously it was skipped whenever it touched an unrelated first-reading difference. Everything else is unchanged from `risk-v3`:
@@ -625,7 +625,7 @@ That is a later, separately qualified phase.
 - **screened:** a stored second reading stands in for one that would have been made after other audio;
 - **undetermined:** an attempt was never rendered.
 
-**Frankenstein result (development evidence, not qualification).**
+**Frankenstein result (original FR.3A development replay, before FR.3A.1 hardening; rerun required).**
 
 Fidelity is exact:
 
@@ -653,7 +653,7 @@ Over all readings, v3 drops these differences and nothing else:
 
 Corroboration alone changes the verdict of 7 attempts and the outcome of no passage. Two rejections become review: in passages 92 and 105, the two readings heard different junk words.
 
-**Context alignment.** The second reading hears only the last 6 s of the preceding audio, but its context text is the whole preceding piece or passage. Measured as a median, that text is 8.1 times the words that fit in 6 s. Over all 798 second readings made after real context audio, trimming the context text to the words that fit gave identical differences. So the alignment shows no artifact from the mismatch.
+**Context alignment.** The second reading hears only the last 6 s of the preceding audio, but its context text is the whole preceding piece or passage. Measured as a median, that text is 8.1 times the words that fit in 6 s. Over all 798 second readings made after real context audio, trimming the context text to the words that fit gave identical differences. No changed verdict was observed in that retained sample; this is not proof that other contexts are artifact-free.
 
 The seam itself has a smaller effect: three second-reading substitutions at a piece's first word ("It" for "I", "and" for "When", "Ah" for "Oh"). They decided nothing. Edge verification is unchanged.
 
@@ -676,4 +676,5 @@ A listening sample of these is the next step before any rule change.
 - All of the above is replay over stored transcripts. The 4 screened passages and every later passage would be read after other audio.
 - No listening has confirmed the 13. FR.2's answers are pending.
 - Strict heard-word agreement sends rejections to review when two readings spell one junk word differently.
-- The inflected-homophone and archaic-ordinal rules are proven only on this book and on tests.
+- The inflected-homophone and archaic-ordinal rules have only development evidence. FR.3A.1 narrows date handling and records partial corroboration; the full replay must be repeated before treating the earlier totals as current.
+- Upstream resource integration and independent qualification remain separate work: assess NeMo normalization grammars and fixtures, Whisper spelling mappings, and UK MFA pronunciation data with pinned revisions and licenses. Do not adopt wholesale ASR normalization as a fidelity policy.

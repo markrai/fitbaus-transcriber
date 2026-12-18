@@ -15,7 +15,7 @@ first-reading one was never examined.
 
 risk-v3c corroborates a first-reading difference only with a second-reading difference that is the same defect:
 
-- missing words: the second reading also misses at least one of the same reference words;
+- missing words: only the shared missing reference positions are confirmed; any remainder is reported as disagreement;
 - heard words (substitutions, numbers, added words): the second reading hears the same words, by spoken
   equivalence, at the same place. "The same place" is an overlap of at least one reference word, or, where either
   difference is an insertion between two words, touching that insertion point. The two readings' alignments may
@@ -88,8 +88,30 @@ def meets(a, b):
 def same_defect(first, second):
     """Whether a second-reading difference reports the same defect as a first-reading difference."""
     if first["kind"] == "missing" or second["kind"] == "missing":
-        return first["kind"] == second["kind"] == "missing" and meets(first, second)
+        return (first["kind"] == second["kind"] == "missing"
+                and second["start"] <= first["start"] < first["end"] <= second["end"])
     return meets(first, second) and hears(second["heard"], first["heard"])
+
+
+def missing_spans(row, others):
+    """Return exact corroborating intersections and uncovered half-open reference spans."""
+    confirmed = []
+    covered = set()
+    for index, other in enumerate(others):
+        if other["kind"] != "missing":
+            continue
+        start, end = max(row["start"], other["start"]), min(row["end"], other["end"])
+        if start < end:
+            confirmed.append({"reading_index": index, "start": start, "end": end})
+            covered.update(range(start, end))
+    uncovered = []
+    for pos in range(row["start"], row["end"]):
+        if pos not in covered:
+            if uncovered and uncovered[-1]["end"] == pos:
+                uncovered[-1]["end"] += 1
+            else:
+                uncovered.append({"start": pos, "end": pos + 1})
+    return confirmed, uncovered
 
 
 def classify(row, second, marks):
@@ -131,14 +153,37 @@ def content_verdict(rules, expected, transcript, edges):
     marks, reasons = printed_marks(expected), set()
     for row in first:
         row["corroborated_by"] = next((n for n, seen in enumerate(other) if same_defect(row, seen)), None)
-        row["reason"] = classify(row, other, marks)
-        reasons.add(row["reason"])
-    for row in other:
-        if any(same_defect(seen, row) for seen in first):
-            continue
-        row["reason"] = v1.only_second(row, result["reference_units"])
-        if row["reason"] is not None:
+        if row["kind"] == "missing":
+            confirmed, uncovered = missing_spans(row, other)
+            row["corroborated_spans"] = confirmed
+            row["uncorroborated_spans"] = uncovered
+            row_reasons = set()
+            if confirmed:
+                positions = {pos for span in confirmed for pos in range(span["start"], span["end"])}
+                row_reasons.add("reference-mark-missing" if positions <= marks else "words-missing")
+            if uncovered:
+                row_reasons.add("readings-disagree")
+            row["reasons"] = sorted(row_reasons)
+            row["reason"] = "words-missing" if "words-missing" in row_reasons else (
+                "readings-disagree" if uncovered else "reference-mark-missing")
+            reasons.update(row_reasons)
+        else:
+            row["reason"] = classify(row, other, marks)
             reasons.add(row["reason"])
+    for row in other:
+        if row["kind"] == "missing":
+            confirmed, uncovered = missing_spans(row, first)
+            row["corroborated_spans"] = confirmed
+            row["uncorroborated_spans"] = uncovered
+            second_reasons = {v1.only_second({**row, **span}, result["reference_units"]) for span in uncovered}
+            second_reasons.discard(None)
+            row["reasons"] = sorted(second_reasons)
+            row["reason"] = next(iter(row["reasons"]), None)
+            reasons.update(second_reasons)
+        elif not any(same_defect(seen, row) for seen in first):
+            row["reason"] = v1.only_second(row, result["reference_units"])
+            if row["reason"] is not None:
+                reasons.add(row["reason"])
     if reasons & set(REJECTIONS):
         return "reject", sorted(reasons), evidence
     return ("review" if reasons else "accept"), sorted(reasons), evidence

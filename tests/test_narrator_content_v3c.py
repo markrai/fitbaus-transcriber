@@ -67,6 +67,27 @@ class CorroborationTests(unittest.TestCase):
         self.check(SOURCE, SOURCE.replace("lamp", "lamb"), SOURCE.replace("lamp", "Lamb"),
                    ("reject", ["word-wrong"]), ("reject", ["word-wrong"]))
 
+    def test_partial_omission_does_not_claim_full_corroboration(self):
+        source = "The keeper climbed the old stair before the storm arrived."
+        first = source.replace("old stair", "")
+        second = source.replace("old ", "")
+        result, _ = judge(v3c, source, first, second)
+        self.assertEqual(result["disposition"], "reject")
+        self.assertEqual(set(result["reasons"]), {"words-missing", "readings-disagree"})
+        row = result["checks"]["content"]["differences"][0]
+        self.assertIsNone(row["corroborated_by"])
+        self.assertEqual(row["corroborated_spans"], [{"reading_index": 0, "start": row["start"], "end": row["start"] + 1}])
+        self.assertEqual(row["uncorroborated_spans"], [{"start": row["start"] + 1, "end": row["end"]}])
+
+    def test_second_reading_partial_overlap_preserves_unconfirmed_positions(self):
+        first = {"kind": "missing", "start": 4, "end": 6}
+        second = {"kind": "missing", "start": 5, "end": 8}
+        self.assertFalse(v3c.same_defect(first, second))
+        self.assertEqual(v3c.missing_spans(first, [second]),
+                         ([{"reading_index": 0, "start": 5, "end": 6}], [{"start": 4, "end": 5}]))
+        self.assertEqual(v3c.missing_spans(second, [first]),
+                         ([{"reading_index": 0, "start": 5, "end": 6}], [{"start": 6, "end": 8}]))
+
     def test_one_heard_word_described_two_ways_is_one_defect(self):
         # Passage 496: one reading adds "Fielgen" after "17", the other hears "17" as "Fielgen".
         source = "On the 17 day he left."

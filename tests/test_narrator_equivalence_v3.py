@@ -92,6 +92,22 @@ class EquivalenceV3Tests(unittest.TestCase):
         self.assertEqual([row[0] for row in found(v3, "September 2d", "September 3rd")], ["number"])
         self.assertEqual([row[0] for row in found(v3, "September 2d", "September")], ["missing"])
 
+    def test_ambiguous_historical_currency_is_not_an_ordinal(self):
+        for source, wrong in (("the 2d stamp", "the second stamp"),
+                              ("the 3d postage charge", "the third postage charge"),
+                              ("the 2d chapter", "the second chapter"),
+                              ("he paid 2d in May", "he paid second in May"),
+                              ("September. 2d stamp", "September. second stamp"),
+                              ("September 32d", "September 32nd")):
+            self.assertTrue(found(v3, source, wrong), (source, wrong))
+        self.assertEqual(found(v3, "the 22d of May", "the twenty-second of May"), [])
+
+    def test_explicit_archaic_date_has_only_ordinal_spoken_forms(self):
+        unit = next(u for u in v3.tokens("September 2d") if u.text == "2d")
+        self.assertEqual(unit.forms, {"second"})
+        self.assertTrue(found(v3, "September 2d", "September two"))
+        self.assertEqual(found(v3, "September 2d", "September 2nd"), [])
+
     def test_context_is_ignored_as_in_v2(self):
         self.assertEqual(found(v3, "Oh, it was there.", "and so it ended. O it was there.", "And so it ended."), [])
         rows = v3.compare("Oh, it was there.", "and so it ended. it was there.", "And so it ended.")["edits"]
@@ -103,7 +119,7 @@ class EquivalenceV3Tests(unittest.TestCase):
         self.assertEqual(v2.compare("Oh no", "O no")["normalization"], "spoken-equivalence-v2")
         self.assertEqual(v3.compare("Oh no", "O no")["normalization"], "spoken-equivalence-v3")
 
-    def test_the_rules_only_add_forms(self):
+    def test_unmerged_word_units_preserve_existing_forms(self):
         for text in ("O wretched me! I have nought; the 2d of May, ay.", "Tranquillity airs fulfil heirs O. Ay me"):
             old, new = v2.tokens(text), v3.tokens(text)
             merged = {unit.start for unit in new if unit.text.endswith("d") and unit.kind == "number"}
