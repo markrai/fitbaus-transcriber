@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 import wave
 
 from transcriber.model import MODEL_FILES, model_present
@@ -184,13 +185,17 @@ def run_pilot(config, job, ffprobe, model_path, count):
         for row in selected:
             segment_index = row["segment_index"]
             raw = piece_audio(load(plan["segments"][segment_index]), timeline["segments"][segment_index], row)
+            started = time.perf_counter()
             words = reader(raw)
+            inference_s = round(time.perf_counter() - started, 3)
             cues, reason = measure_sentences(row, words)
             results.append({"segment_index": segment_index, "piece_index": row["piece_index"],
                             "checkpoint_audio_sha256": timeline["segments"][segment_index]["checkpoint_audio_sha256"],
                             "probe_audio_sha256": sha(raw), "source_text_sha256": row["source_text_sha256"],
                             "piece_start_frame": row["untrimmed_start_frame"],
                             "piece_end_frame": row["untrimmed_end_frame"], "words": words,
+                            "inference_s": inference_s,
+                            "original_cue_frames": row["end_frame"] - row["start_frame"],
                             "state": "measured_candidate" if cues is not None else "retain_piece",
                             "reason": reason, "sentences": cues or []})
     with open_verified(config, job, record)[0]:
@@ -204,6 +209,10 @@ def run_pilot(config, job, ffprobe, model_path, count):
             raise SynthesisError("Piece ranges changed during pilot")
         if model_identity(model_path) != reader.digest:
             raise SynthesisError("Pilot model changed during measurement")
+    before = [row["original_cue_frames"] for row in results]
+    after = [frames for row in results for frames in (
+        [cue["end_frame"] - cue["start_frame"] for cue in row["sentences"]]
+        or [row["original_cue_frames"]])]
     return seal({"schema": SCHEMA, "job_id": job, "book_id": record["book_id"],
                  "m4b_sha256": record["m4b_sha256"], "timeline_sha256": timeline["timeline_sha256"],
                  "candidate_sha256": candidate["candidate_sha256"],
@@ -213,6 +222,12 @@ def run_pilot(config, job, ffprobe, model_path, count):
                               "word_timestamps": True, "minimum_word_probability": MIN_PROBABILITY},
                  "eligible_pieces": eligible, "sampled_pieces": len(results),
                  "measured_pieces": sum(row["state"] == "measured_candidate" for row in results),
+                 "sample_audio_s": round(sum(row["piece_end_frame"] - row["piece_start_frame"]
+                                             for row in results) / SAMPLE_RATE, 3),
+                 "inference_s": round(sum(row["inference_s"] for row in results), 3),
+                 "mean_original_cue_s": round(sum(before) / len(before) / SAMPLE_RATE, 3) if before else None,
+                 "mean_refined_cue_s": round(sum(after) / len(after) / SAMPLE_RATE, 3) if after else None,
+                 "max_refined_cue_s": round(max(after) / SAMPLE_RATE, 3) if after else None,
                  "publication_authorized": False, "playback_qualified": False,
                  "results": results}, "pilot_sha256")
 
