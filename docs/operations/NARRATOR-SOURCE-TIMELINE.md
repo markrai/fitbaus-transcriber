@@ -143,3 +143,23 @@ python -m transcriber.workbench.narrator_source_binding --job-id JOB_SHA256 --it
 ```
 
 Progress is emitted to stderr, not to the private JSON output. Every eligible piece is attempted; uncertain or unsupported cuts preserve the original piece. A runtime or integrity failure aborts without emitting a completed candidate. This first full-book operation does not persist intermediate progress or resume interrupted inference. It rechecks local book/plan/checkpoints/model before returning the refined candidate. The v4 format retains the exact original piece ranges and base candidate digest, per-piece accepted cut evidence, model identity and frozen policy. Windows are reconstructed from original text slices and contiguous timing, not recognized text. The receiver reproduces the base digest and refined windows, checks ordered cut evidence and coverage, and retains compact provenance with the binding. It does not run inference or independently verify acoustic evidence; the trusted original host does that. Keep the original artifact privately for audit. Both v3 and v4 stage via the same authenticated operator receiver, with no publication or selection change. A different candidate for an already staged exact revision still conflicts: do not stage v3 first if you intend to stage v4 for that revision. No overwrite or automatic migration is introduced. Full-book processing and versioned-job support require physical verification; the prior eight-passage qualification is not proof of full-book correctness. The qualified sample cost suggests 6.4–9 min wall per audio hour on TITAN for eligible audio, excluding decode, verification and remote readback. No new dependencies or threshold changes. E.C.3B.2B adds explicit client publication separately.
+
+## E.C.3B.2B.1: explicit publication and withdrawal
+
+Publication is an operator decision for one staged binding and exact audio revision, not an automatic consequence of generation, staging or refinement. From the configured Transcriber container:
+
+```text
+python -m transcriber publish-narrator-source --item-id ABS_ITEM_ID --revision AUDIO_REVISION --binding-id BINDING_SHA256
+```
+
+The command uses the existing interactive Audiobookshelf credential flow (or `--token-stdin`). It validates complete contiguous staged windows, stored digests, configured source identity and binding, streams and verifies the current mastered audio and primary EPUB again, and atomically records a publication marker with the exact window digest inventory. An exact retry reuses the marker; conflicts do not overwrite it. A remote metadata change after the final check is not atomically preventable, so each subsequent request checks authorization and metadata again. The operator must review the staged candidate before publishing; the command does not establish physical playback correctness.
+
+Withdraw an exact publication using the local shell, including when Audiobookshelf is down:
+
+```text
+python -m transcriber withdraw-narrator-source --item-id ABS_ITEM_ID --revision AUDIO_REVISION --binding-id BINDING_SHA256
+```
+
+Withdrawal removes only the publication marker. It does not delete staged windows, existing ASR transcripts, audio, EPUB, derived caches or listening progress. Repeated withdrawal is harmless for the exact staged identity. Concurrent explicit publish and withdraw operations are ordered by their final database transactions; avoid running them simultaneously. An in-flight response can already have been delivered before withdrawal, and client-side cached content must be cleared/rechecked by the client.
+
+The new authenticated read-only API is described in [Transcript contract](../api/TRANSCRIPT-CONTRACT.md). Existing clients continue using their existing ASR path until they explicitly support the new envelope and selection policy. No ASR job is created, cancelled, superseded or relabeled by publication. The publication marker denotes operator authorization, not a playback qualification claim. Physical ABS verification and Trainer/Roku client checks remain pending. The original private preview command still works before or after publication and never implies authorization to serve a client.
