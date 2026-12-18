@@ -121,3 +121,10 @@ Phase E.A.1 is read-only and supports a single explicitly identified item per in
 ## Roadmap maintenance
 
 Update this document when a phase is merged, qualified, deferred or replaced. Record evidence in architecture/operations documentation. Git history retains superseded wording; do not maintain competing roadmaps.
+
+### Linguistic resources (LR)
+
+| Phase | Status | Scope |
+| --- | --- | --- |
+| LR.1 Pinned upstream linguistic resources | **Offline resource foundation** | Whisper spelling dictionary, 22 NeMo English tables, original licenses and Git blob integrity; optional pinned UK MFA dictionary. No registered policy or contract change. See [NARRATOR-LINGUISTIC-RESOURCES.md](NARRATOR-LINGUISTIC-RESOURCES.md). |
+| LR.2 Upstream regression and coverage qualification | Pending | Pinned normalization fixtures, negative controls, British pronunciation coverage and retained-evidence replay; no production promotion. |

@@ -1,0 +1,244 @@
+{
+  "schema": "fitbaus.narrator-linguistic-resources/v1",
+  "identity": "linguistic-resources-v1",
+  "purpose": "offline linguistic evidence; not a narration policy",
+  "files": [
+    {
+      "path": "nemo/LICENSE",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "LICENSE",
+      "git_blob_sha1": "f49a4e16e68b128803cc2dcea614603632b04eac",
+      "bytes": 11356
+    },
+    {
+      "path": "nemo/date/day.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/date/day.tsv",
+      "git_blob_sha1": "ef8dd7af285253aae82202206f5a574f7741184d",
+      "bytes": 257
+    },
+    {
+      "path": "nemo/date/month_abbr.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/date/month_abbr.tsv",
+      "git_blob_sha1": "e70e41045b3bc9b693a0e8791cfecfa2001cf4fc",
+      "bytes": 141
+    },
+    {
+      "path": "nemo/date/month_name.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/date/month_name.tsv",
+      "git_blob_sha1": "1c05ac02a39e1e568ff94dfd7a08f2670573aed6",
+      "bytes": 86
+    },
+    {
+      "path": "nemo/date/month_number.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/date/month_number.tsv",
+      "git_blob_sha1": "f0cacd5d1ed32680df0dd38af4354a89b37b0223",
+      "bytes": 234
+    },
+    {
+      "path": "nemo/date/year_suffix.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/date/year_suffix.tsv",
+      "git_blob_sha1": "8c799ddbcfba20ea267a9cd3951e563a3fdf55f0",
+      "bytes": 128
+    },
+    {
+      "path": "nemo/measure/math_operation.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/measure/math_operation.tsv",
+      "git_blob_sha1": "21e72fd0c40556748d53abc4dbd565300e18aa60",
+      "bytes": 71
+    },
+    {
+      "path": "nemo/measure/unit.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/measure/unit.tsv",
+      "git_blob_sha1": "6a3ad687d070acdd13d6693257031f5b6b3382f7",
+      "bytes": 1627
+    },
+    {
+      "path": "nemo/measure/unit_alternatives.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/measure/unit_alternatives.tsv",
+      "git_blob_sha1": "77e4057ae70b8d7296606f6e21335e2097dc071b",
+      "bytes": 544
+    },
+    {
+      "path": "nemo/money/currency_major.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/money/currency_major.tsv",
+      "git_blob_sha1": "5201efd8a3a2b36e6042b6725974ee5b149ae78d",
+      "bytes": 656
+    },
+    {
+      "path": "nemo/money/currency_minor_plural.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/money/currency_minor_plural.tsv",
+      "git_blob_sha1": "a2f67b3a3d00d67490514623bac7f815720f10b2",
+      "bytes": 36
+    },
+    {
+      "path": "nemo/money/currency_minor_singular.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/money/currency_minor_singular.tsv",
+      "git_blob_sha1": "fe629d87b693de1180ee75c642190687a754e126",
+      "bytes": 24
+    },
+    {
+      "path": "nemo/number/digit.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/number/digit.tsv",
+      "git_blob_sha1": "fa329799db6f086e618c8028829b6d2f4b03e88f",
+      "bytes": 62
+    },
+    {
+      "path": "nemo/number/fraction.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/number/fraction.tsv",
+      "git_blob_sha1": "0085ad53ffaa3db2fe0ba3a0c138f582a401142a",
+      "bytes": 142
+    },
+    {
+      "path": "nemo/number/hundred.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/number/hundred.tsv",
+      "git_blob_sha1": "10e2b9645a530cfded1cddc74a8cffbf9ed7395f",
+      "bytes": 7
+    },
+    {
+      "path": "nemo/number/quantity_abbr.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/number/quantity_abbr.tsv",
+      "git_blob_sha1": "7dba4f03713c1e05aeafcf64fcc1a62d44865344",
+      "bytes": 107
+    },
+    {
+      "path": "nemo/number/teen.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/number/teen.tsv",
+      "git_blob_sha1": "8e60fa1d3cb3cb8fce06150f33e298bee291462a",
+      "bytes": 109
+    },
+    {
+      "path": "nemo/number/thousand.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/number/thousand.tsv",
+      "git_blob_sha1": "bf30542bb6bc1d32435348cd09be00708993dc7b",
+      "bytes": 261
+    },
+    {
+      "path": "nemo/number/ty.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/number/ty.tsv",
+      "git_blob_sha1": "65f9839fda6de480d5b9601ecbc2989749716906",
+      "bytes": 69
+    },
+    {
+      "path": "nemo/number/zero.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/number/zero.tsv",
+      "git_blob_sha1": "a1b116c10f09fab957175a55f4e19530db49cb3d",
+      "bytes": 7
+    },
+    {
+      "path": "nemo/ordinal/digit.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/ordinal/digit.tsv",
+      "git_blob_sha1": "4b7fc24f1606194e7da3b936bb7413eee5723dea",
+      "bytes": 105
+    },
+    {
+      "path": "nemo/ordinal/teen.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/ordinal/teen.tsv",
+      "git_blob_sha1": "496fefc086d195f89f422f015594cdbe17158e1b",
+      "bytes": 14
+    },
+    {
+      "path": "nemo/whitelist/tts.tsv",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "nemo_text_processing/text_normalization/en/data/whitelist/tts.tsv",
+      "git_blob_sha1": "758691676048f0894e2648c9732fdec92da735d9",
+      "bytes": 37237
+    },
+    {
+      "path": "whisper/LICENSE",
+      "repository": "openai/whisper",
+      "revision": "86098128c0b4f24f0e2aa2994de830614b474227",
+      "license": "MIT",
+      "upstream_path": "LICENSE",
+      "git_blob_sha1": "d25552598bb9c5400612159ed4bab92ce12a5ce5",
+      "bytes": 1063
+    },
+    {
+      "path": "whisper/english.json",
+      "repository": "openai/whisper",
+      "revision": "86098128c0b4f24f0e2aa2994de830614b474227",
+      "license": "MIT",
+      "upstream_path": "whisper/normalizers/english.json",
+      "git_blob_sha1": "74a1c3521d9af4a84a0aa65d95b0859138640799",
+      "bytes": 56128
+    }
+  ],
+  "external": {
+    "mfa_uk": {
+      "repository": "MontrealCorpusTools/mfa-models",
+      "revision": "153c48994616c26baf491817f117f11f380e0c9d",
+      "release": "dictionary-english_uk_mfa-v3.1.0",
+      "license": "CC-BY-4.0",
+      "upstream_path": "dictionary/english/uk_mfa/english_uk_mfa.dict",
+      "git_blob_sha1": "6aa401dfd400ea41d838db554ff0c0947fcbe86d",
+      "bytes": 1345300,
+      "attribution": "Michael McAuliffe and Morgan Sonderegger, English (UK) MFA dictionary v3.1.0 (2024)"
+    }
+  }
+}
