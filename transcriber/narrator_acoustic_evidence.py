@@ -29,7 +29,9 @@ def model_digest(directory):
     if directory.is_symlink() or not directory.is_dir():
         raise SynthesisError("Invalid local Vosk model directory")
     digest = hashlib.sha256()
-    paths = sorted(directory.rglob("*"))
+    # Case-sensitive, component-wise order on every platform. Sorting Path objects is case-insensitive on Windows,
+    # which gave the same model bytes a different digest there than on macOS and Linux.
+    paths = sorted(directory.rglob("*"), key=lambda path: path.relative_to(directory).parts)
     files = 0
     for path in paths:
         if path.is_symlink():

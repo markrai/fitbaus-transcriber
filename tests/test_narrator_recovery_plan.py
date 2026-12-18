@@ -100,3 +100,19 @@ class VoskVersionTests(unittest.TestCase):
                         mock.patch("importlib.metadata.version", return_value=installed), \
                         self.assertRaisesRegex(SynthesisError, "Unsupported Vosk package version"):
                     acoustic.VoskProbe(root, digest)
+
+    def test_model_digest_order_is_the_same_on_every_platform(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "graph" / "phones").mkdir(parents=True)
+            names = ["README", "am.mdl", "graph/Gr.fst", "graph/disambig.int", "graph/phones/word.int", "graph/phones.txt"]
+            for name in names:
+                (root / name).write_bytes(name.encode())
+            # Byte-wise, component by component: what POSIX path sorting has always produced.
+            expected = hashlib.sha256()
+            for name in ["README", "am.mdl", "graph/Gr.fst", "graph/disambig.int", "graph/phones/word.int",
+                         "graph/phones.txt"]:
+                expected.update(name.encode() + b"\0")
+                expected.update(hashlib.sha256(name.encode()).digest())
+            self.assertEqual(acoustic.model_digest(root), expected.hexdigest())

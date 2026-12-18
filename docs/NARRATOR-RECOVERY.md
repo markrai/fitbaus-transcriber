@@ -16,7 +16,7 @@ Output must be outside the parent directory and must not already exist. A before
 
 ## Separate acoustic evidence
 
-The optional runner supports Vosk/Kaldi with a local English model and Vosk 0.3.45 (0.3.44 on macOS, where 0.3.45 is not published) in an isolated environment that already has faster-whisper for audio decoding. It never downloads a model, installs a package or sends expected text to the recognizer. Model digest is a SHA-256 over sorted relative file paths and per-file SHA-256 digests; independently obtain and verify the model and explicitly pin that digest before use.
+The optional runner supports Vosk/Kaldi with a local English model and Vosk 0.3.45 (0.3.44 on macOS, where 0.3.45 is not published) in an isolated environment that already has faster-whisper for audio decoding. It never downloads a model, installs a package or sends expected text to the recognizer. Model digest is a SHA-256 over relative file paths, sorted case-sensitively component by component on every platform (FR.4B: Windows previously sorted case-insensitively and produced a different digest for the same model), and per-file SHA-256 digests; independently obtain and verify the model and explicitly pin that digest before use.
 
 ```sh
 python -m transcriber.narrator_acoustic_evidence --model /path/to/vosk-model --print-model-sha256
