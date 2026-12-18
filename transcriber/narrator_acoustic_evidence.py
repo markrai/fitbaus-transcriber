@@ -4,6 +4,7 @@ import hashlib
 import importlib.metadata
 import io
 from pathlib import Path
+import platform
 import re
 
 from . import narrator_equivalence_v3 as equivalence, narrator_recovery_plan as recovery
@@ -12,7 +13,15 @@ from .narrator_synthesis import SynthesisError, audio_info, bounded_audio, read_
 
 SCHEMA = "fitbaus.narrator-acoustic-evidence/v1"
 VOSK_VERSION = "0.3.45"
+# Vosk 0.3.45 is published for Linux and Windows only. 0.3.44 is the newest macOS build (universal2), and the
+# recovery trial runs on Apple Silicon. Each platform has exactly one accepted version, recorded in the identity.
+PLATFORM_VOSK_VERSIONS = {"Darwin": "0.3.44"}
 STEM = re.compile(r"[0-9]{6}\.l[0-9]\.p[0-9]{2}\.a[0-9]{2}")
+
+
+def pinned_vosk_version(system=None):
+    """The single Vosk release accepted on this platform."""
+    return PLATFORM_VOSK_VERSIONS.get(platform.system() if system is None else system, VOSK_VERSION)
 
 
 def model_digest(directory):
@@ -45,7 +54,8 @@ class VoskProbe:
     def __init__(self, directory, expected_digest):
         if not is_digest(expected_digest) or model_digest(directory) != expected_digest:
             raise SynthesisError("Local Vosk model digest mismatch")
-        if importlib.metadata.version("vosk") != VOSK_VERSION:
+        version = pinned_vosk_version()
+        if importlib.metadata.version("vosk") != version:
             raise SynthesisError("Unsupported Vosk package version")
         from vosk import Model, KaldiRecognizer
         from faster_whisper.audio import decode_audio
@@ -53,7 +63,7 @@ class VoskProbe:
         self.recognizer = KaldiRecognizer
         self.decode_audio = decode_audio
         self.directory = Path(directory)
-        self.identity = {"engine": "vosk-kaldi", "package_version": VOSK_VERSION,
+        self.identity = {"engine": "vosk-kaldi", "package_version": version,
                          "model_sha256": expected_digest, "language": "en",
                          "sample_rate": 16000, "decoder": "faster_whisper.audio.decode_audio",
                          "decoder_package_version": importlib.metadata.version("faster-whisper"),
