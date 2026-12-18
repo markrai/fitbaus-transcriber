@@ -7,3 +7,5 @@ research/stem/renderer/*.mjs text eol=lf
 research/stem/renderer/*.json text eol=lf
 
 transcriber/narrator_resources/** -text
+
+tests/fixtures/narrator_linguistic/** -text
