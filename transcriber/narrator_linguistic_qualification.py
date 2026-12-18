@@ -7,6 +7,7 @@ import re
 
 from . import narrator_equivalence as v2, narrator_equivalence_v3 as v3
 from . import narrator_presentation as presentation
+from . import narrator_presentation_v5_candidate as candidate
 from .narrator_linguistic_resources import Catalog, relative_path, verify_bytes
 from .narrator_synthesis import SynthesisError
 
@@ -105,6 +106,14 @@ def score(row):
         result["equivalence"][name] = {"status": aggregate, "alternatives": findings}
     if row["suite"] == "nemo":
         result["presentation"] = presentation_result(row["source"], row["references"])
+        try:
+            proposed = candidate.propose(row["source"])
+            compact = lambda value: re.sub(r"\s+", " ", value.strip())
+            proposed["status"] = ("reference-text-match" if any(compact(proposed["spoken"]) == compact(r)
+                                  for r in row["references"]) else "different-text")
+        except SynthesisError as exc:
+            proposed = {"status": "unscorable", "error": str(exc)}
+        result["presentation_candidate"] = proposed
     return result
 
 
@@ -140,7 +149,9 @@ def main():
     args = parser.parse_args()
     report = run(args.fixtures)
     args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps({"identity": NAME, "suite_sizes": report["suite_sizes"], "out": str(args.out)},
+    print(json.dumps({"identity": NAME, "suite_sizes": report["suite_sizes"], "summary": report["summary"],
+                      "presentation": {field: dict(Counter(row[field]["status"] for row in report["rows"] if field in row))
+                                       for field in ("presentation", "presentation_candidate")}, "out": str(args.out)},
                      ensure_ascii=False, sort_keys=True))
 
 
