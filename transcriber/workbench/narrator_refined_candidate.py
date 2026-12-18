@@ -117,3 +117,11 @@ def validate_refined(candidate):
     if make_candidate(base, candidate["sentence_refinement"]) != candidate:
         raise SynthesisError("Refined windows do not reproduce the original source and frozen cuts")
     return refined_ranges(base, candidate["sentence_refinement"])
+
+
+def provenance(candidate):
+    refinement = candidate["sentence_refinement"]
+    return {"base_candidate_sha256": candidate["base_candidate_sha256"],
+            "policy": refinement["policy"], "model_sha256": refinement["model_sha256"],
+            "versions": refinement["versions"], "attempted_pieces": len(refinement["pieces"]),
+            "accepted_boundaries": sum(len(piece["cuts"]) for piece in refinement["pieces"])}
