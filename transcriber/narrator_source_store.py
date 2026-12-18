@@ -11,6 +11,7 @@ from .contract import AudioIdentity, Cue, TranscriptWindow, MAX_WINDOW_MS, MAX_C
 from .jobs import MAX_RESULT_BYTES
 from .narrator_synthesis import canonical, is_digest, seal, sha, SAMPLE_RATE
 from .workbench.narrator_timing import PIECE_SCHEMA, candidate_windows, milliseconds
+from .workbench.narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined
 
 BINDING_SCHEMA = "fitbaus.narrator-source-revision-binding/v1"
 SCHEMA = "fitbaus.narrator-staged-source/v1"
@@ -45,11 +46,12 @@ def validate_bundle(raw, expected, config):
     checked_seal(binding, "binding_sha256")
     checked_seal(candidate, "candidate_sha256")
     if (binding["binding_sha256"] != expected or binding["schema"] != BINDING_SCHEMA
-            or candidate["schema"] != PIECE_SCHEMA
+            or candidate["schema"] not in (PIECE_SCHEMA, REFINED_SCHEMA)
             or any(row.get("publication_authorized") is not False
                    or row.get("playback_qualified") is not False
                    or row.get("text_basis") != "intended-source-text" for row in (binding, candidate))
-            or candidate.get("timing_granularity") != "accepted-piece"
+            or candidate.get("timing_granularity") != (GRANULARITY if candidate["schema"] == REFINED_SCHEMA else "accepted-piece")
+            or binding.get("timing_granularity", "accepted-piece") != candidate["timing_granularity"]
             or binding.get("remote_audio_verified") is not True
             or binding.get("remote_primary_epub_verified") is not True
             or binding.get("source_address_sha256") != sha(canonical(config.base_url))):
@@ -114,6 +116,8 @@ def validate_bundle(raw, expected, config):
         previous, last_segment, last_piece = b, segment, piece
     if abs(previous - frames) > 24 or timing.get("duration_delta_frames") != frames - previous:
         raise ValueError("Incomplete retained audio coverage")
+    if candidate["schema"] == REFINED_SCHEMA:
+        ranges = validate_refined(candidate)
     windows = candidate_windows({"segments": []}, candidate["timing"], ranges=ranges)
     if windows != candidate["windows"]:
         raise ValueError("Narration windows do not reproduce retained piece ranges")
@@ -268,5 +272,5 @@ def preview(data_dir, source, token, item_id, revision, start, end):
     if sha(current) != snapshot:
         raise SourceError("stale_revision")
     return {"schema": SCHEMA, "state": "staged", "binding_sha256": binding_id,
-            "text_basis": "intended-source-text", "timing_granularity": "accepted-piece",
+            "text_basis": "intended-source-text", "timing_granularity": binding.get("timing_granularity", "accepted-piece"),
             "publication_authorized": False, "playback_qualified": False, "window": value}
