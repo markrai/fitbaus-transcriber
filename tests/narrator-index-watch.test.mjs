@@ -473,3 +473,17 @@ test("a new delivery has its own retry budget", () => {
     watch.settle(current, "indexed", 4);
     assert.equal(watch.attempts, 1);
 });
+
+
+test("review progress distinguishes processed from verified", () => {
+    const {context, node} = narratorHarness();
+    vm.runInContext('showBookProgress({state: "needs_review", segment_count: 596, completed_segments: 537, needs_review_segments: 59})', context);
+    assert.equal(node("book-percent").textContent, "100% processed");
+    assert.equal(node("book-progress").value, 596);
+    assert.match(node("book-progress-note").textContent, /537 \/ 596 verified/);
+    assert.match(node("book-progress-note").textContent, /59 require review/);
+    assert.match(node("book-progress-note").textContent, /0 unprocessed/);
+    vm.runInContext('showBookProgress({state: "needs_review", segment_count: 10, completed_segments: 4, needs_review_segments: 2})', context);
+    assert.equal(node("book-percent").textContent, "60% processed");
+    assert.match(node("book-progress-note").textContent, /4 unprocessed/);
+});

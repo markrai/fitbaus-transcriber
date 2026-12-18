@@ -807,6 +807,16 @@ function showBookProgress(book) {
         if (book.state === "ready") {
             percent.textContent = "100%";
             bar.setAttribute("aria-label", "Audiobook complete");
+        } else if (book.state === "needs_review") {
+            const flagged = Number.isInteger(book.needs_review_segments) ? book.needs_review_segments : 0;
+            const processed = Math.min(book.segment_count, book.completed_segments + flagged);
+            percent.textContent = Math.floor(100 * processed / book.segment_count) + "% processed";
+            bar.value = processed;
+            bar.setAttribute("aria-label", "Passages processed, including passages needing review");
+            note.textContent = book.completed_segments + " / " + book.segment_count + " verified · " +
+                flagged + " require review · " + (book.segment_count - processed) +
+                " unprocessed · synthesis paused; mastering awaits verification.";
+            note.hidden = false;
         } else if (book.state === "running") {
             const detail = [book.completed_segments + " / " + book.segment_count + " verified segments"];
             if (book.eta_state === "estimated" && Number.isFinite(book.segments_per_minute) &&
