@@ -152,8 +152,10 @@ def chosen(path, value):
 
 def retryable(value):
     evidence = value["evaluation"]
-    return bool(evidence["shared_defects"] or set(evidence["physical_reasons"]) &
-                {"duration-short", "silence"})
+    physical = set(evidence["physical_reasons"])
+    if physical & {"over-cap", "token-limit-or-unknown", "duration-long"}:
+        return False
+    return bool(evidence["shared_defects"] or physical & {"duration-short", "silence"})
 
 
 def run(directory, plan, manifest, workspace, primary, independent, *, renderer=None,
@@ -237,9 +239,11 @@ def run(directory, plan, manifest, workspace, primary, independent, *, renderer=
                                 break
                             write_once(reservation, reserved)
                             rendered += 1
-                            raw, render = renderer.attempt(expected, route)
-                            audio_info(raw)
-                            renderer.release()
+                            try:
+                                raw, render = renderer.attempt(expected, route)
+                                audio_info(raw)
+                            finally:
+                                renderer.release()
                             ensure_regular_destination(raw_path)
                             atomic_bytes(raw_path, raw)
                             write_once(render_path, {"origin": origin, "audio_sha256": sha(raw), "render": render})
@@ -267,6 +271,7 @@ def run(directory, plan, manifest, workspace, primary, independent, *, renderer=
                        "acceptance_authorized": False}, "report_sha256")
         if preview and report["complete"]:
             assemble_preview(target, plan, report)
+        ensure_regular_destination(target / "status.json")
         atomic_bytes(target / "status.json", canonical(report))
     return target, report
 
@@ -294,6 +299,7 @@ def assemble_preview(target, plan, report):
     with output.open("rb") as stream:
         for block in iter(lambda: stream.read(1 << 20), b""):
             digest.update(block)
+    ensure_regular_destination(target / "EXPERIMENTAL-program.json")
     atomic_bytes(target / "EXPERIMENTAL-program.json", canonical(
         {"report_sha256": report["report_sha256"], "audio_sha256": digest.hexdigest(),
          "chapters": chapters, "seconds": seconds, "acceptance_authorized": False}))
