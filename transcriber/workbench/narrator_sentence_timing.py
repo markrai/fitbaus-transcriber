@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import importlib.metadata
 import io
-import math
 from pathlib import Path
 import shutil
 import sys
@@ -20,6 +19,7 @@ from .audiobook_library import open_verified, record_for
 from .narrator_alignment import checkpoint_reader, reconstruct_timeline
 from .narrator_piece_timing import collect_ranges
 from . import narrator_pause_timing as pause_timing
+from .narrator_word_evidence import finite_real
 from .narrator_timing import build_candidate, checked_plan, checked_timeline
 
 SCHEMA = "fitbaus.narrator-sentence-timing-pilot/v1"
@@ -66,8 +66,8 @@ def measure_sentences(row, words):
             return None, "invalid_word_evidence"
         if normalized_words(word["text"]) != [token]:
             return None, "word_mismatch"
-        start, end, probability = (word.get(key) for key in ("start_s", "end_s", "probability"))
-        if (any(type(v) not in (float, int) or not math.isfinite(v) for v in (start, end, probability))
+        start, end, probability = (finite_real(word.get(key)) for key in ("start_s", "end_s", "probability"))
+        if (any(v is None for v in (start, end, probability))
                 or not MIN_PROBABILITY <= probability <= 1):
             return None, "uncertain_word"
         start_frame, end_frame = round(start * SAMPLE_RATE), round(end * SAMPLE_RATE)
@@ -168,13 +168,14 @@ class OfflineWords:
                 for word in segment.words or ():
                     if len(words) >= MAX_WORDS:
                         raise SynthesisError("Pilot recognition exceeds word limit")
-                    words.append({"text": word.word, "start_s": word.start, "end_s": word.end,
-                                  "probability": word.probability})
+                    words.append({"text": word.word, "start_s": finite_real(word.start),
+                                  "end_s": finite_real(word.end),
+                                  "probability": finite_real(word.probability)})
         return words
 
 
 def development_exclusions(report, candidate, ranges):
-    if (not isinstance(report, dict) or report.get("schema") != SCHEMA
+    if (not isinstance(report, dict) or report.get("schema") not in (SCHEMA, BOUNDARY_SCHEMA)
             or any(report.get(key) != candidate[key] for key in
                    ("job_id", "book_id", "m4b_sha256", "timeline_sha256"))
             or seal({k: v for k, v in report.items() if k != "pilot_sha256"}, "pilot_sha256") != report):
@@ -196,7 +197,31 @@ def development_exclusions(report, candidate, ranges):
     return excluded
 
 
-def run_pilot(config, job, ffprobe, model_path, count, *, development_report=None):
+def exclusion_history(reports, candidate, ranges):
+    if not reports or reports[0].get("schema") != SCHEMA:
+        raise SynthesisError("Supply the original strict pilot first")
+    excluded, digests = set(), []
+    for report in reports:
+        if report.get("schema") == BOUNDARY_SCHEMA:
+            parents = report.get("development_pilot_sha256s",
+                                 [report.get("development_pilot_sha256")])
+            if (parents != digests or report.get("excluded_pieces") !=
+                    [list(key) for key in sorted(excluded)]):
+                raise SynthesisError("Prior pause pilot exclusion history is incomplete or changed")
+        elif digests:
+            raise SynthesisError("Only one original strict pilot is supported")
+        keys = development_exclusions(report, candidate, ranges)
+        if keys & excluded or report["pilot_sha256"] in digests:
+            raise SynthesisError("Prior pilot samples overlap")
+        if (report.get("model_sha256") != reports[0].get("model_sha256")
+                or report.get("versions") != reports[0].get("versions")):
+            raise SynthesisError("Prior pilot model or runtime differs")
+        excluded.update(keys)
+        digests.append(report["pilot_sha256"])
+    return excluded, digests
+
+
+def run_pilot(config, job, ffprobe, model_path, count, *, development_report=None, prior_reports=()):
     candidate = build_candidate(config, job, ffprobe, reconstruct=True, piece_timing=True)
     record, path = record_for(config, job)
     with open_verified(config, job, record)[0]:
@@ -207,8 +232,10 @@ def run_pilot(config, job, ffprobe, model_path, count, *, development_report=Non
         if (record["book_id"] != candidate["book_id"] or timeline["timeline_sha256"] != candidate["timeline_sha256"]
                 or ranges != candidate["piece_ranges"]):
             raise SynthesisError("Pilot inputs differ from verified source candidate")
-        excluded = (development_exclusions(development_report, candidate, ranges)
-                    if development_report is not None else set())
+        reports = [development_report, *prior_reports] if development_report is not None else []
+        if prior_reports and not reports:
+            raise SynthesisError("Original strict pilot required")
+        excluded, digests = exclusion_history(reports, candidate, ranges) if reports else (set(), [])
         selected, eligible = select_pieces(ranges, count, excluded=excluded)
         if development_report is not None and len(selected) != count:
             raise SynthesisError("Not enough fresh eligible pieces for the frozen pilot")
@@ -273,6 +300,7 @@ def run_pilot(config, job, ffprobe, model_path, count, *, development_report=Non
                  "results": results,
                  **({"boundary_policy": pause_timing.settings(),
                      "development_pilot_sha256": development_report["pilot_sha256"],
+                     "development_pilot_sha256s": digests,
                      "excluded_pieces": [list(key) for key in sorted(excluded)],
                      "accepted_boundaries": sum(b["state"] == "accepted" for row in results for b in row["boundaries"]),
                      "total_boundaries": sum(len(row["boundaries"]) for row in results),
@@ -290,7 +318,8 @@ def main(argv=None):
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--model-directory", type=Path, required=True)
     parser.add_argument("--sample-count", type=int, default=8, choices=range(1, MAX_PIECES + 1))
-    parser.add_argument("--exclude-pilot", type=Path, help="Use frozen pause policy on fresh pieces, excluding the exact earlier development report")
+    parser.add_argument("--exclude-pilot", type=Path, action="append", default=[],
+                        help="Repeat in chronological order: original strict pilot, then every examined pause pilot")
     args = parser.parse_args(argv)
     from .narrator import read_config
 
@@ -298,12 +327,14 @@ def main(argv=None):
         executable = shutil.which("ffprobe")
         if executable is None:
             raise SynthesisError("FFprobe not found on PATH")
-        prior = read_object(args.exclude_pilot, MAX_PILOT_BYTES) if args.exclude_pilot else None
-        if args.exclude_pilot and not isinstance(prior, dict):
+        if len(args.exclude_pilot) > 16:
+            raise SynthesisError("Too many prior pilot reports")
+        reports = [read_object(path, MAX_PILOT_BYTES) for path in args.exclude_pilot]
+        if any(not isinstance(report, dict) for report in reports):
             raise SynthesisError("Invalid development report")
         result = run_pilot(read_config(), args.job_id, executable,
                            args.model_directory.resolve(strict=True), args.sample_count,
-                           development_report=prior)
+                           development_report=reports[0] if reports else None, prior_reports=reports[1:])
         sys.stdout.write(canonical(result).decode("ascii") + "\n")
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError):
         print("Sentence timing pilot blocked: check retained inputs, decoded integrity and local model.",
