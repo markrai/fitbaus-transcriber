@@ -136,3 +136,5 @@ Combined LR.2 / FR.3B / FR.3C-D offline follow-up: CI corpus report, `spoken-v5-
 FR.4A recovery foundation: sealed-parent read-only inventory and recovery manifest, exact attempt/audio binding, deterministic accepted controls, optional distinct local Vosk evidence runner. See [NARRATOR-RECOVERY.md](NARRATOR-RECOVERY.md). No derived checkpoint writer or production acceptance yet.
 
 FR.4A follow-up: compare inherited presentation identities, produce sealed acoustic triage ledger, record #244 CI corpus findings. Target re-verification and production derived commits remain separate gates.
+
+FR.4A execution trial: independent dual-transcript and physical checks, isolated content-addressed workspace, restart-safe candidate receipts and bounded same-layout retries under GPU ownership. Existing mastering assembly can create an experimental WAV only when complete. Workbench review progress distinguishes processed from verified. Production contract, resegmentation and delivery remain gated on physical qualification.
