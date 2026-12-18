@@ -52,6 +52,10 @@ class Catalog:
         """Return an exact upstream mapping or None; not a proof of spoken equivalence."""
         return self._spellings.get(word)
 
+    def spelling_pairs(self):
+        """Return exact upstream candidate pairs in stable lexical order."""
+        return tuple(sorted(self._spellings.items()))
+
     def nemo_rows(self, table):
         """Return raw ordered TSV columns, including duplicate keys and alternative readings."""
         name = "nemo/" + relative_path(table).as_posix()

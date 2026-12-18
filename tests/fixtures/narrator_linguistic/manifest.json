@@ -1,0 +1,186 @@
+{
+  "schema": "fitbaus.narrator-linguistic-fixtures/v1",
+  "identity": "linguistic-fixtures-v1",
+  "files": [
+    {
+      "path": "nemo/test_cases_address.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_address.txt",
+      "git_blob_sha1": "08c5f76882ef9c29398d121a51ec8db7164b30c2",
+      "bytes": 913
+    },
+    {
+      "path": "nemo/test_cases_cardinal.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_cardinal.txt",
+      "git_blob_sha1": "e81ebb5d14fe4b3696ddfd5e3183c81d4e906b6a",
+      "bytes": 814
+    },
+    {
+      "path": "nemo/test_cases_date.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_date.txt",
+      "git_blob_sha1": "95bfb9172602b8f004d6d9d386c087d8a1e01eae",
+      "bytes": 2154
+    },
+    {
+      "path": "nemo/test_cases_decimal.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_decimal.txt",
+      "git_blob_sha1": "9fa6150189855498c9bac622654fc8c1f6ce7243",
+      "bytes": 329
+    },
+    {
+      "path": "nemo/test_cases_electronic.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_electronic.txt",
+      "git_blob_sha1": "49852846346a82e0fc32dbce595b4bf1f1264d59",
+      "bytes": 3039
+    },
+    {
+      "path": "nemo/test_cases_fraction.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_fraction.txt",
+      "git_blob_sha1": "3c2316cb3fc2c3f26b3bb740d24a3288d8c3e665",
+      "bytes": 500
+    },
+    {
+      "path": "nemo/test_cases_math.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_math.txt",
+      "git_blob_sha1": "4975d6fdab0dbc18d1fa30d33e8517d79efaabbf",
+      "bytes": 123
+    },
+    {
+      "path": "nemo/test_cases_measure.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_measure.txt",
+      "git_blob_sha1": "c1981829ff4298bf44f870bbab98033bd2572a5a",
+      "bytes": 954
+    },
+    {
+      "path": "nemo/test_cases_money.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_money.txt",
+      "git_blob_sha1": "1683e7893e6fdf288e5ee2fcdd7c3924910225c0",
+      "bytes": 3328
+    },
+    {
+      "path": "nemo/test_cases_ordinal.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_ordinal.txt",
+      "git_blob_sha1": "d4f0735258ab69bdae630d3af7b83ab906052865",
+      "bytes": 448
+    },
+    {
+      "path": "nemo/test_cases_punctuation.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_punctuation.txt",
+      "git_blob_sha1": "a014ba9e4468140560dcaa69a29bbf9462b8924d",
+      "bytes": 3036
+    },
+    {
+      "path": "nemo/test_cases_punctuation_match_input.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_punctuation_match_input.txt",
+      "git_blob_sha1": "0e2ea0ed08a3ab1f41ec594e200d78290ebbd0e6",
+      "bytes": 891
+    },
+    {
+      "path": "nemo/test_cases_range.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_range.txt",
+      "git_blob_sha1": "867cd8df2e10d279587b6f933548a22ce8abd985",
+      "bytes": 846
+    },
+    {
+      "path": "nemo/test_cases_roman.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_roman.txt",
+      "git_blob_sha1": "2e3790361a65efd46a39b8c278e94d667bd5e37c",
+      "bytes": 81
+    },
+    {
+      "path": "nemo/test_cases_serial.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_serial.txt",
+      "git_blob_sha1": "f142ceb7edabc5fc1b85a560dd52fe9a83c4405f",
+      "bytes": 1066
+    },
+    {
+      "path": "nemo/test_cases_special_text.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_special_text.txt",
+      "git_blob_sha1": "c32983d90a45ba303c53578b9571f6c39edc5942",
+      "bytes": 491
+    },
+    {
+      "path": "nemo/test_cases_telephone.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_telephone.txt",
+      "git_blob_sha1": "fd51e9f5afbc05d0d6084c40ceda777eeaad6890",
+      "bytes": 1433
+    },
+    {
+      "path": "nemo/test_cases_time.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_time.txt",
+      "git_blob_sha1": "36e05d2878bb0fb9b04f785356cc0e8d5d6a4749",
+      "bytes": 650
+    },
+    {
+      "path": "nemo/test_cases_whitelist.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_whitelist.txt",
+      "git_blob_sha1": "8ba5bfd9b9dd5f5991ee18947ffac1b9f81537bf",
+      "bytes": 212
+    },
+    {
+      "path": "nemo/test_cases_word.txt",
+      "repository": "NVIDIA/NeMo-text-processing",
+      "revision": "f884147ccf39f2ccac3485288ce1246f15c5bf98",
+      "license": "Apache-2.0",
+      "upstream_path": "tests/nemo_text_processing/en/data_text_normalization/test_cases_word.txt",
+      "git_blob_sha1": "b83ad7c31b3e4d13be1c3c56f3b92fe9aa822f04",
+      "bytes": 820
+    }
+  ]
+}

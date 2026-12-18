@@ -13,6 +13,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: bash ci.sh tests
+      - name: Offline narrator linguistic diagnostics
+        run: python -m transcriber.narrator_linguistic_qualification --out linguistic-qualification.json
+      - name: Retain linguistic diagnostic report
+        uses: actions/upload-artifact@v4
+        with:
+          name: narrator-linguistic-qualification
+          path: linguistic-qualification.json
+          retention-days: 7
   container:
     runs-on: ubuntu-latest
     steps:

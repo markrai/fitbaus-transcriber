@@ -128,3 +128,7 @@ Update this document when a phase is merged, qualified, deferred or replaced. Re
 | --- | --- | --- |
 | LR.1 Pinned upstream linguistic resources | **Offline resource foundation** | Whisper spelling dictionary, 22 NeMo English tables, original licenses and Git blob integrity; optional pinned UK MFA dictionary. No registered policy or contract change. See [NARRATOR-LINGUISTIC-RESOURCES.md](NARRATOR-LINGUISTIC-RESOURCES.md). |
 | LR.2 Upstream regression and coverage qualification | Pending | Pinned normalization fixtures, negative controls, British pronunciation coverage and retained-evidence replay; no production promotion. |
+
+LR.2: offline pinned normalization fixtures and contrastive harness implemented; execution and qualification pending. See [NARRATOR-LINGUISTIC-QUALIFICATION.md](NARRATOR-LINGUISTIC-QUALIFICATION.md).
+
+Combined LR.2 / FR.3B / FR.3C-D offline follow-up: CI corpus report, `spoken-v5-candidate-v1` source-coordinate proposal and risk detection, `repair-routing-v1` bounded next-action recommendations. Not production-bound. Independent audio evidence, retry execution, derived-job recovery and promotion remain pending.
