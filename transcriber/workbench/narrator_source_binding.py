@@ -2,12 +2,14 @@
 
 import argparse
 from contextlib import redirect_stdout
+from getpass import GetPassWarning
 import os
 import shutil
 import sys
+import time
 
 from transcriber.audiobookshelf import identifier, parse_manifest, SourceError
-from transcriber.narrator_synthesis import SynthesisError, canonical, is_digest, seal
+from transcriber.narrator_synthesis import SynthesisError, canonical, is_digest, seal, sha
 from .audiobook_epub_audit import audit, checked_item, delivery_binding, snapshot
 from .audiobook_library import record_for, open_verified
 from .narrator_timeline import MAX_TIMELINE_BYTES
@@ -82,6 +84,8 @@ def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None):
                   "candidate_sha256": candidate["candidate_sha256"],
                   "timeline_sha256": candidate["timeline_sha256"],
                   "manifest": manifest.to_json(), "delivery_route": binding[4],
+                  "library_id": binding[0], "checked_at": int(time.time()),
+                  "source_address_sha256": sha(canonical(library.source.config.base_url)),
                   "source_id_requires_server_configuration": True,
                   "candidate_duration_ms": candidate_duration,
                   "duration_delta_ms": manifest.duration_ms - candidate_duration,
@@ -119,7 +123,8 @@ def main(argv=None):
             library = authenticate(args.abs_url, args.source_id)
             result = bind_source(config, library, args.job_id, args.item_id, executable)
         sys.stdout.write(canonical(result).decode("ascii") + "\n")
-    except (OSError, ValueError, TypeError, KeyError, RecursionError, RuntimeError, SourceError, EOFError):
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, RuntimeError, SourceError, EOFError,
+            GetPassWarning, OverflowError):
         print("Source binding blocked: verify local candidate, delivery, remote audio/EPUB and source identity.",
               file=sys.stderr)
         return 2
