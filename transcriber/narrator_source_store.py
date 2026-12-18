@@ -11,7 +11,7 @@ from .contract import AudioIdentity, Cue, TranscriptWindow, MAX_WINDOW_MS, MAX_C
 from .jobs import MAX_RESULT_BYTES
 from .narrator_synthesis import canonical, is_digest, seal, sha, SAMPLE_RATE
 from .workbench.narrator_timing import PIECE_SCHEMA, candidate_windows, milliseconds
-from .workbench.narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined
+from .workbench.narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined, provenance
 
 BINDING_SCHEMA = "fitbaus.narrator-source-revision-binding/v1"
 SCHEMA = "fitbaus.narrator-staged-source/v1"
@@ -118,6 +118,10 @@ def validate_bundle(raw, expected, config):
         raise ValueError("Incomplete retained audio coverage")
     if candidate["schema"] == REFINED_SCHEMA:
         ranges = validate_refined(candidate)
+        if binding.get("refinement_provenance") != provenance(candidate):
+            raise ValueError("Bound refinement provenance differs from candidate")
+    elif "refinement_provenance" in binding:
+        raise ValueError("Unexpected refinement provenance for piece timing")
     windows = candidate_windows({"segments": []}, candidate["timing"], ranges=ranges)
     if windows != candidate["windows"]:
         raise ValueError("Narration windows do not reproduce retained piece ranges")
@@ -273,4 +277,6 @@ def preview(data_dir, source, token, item_id, revision, start, end):
         raise SourceError("stale_revision")
     return {"schema": SCHEMA, "state": "staged", "binding_sha256": binding_id,
             "text_basis": "intended-source-text", "timing_granularity": binding.get("timing_granularity", "accepted-piece"),
-            "publication_authorized": False, "playback_qualified": False, "window": value}
+            "publication_authorized": False, "playback_qualified": False, "window": value,
+            **({"refinement_provenance": binding["refinement_provenance"]}
+               if "refinement_provenance" in binding else {})}
