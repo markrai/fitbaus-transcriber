@@ -185,8 +185,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Generate a private, unqualified source-window candidate")
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--reconstruct", action="store_true", help="Rebuild a missing timeline from verified checkpoints; never replace an existing timeline")
-    args = parser.parse_args(argv)
     parser.add_argument("--piece-timing", action="store_true", help="Reuse accepted synthesis piece timing and digital silence edges")
+    args = parser.parse_args(argv)
     from .narrator import read_config
 
     try:
