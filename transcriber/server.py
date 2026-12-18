@@ -63,6 +63,7 @@ class Service(ThreadingHTTPServer):
         self.summary_slot = ProviderAdmission()
         self.section_plan_slot = threading.BoundedSemaphore(1)
         self.visual_slot = threading.BoundedSemaphore(1)
+        self.narrator_source_slot = threading.BoundedSemaphore(2)
         self.relevance_slot = threading.BoundedSemaphore(1)
         self.relevance_retrieval = RelevanceRetrieval()
         self.visual_retrieval = VisualRetrieval()
@@ -454,6 +455,7 @@ class Handler(BaseHTTPRequestHandler):
                 "job_notation_preview_api": bool(self.server.dispatcher and self.server.dispatcher.notation),
                 "stem_relevance_api": bool(self.server.dispatcher and self.server.dispatcher.notation),
                 "prepared_transcripts": True,
+                "narrator_source_api": True,
                 "unattended_background_local": True,
                 "background_job_lifetime_authorization": True,
                 "paired_model_management": True,
@@ -511,6 +513,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, result)
         if self.path == "/v1/models":
             return self._json(200, {"models": self.server.downloads.inventory(), "quota_mib": self.server.config.model_quota_mib})
+        match = re.fullmatch(r"/v1/items/([A-Za-z0-9_-]{1,128})/narrator-source/([0-9a-f]{64})/(0|[1-9][0-9]{0,9})/([1-9][0-9]{0,9})", self.path)
+        if match:
+            item, revision, start, end = match.groups()
+            return self._narrator_source_request(item, revision, int(start), int(end))
         match = re.fullmatch(r"/v1/items/([A-Za-z0-9_-]{1,128})/visuals/([0-9a-f]{64})(?:/([0-9a-f]{64})/png/([0-9a-f]{64}))?", self.path)
         if match:
             return self._visual_request(*match.groups())
@@ -599,6 +605,30 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(result)
         self.close_connection = True
+
+    def _narrator_source_request(self, item_id, revision, start, end):
+        from .narrator_source_publication import published_window, UNAVAILABLE
+        token = self._source_token()
+        if token is None:
+            return
+        service = self.server
+        if not service.narrator_source_slot.acquire(blocking=False):
+            return self._json(429, {"error": "narrator_source_busy"})
+        try:
+            guard = self._device_guard()
+            result = published_window(service.config.data_dir, service.source, token,
+                                      item_id, revision, start, end)
+            if guard is not None and not guard():
+                return self._json(401, {"error": "unauthorized"})
+            return self._json(200, result)
+        except SourceError as error:
+            if error.code == UNAVAILABLE:
+                return self._json(404, {"error": UNAVAILABLE})
+            return self._job_error(error)
+        except (ValueError, TypeError, KeyError, OSError, sqlite3.Error, RecursionError, AttributeError, OverflowError):
+            return self._json(503, {"error": "narrator_source_invalid"})
+        finally:
+            service.narrator_source_slot.release()
 
     def _visual_request(self, item_id, revision, candidate_id, image_id, *, window_start=None):
         token = self._source_token()
