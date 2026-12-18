@@ -14,6 +14,7 @@ from .audiobook_epub_audit import audit, checked_item, delivery_binding, snapsho
 from .audiobook_library import record_for, open_verified
 from .narrator_timeline import MAX_TIMELINE_BYTES
 from .narrator_timing import PIECE_SCHEMA, build_candidate, milliseconds
+from .narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined, provenance
 
 SCHEMA = "fitbaus.narrator-source-revision-binding/v1"
 MAX_DURATION_DELTA_MS = 1
@@ -35,7 +36,7 @@ def checked_manifest(library, item_id, record, binding, candidate):
 
 
 def validate_candidate_identity(candidate, record):
-    if (not isinstance(candidate, dict) or candidate.get("schema") != PIECE_SCHEMA
+    if (not isinstance(candidate, dict) or candidate.get("schema") not in (PIECE_SCHEMA, REFINED_SCHEMA)
             or candidate.get("job_id") != record["job_id"]
             or candidate.get("book_id") != record["book_id"]
             or candidate.get("plan_sha256") != record["plan_sha256"]
@@ -46,13 +47,15 @@ def validate_candidate_identity(candidate, record):
             or candidate.get("publication_authorized") is not False
             or candidate.get("playback_qualified") is not False
             or candidate.get("text_basis") != "intended-source-text"
-            or candidate.get("timing_granularity") != "accepted-piece"
+            or candidate.get("timing_granularity") != (GRANULARITY if candidate["schema"] == REFINED_SCHEMA else "accepted-piece")
             or seal({key: value for key, value in candidate.items() if key != "candidate_sha256"},
                     "candidate_sha256") != candidate):
         raise SynthesisError("Private source candidate does not match the mastered book")
+    if candidate["schema"] == REFINED_SCHEMA:
+        validate_refined(candidate)
 
 
-def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None):
+def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None, model_directory=None):
     if not is_digest(job):
         raise SynthesisError("Invalid narration job ID")
     item_id = identifier(item_id)
@@ -60,6 +63,9 @@ def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None):
     binding = delivery_binding(config, library, record)
     candidate = build_candidate(config, job, ffprobe, ffmpeg=ffmpeg,
                                 reconstruct=True, piece_timing=True)
+    if model_directory is not None:
+        from .narrator_full_refinement import refine_candidate
+        candidate = refine_candidate(config, job, candidate, model_directory)
     validate_candidate_identity(candidate, record)
     manifest, before = checked_manifest(library, item_id, record, binding, candidate)
     report = audit(config, library, job, item_id)
@@ -91,7 +97,9 @@ def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None):
                   "duration_delta_ms": manifest.duration_ms - candidate_duration,
                   "remote_audio_verified": True, "remote_primary_epub_verified": True,
                   "text_basis": "intended-source-text", "playback_qualified": False,
-                  "publication_authorized": False}, "binding_sha256")
+                  "publication_authorized": False,
+                  **({"timing_granularity": GRANULARITY, "refinement_provenance": provenance(candidate)}
+                     if candidate["schema"] == REFINED_SCHEMA else {})}, "binding_sha256")
     result = {"binding": proof, "candidate": candidate}
     if len(canonical(result)) > MAX_TIMELINE_BYTES:
         raise SynthesisError("Private bound candidate exceeds its size limit")
@@ -104,6 +112,7 @@ def main(argv=None):
     parser.add_argument("--item-id", required=True)
     parser.add_argument("--source-id", required=True, help="Operator-configured transcriber source ID")
     parser.add_argument("--abs-url", default=os.environ.get("FITBAUS_ABS_URL"))
+    parser.add_argument("--refine-model-directory", help="Explicit offline full-book refinement with an existing local Whisper model")
     args = parser.parse_args(argv)
     if not args.abs_url:
         parser.error("Provide --abs-url or FITBAUS_ABS_URL")
@@ -121,7 +130,8 @@ def main(argv=None):
         config = read_config()
         with redirect_stdout(sys.stderr):
             library = authenticate(args.abs_url, args.source_id)
-            result = bind_source(config, library, args.job_id, args.item_id, executable)
+            result = bind_source(config, library, args.job_id, args.item_id, executable,
+                                 model_directory=args.refine_model_directory)
         sys.stdout.write(canonical(result).decode("ascii") + "\n")
     except (OSError, ValueError, TypeError, KeyError, RecursionError, RuntimeError, SourceError, EOFError,
             GetPassWarning, OverflowError):

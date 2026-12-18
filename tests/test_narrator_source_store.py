@@ -10,6 +10,8 @@ from transcriber.audiobookshelf import SourceConfig, SourceError, parse_manifest
 from transcriber.narrator_synthesis import canonical, seal, sha
 from transcriber.narrator_source_store import stage, preview, database_path, validate_bundle
 from transcriber.workbench.narrator_timing import candidate_windows
+from transcriber.workbench.narrator_refined_candidate import make_candidate, provenance, GRANULARITY
+from transcriber.workbench.narrator_pause_timing import settings
 
 
 AUDIO = b"mastered audiobook"
@@ -108,6 +110,41 @@ class NarratorSourceStoreTests(unittest.TestCase):
                          [{"start_ms": 0, "end_ms": 1000, "text": "Read this."}])
         self.assertIn("/api/items/book/file/audio", self.remote.reads)
         self.assertIn("/api/items/book/file/epub", self.remote.reads)
+
+    def test_refined_candidate_stages_with_separate_provenance(self):
+        self.remote.item["media"]["tracks"][0]["duration"] = 20
+        self.remote.item["media"]["audioFiles"][0]["duration"] = 20
+        value = bundle(self.remote)
+        base = value["candidate"]
+        row = base["piece_ranges"][0]
+        text = "Some people walked home. Then they made dinner."
+        row.update(source_text=text, source_text_sha256=sha(text.encode()),
+                   source_end_char=len(text), end_frame=480000, untrimmed_end_frame=480000)
+        base["timing"]["duration_frames"] = 480000
+        base["windows"] = candidate_windows({}, base["timing"], ranges=[row])
+        base = seal({k: v for k, v in base.items() if k != "candidate_sha256"}, "candidate_sha256")
+        candidate = make_candidate(base, {
+            "policy": settings(), "model_sha256": "9" * 64,
+            "versions": {"faster-whisper": "1.2.1"},
+            "pieces": [{"segment_index": 0, "piece_index": 0,
+                        "source_text_sha256": row["source_text_sha256"], "probe_audio_sha256": "8" * 64,
+                        "cuts": [{"source_offset": text.index("Then"), "cut_frame": 240000,
+                                  "pause_start_frame": 235200, "pause_end_frame": 244800,
+                                  "anchor_end_frame": 235200, "anchor_start_frame": 244800,
+                                  "observed_word_index": 4}]}]})
+        proof = value["binding"]
+        proof.update(candidate_sha256=candidate["candidate_sha256"], candidate_duration_ms=20000,
+                     timing_granularity=GRANULARITY, refinement_provenance=provenance(candidate))
+        proof = seal({k: v for k, v in proof.items() if k != "binding_sha256"}, "binding_sha256")
+        self.value = {"binding": proof, "candidate": candidate}
+        self.ident = proof["binding_sha256"]
+        self.revision = proof["manifest"]["audio_revision"]
+        self.stage()
+        result = preview(self.root, self.remote, "token", "book", self.revision, 0, 20000)
+        self.assertEqual(result["timing_granularity"], GRANULARITY)
+        self.assertEqual(result["refinement_provenance"], provenance(candidate))
+        self.assertEqual(len(result["window"]["cues"]), 2)
+        self.assertFalse(result["publication_authorized"])
 
     def test_auth_required_before_staging_and_preview(self):
         self.remote.allowed = False
