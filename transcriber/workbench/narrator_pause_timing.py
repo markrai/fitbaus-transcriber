@@ -1,11 +1,11 @@
 """Conservative independent sentence boundary evidence from words and retained PCM."""
 
-import math
 
 from transcriber.narrator_fidelity import normalized_words
 from transcriber.narrator_planner import sentence_starts
 from transcriber.narrator_synthesis import SAMPLE_RATE, SynthesisError, audio_info
 from .audiobook import read_wav
+from .narrator_word_evidence import finite_real
 
 POLICY = "unique-local-anchors-pause-v1"
 ANCHOR_WORDS = 3
@@ -38,8 +38,8 @@ def word_evidence(words, duration):
         if not isinstance(word, dict) or not isinstance(word.get("text"), str):
             raise SynthesisError("Invalid word evidence")
         normalized = normalized_words(word["text"])
-        a, b, p = (word.get(key) for key in ("start_s", "end_s", "probability"))
-        valid = all(type(v) in (int, float) and math.isfinite(v) for v in (a, b, p))
+        a, b, p = (finite_real(word.get(key)) for key in ("start_s", "end_s", "probability"))
+        valid = all(v is not None for v in (a, b, p))
         timing = None
         if valid and 0 <= a < b <= duration / SAMPLE_RATE and MIN_PROBABILITY <= p <= 1:
             timing = (round(a * SAMPLE_RATE), round(b * SAMPLE_RATE))
