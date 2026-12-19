@@ -110,9 +110,11 @@ def draft(directory, plan, *, candidates=None, blocked=None):
     repaired_count = integrate(request, candidates, blocked)
     if repaired_count:
         counts["repair-candidate"] = repaired_count
-        for (index, piece), (_, items) in candidates.items():
-            for item in items:
-                findings.append({"segment_index": index, "piece": piece, "status": "repair-candidate",
+        for (index, _), (covered, items) in candidates.items():
+            for part, item in enumerate(items):
+                # A boundary repair's projections replace consecutive pieces; label each by the piece it replaces.
+                findings.append({"segment_index": index, "piece": covered[min(part, len(covered) - 1)],
+                                 "status": "repair-candidate",
                                  "reasons": ["targeted-repair-candidate"], "text": item["projection"]["spoken"],
                                  "audio_sha256": item["audio_sha256"]})
     result = {"state": "proposal", "proposal_sha256": sha(canonical(request)),

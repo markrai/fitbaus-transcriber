@@ -42,9 +42,38 @@ class PlanningTests(unittest.TestCase):
         readings[0][0]["verification"]["checks"]["content"]["second"]["differences"] = []
         self.assertIsNone(self.task("The sky [the moon] was clear.", readings))
 
+    def test_two_of_three_takes_suffice_when_one_garbles_the_same_spot(self):
+        # Frankenstein passage 404: two takes say "quote", the third garbles the same words as "fairy".
+        readings = history("extra", "", "quote", count=3)
+        other = {"kind": "substitution", "expected": "very", "heard": "fairy", "start": 2}
+        readings[1][0]["verification"]["checks"]["content"] = {"differences": [other], "second": {"differences": [other]}}
+        task = self.task('He said "come here" and left.', readings)
+        self.assertEqual(task["projections"][0]["spoken"], "He said come here and left.")
+        readings[2][0]["verification"]["checks"]["content"] = readings[1][0]["verification"]["checks"]["content"]
+        self.assertIsNone(self.task('He said "come here" and left.', readings))
+        readings = history("extra", "", "quote", count=3)
+        readings[2][0]["outcome"] = "passed"
+        self.assertIsNone(self.task('He said "come here" and left.', readings))
+
     def test_no_general_rewrite_or_unbalanced_quote(self):
         self.assertIsNone(self.task("September 2d.", history("substitution", "second", "two")))
         self.assertIsNone(self.task('He said "come here.', history("extra", "", "quote")))
+
+
+class CandidateRuleTests(unittest.TestCase):
+    def test_spelling_variants_and_closing_stock_phrase_are_set_aside_as_in_production(self):
+        # Frankenstein repairs 400 and 405: archaic spellings are always transcribed in modern form.
+        found, aside = targeted.reportable("We went from Strasburgh to Mainz with Clerval.",
+                                           "We went from Strasbourg to Mainz with Clairvill. Thank you.")
+        self.assertEqual(found, [])
+        self.assertEqual(sorted(e["kind"] for e in aside), ["extra", "variant", "variant"])
+
+    def test_wrong_words_and_garbled_names_still_hold(self):
+        self.assertTrue(targeted.reportable("The east wind rose.", "The west wind rose.")[0])
+        self.assertTrue(targeted.reportable("Your affectionate brother, R. Walton.",
+                                            "Your affectionate brother, Chauf Aham.")[0])
+        self.assertTrue(targeted.reportable("Thank you, he said, and left.", "He said, and left.")[0])
+        self.assertTrue(targeted.reportable("He came home.", "He came home quote.")[0])
 
 
 class Renderer:
