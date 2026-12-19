@@ -37,7 +37,8 @@ class LocalEditionTests(unittest.TestCase):
             self.app.start_local_edition({"job_id": self.job})
         return self.book["local_edition"]
 
-    def fake_assemble(self, directory, plan, ledger, *args):
+    def fake_assemble(self, directory, plan, ledger, *args, **kwargs):
+        self.assertIs(kwargs.get("limited"), True)
         raw = b"fixture audio"
         path = directory / edition.AUDIO
         path.write_bytes(raw)
@@ -73,6 +74,30 @@ class LocalEditionTests(unittest.TestCase):
         path.write_bytes(b"changed audio")
         with self.assertRaises(narrator.NarratorUIError):
             self.app.open_local_edition(self.job, local["completion_id"])
+
+    def test_existing_linear_pointer_recovers_without_remastering(self):
+        proposal = self.prepare()
+        root = edition.workspace(self.book["config"], self.job, create=True)
+        directory = edition.opened(self.book)
+        request, _ = edition.draft(directory, self.book["plan"])
+        target, ledger = edition.completion.build(directory, self.book["plan"], request, root)
+        raw = b"old linear edition"
+        record = seal({"ledger_sha256": ledger["ledger_sha256"], "seconds": 12,
+                       "m4b_sha256": sha(raw), "m4b_bytes": len(raw), "mastering": {},
+                       "research_only": True, "synthesis_qualified": False,
+                       "production_acceptance": False}, "output_sha256")
+        (target / edition.LEGACY_AUDIO).write_bytes(raw)
+        atomic_bytes(target / (edition.LEGACY_AUDIO + ".json"), canonical(record))
+        atomic_bytes(root / edition.POINTER, canonical({"completion_id": ledger["completion_id"],
+                                                        "output_sha256": record["output_sha256"]}))
+        with patch.object(edition.completion, "assemble") as assemble:
+            local = self.prepare()
+        assemble.assert_not_called()
+        self.assertEqual(local["audio"], edition.LEGACY_AUDIO)
+        stream, _ = self.app.open_local_edition(self.job, local["completion_id"])
+        with stream:
+            self.assertEqual(stream.read(), raw)
+        self.assertFalse((target / edition.AUDIO).exists())
 
     def test_stale_or_unapproved_requests_are_refused(self):
         p = self.prepare()
