@@ -13,6 +13,9 @@ def main(argv=None):
     except GpuOwnershipError as error:
         print(str(error), file=sys.stderr)
         return 1
+    if arguments and arguments[0] == "mlx-targeted-repair":
+        from .narrator_targeted_repair import main as run
+        return run(arguments[1:])
     if arguments and arguments[0] == "mlx-recovery-trial":
         from .narrator_recovery_trial import main as run
         return run(arguments[1:])
