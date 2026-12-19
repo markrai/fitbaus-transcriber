@@ -78,6 +78,8 @@ class ProposalTests(unittest.TestCase):
         request, proposal = edition.draft(directory,plan,candidates=candidates,blocked=blocked)
         self.assertTrue(proposal["can_complete"])
         self.assertEqual(proposal["counts"]["repair-candidate"],1)
+        self.assertEqual([(f["segment_index"], f["piece"]) for f in proposal["findings"]
+                          if f["status"] == "repair-candidate"], [(1, 0)])
         self.assertEqual(request["reviews"][0]["replacement"][0]["basis"],"external-evidence")
         item = candidates[(1,0)][1][0]
         (assets / (item["audio_sha256"]+".wav")).write_bytes(b"corrupt")
