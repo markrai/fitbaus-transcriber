@@ -1295,7 +1295,8 @@ class NarratorWorkbench:
         result = {"state": "failed", "error": "Local edition interrupted; original narration retained."}
         try:
             if proposal_sha256 is None:
-                result = narrator_local_edition.saved(book) or narrator_local_edition.prepare(book)
+                from . import narrator_edition_repair
+                result = narrator_local_edition.saved(book) or narrator_edition_repair.prepare(book, run_command)
             else:
                 result = narrator_local_edition.build(book, proposal_sha256, require_ffmpeg())
         except (OSError, ValueError, SynthesisError, TypeError, KeyError, RuntimeError, RecursionError):

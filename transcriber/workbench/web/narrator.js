@@ -630,7 +630,7 @@ function showLocalEdition(book) {
     $("book-local-edition").hidden = !visible;
     const proposal = visible && local?.state === "proposal";
     const ready = visible && local?.state === "ready";
-    $("book-local-edition-prepare").hidden = !visible || ready || proposal || ["preparing", "building"].includes(local?.state);
+    $("book-local-edition-prepare").hidden = !visible || ready || (proposal && local.can_complete) || ["preparing", "building"].includes(local?.state);
     $("book-local-edition-proposal").hidden = !proposal;
     $("book-local-edition-files").hidden = !ready;
     const signature = proposal ? book.job_id + ":" + local.proposal_sha256 : "";
@@ -640,7 +640,8 @@ function showLocalEdition(book) {
         $("book-local-edition-findings").replaceChildren(...(proposal ? local.findings.map(f => {
             const p = document.createElement("p");
             p.textContent = "Passage " + (f.segment_index + 1) + ", piece " + (f.piece + 1) + " · " +
-                (f.status === "blocked" ? "No eligible audio" : "Attempt " + (f.attempt + 1) + " · " + f.status) +
+                (f.status === "blocked" ? "No eligible audio" : f.status === "repair-candidate" ?
+                    "Targeted repair candidate" : "Attempt " + (f.attempt + 1) + " · " + f.status) +
                 " · " + f.reasons.join(", ") + " · " + f.text +
                 (f.transcript ? " | Recognizer: " + f.transcript : "");
             return p;
@@ -648,15 +649,16 @@ function showLocalEdition(book) {
     }
     const counts = local?.counts || {};
     $("book-local-edition-status").textContent = !visible ? "" : local?.state === "preparing" ?
-        "Checking retained attempts…" : local?.state === "building" ? "Mastering and checking the local edition…" :
+        "Checking retained attempts and running bounded targeted repairs if needed…" : local?.state === "building" ? "Mastering and checking the local edition…" :
         local?.state === "failed" ? local.error : proposal ?
         (counts["parent-verifier"] || 0) + " already-passed pieces · " + (counts.uncertain || 0) +
         " uncertain · " + (counts["verifier-rejected"] || 0) + " verifier-rejected · " +
-        (counts.blocked || 0) + " blocked. " + (local.can_complete ?
+        (counts["repair-candidate"] || 0) + " repair candidates · " + (counts.blocked || 0) + " blocked. " + (local.can_complete ?
             "Unverified pieces require explicit assumption; they may contain errors." :
             "Repair blocked pieces before completing.") : ready ?
         "Local edition ready · " + (local.basis_counts["owner-assumed"] || 0) +
-        " pieces accepted by assumption, not listening or production verification." : "";
+        " pieces accepted by assumption · " + (local.basis_counts["external-evidence"] || 0) +
+        " repaired candidates. Neither is listening or production verification." : "";
     $("book-local-edition-approval").disabled = !proposal || !local.can_complete || working;
     const player = $("book-local-edition-audio");
     const url = ready ? "/api/narrator/local-edition/" + book.job_id + "/" + local.completion_id : "";

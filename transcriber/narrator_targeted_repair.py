@@ -324,7 +324,8 @@ def main(argv=None):
             runtime = {"contract_sha256": contracts.identity(current), "reference_profile_sha256": job["reference_profile_sha256"],
                        "verifier": client.identity}
             target, report = run(args.job, plan, repair_plan, args.workspace, renderer, probe, runtime, max_new=args.max_new)
-            print(str(target), report["counts"])
+            print(canonical({"job_id": job["job_id"], "run_id": target.name,
+                             "report_sha256": report["report_sha256"]}).decode("ascii"), flush=True)
     finally:
         client.close()
         if renderer is not None:
