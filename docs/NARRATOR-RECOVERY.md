@@ -16,14 +16,14 @@ Output must be outside the parent directory and must not already exist. A before
 
 ## Separate acoustic evidence
 
-The optional runner supports Vosk/Kaldi with a local English model and Vosk 0.3.45 in an isolated environment that already has faster-whisper for audio decoding. It never downloads a model, installs a package or sends expected text to the recognizer. Model digest is a SHA-256 over sorted relative file paths and per-file SHA-256 digests; independently obtain and verify the model and explicitly pin that digest before use.
+The optional runner supports Vosk/Kaldi with a local English model and Vosk 0.3.45 (0.3.44 on macOS, where 0.3.45 is not published) in an isolated environment that already has faster-whisper for audio decoding. It never downloads a model, installs a package or sends expected text to the recognizer. Model digest is a SHA-256 over relative file paths, sorted case-sensitively component by component on every platform (FR.4B: Windows previously sorted case-insensitively and produced a different digest for the same model), and per-file SHA-256 digests; independently obtain and verify the model and explicitly pin that digest before use.
 
 ```sh
 python -m transcriber.narrator_acoustic_evidence --model /path/to/vosk-model --print-model-sha256
 python -m transcriber.narrator_acoustic_evidence --job /path/to/narrator-research/JOB_ID --recovery recovery.json --model /path/to/vosk-model --model-sha256 DIGEST --out evidence.json
 ```
 
-Use --limit for a bounded smoke run, not qualification. Each WAV and attempt record is validated against the recovery manifest before probing. Evidence includes transcript, recognizer word timings, comparison edits and recognizer identity. Distinct recognizer identity is necessary but does not establish statistical independence or acoustic truth. Vosk is not yet qualified for B1 or British literary English; the synthetic tests do not run real inference. No production dependencies are added.
+Vosk output is not bit-reproducible: in FR.4B, repeated 0.3.45 runs over 200 labelled clips changed 6 transcripts (and most word confidences) but no comparison status; 0.3.44 and 0.3.45 differed in 1 of 200 statuses. Evidence records the exact version, so readings from different versions are never mixed under one identity. Use --limit for a bounded smoke run, not qualification. Each WAV and attempt record is validated against the recovery manifest before probing. Evidence includes transcript, recognizer word timings, comparison edits and recognizer identity. Distinct recognizer identity is necessary but does not establish statistical independence or acoustic truth. Vosk is not yet qualified for B1 or British literary English; the synthetic tests do not run real inference. No production dependencies are added.
 
 ## Next gate
 

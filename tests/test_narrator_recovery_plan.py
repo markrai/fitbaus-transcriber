@@ -78,3 +78,41 @@ class ModelDigestTests(unittest.TestCase):
             before = acoustic.model_digest(root)
             (root / "model").write_bytes(b"second")
             self.assertNotEqual(before, acoustic.model_digest(root))
+
+
+class VoskVersionTests(unittest.TestCase):
+    """Vosk 0.3.45 has no macOS build on PyPI; the Apple Silicon recovery trial needs one accepted version there."""
+
+    def test_each_platform_accepts_exactly_one_published_version(self):
+        self.assertEqual(acoustic.pinned_vosk_version("Darwin"), "0.3.44")
+        self.assertEqual(acoustic.pinned_vosk_version("Linux"), "0.3.45")
+        self.assertEqual(acoustic.pinned_vosk_version("Windows"), "0.3.45")
+
+    def test_other_installed_versions_are_refused_before_loading(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "am").mkdir()
+            (root / "am" / "final.mdl").write_bytes(b"model")
+            digest = acoustic.model_digest(root)
+            for system, installed in (("Darwin", "0.3.45"), ("Linux", "0.3.44"), ("Windows", "0.3.43")):
+                with mock.patch("platform.system", return_value=system), \
+                        mock.patch("importlib.metadata.version", return_value=installed), \
+                        self.assertRaisesRegex(SynthesisError, "Unsupported Vosk package version"):
+                    acoustic.VoskProbe(root, digest)
+
+    def test_model_digest_order_is_the_same_on_every_platform(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "graph" / "phones").mkdir(parents=True)
+            names = ["README", "am.mdl", "graph/Gr.fst", "graph/disambig.int", "graph/phones/word.int", "graph/phones.txt"]
+            for name in names:
+                (root / name).write_bytes(name.encode())
+            # Byte-wise, component by component: what POSIX path sorting has always produced.
+            expected = hashlib.sha256()
+            for name in ["README", "am.mdl", "graph/Gr.fst", "graph/disambig.int", "graph/phones/word.int",
+                         "graph/phones.txt"]:
+                expected.update(name.encode() + b"\0")
+                expected.update(hashlib.sha256(name.encode()).digest())
+            self.assertEqual(acoustic.model_digest(root), expected.hexdigest())

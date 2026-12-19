@@ -305,6 +305,14 @@ def assemble_preview(target, plan, report):
          "chapters": chapters, "seconds": seconds, "acceptance_authorized": False}))
 
 
+def verifier_command(path):
+    """The configured verifier interpreter as an absolute path, without following symlinks.
+
+    A virtual environment's python is a symlink to the base interpreter; resolving it would leave the environment
+    and its verifier packages behind (FR.4B)."""
+    return str(Path(path).absolute())
+
+
 class PrimaryProbe:
     def __init__(self, client, scratch):
         self.client, self.scratch = client, scratch
@@ -348,7 +356,7 @@ def main(argv=None):
     if args.max_new and not args.model:
         parser.error("Rendering requires model and B1 reference inputs")
     secondary = acoustic.VoskProbe(args.vosk_model, args.vosk_model_sha256)
-    client = verifier.VerifierClient(str(args.verifier_python.resolve()), policy["verification"]["model"],
+    client = verifier.VerifierClient(verifier_command(args.verifier_python), policy["verification"]["model"],
                                      Path(__file__).resolve().parents[1])
     renderer = renderer_identity = None
     try:
