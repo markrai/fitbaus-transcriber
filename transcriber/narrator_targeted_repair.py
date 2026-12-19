@@ -15,6 +15,7 @@ from . import narrator_jobs as jobs, narrator_literary_repair as repair
 from . import narrator_policy as policies, narrator_presentation as presentation
 from . import narrator_recovery_plan as recovery, narrator_verifier as verifier
 from . import narrator_equivalence_v3 as equivalence, narrator_edges
+from .narrator_content import STOCK_PHRASES
 from .narrator_qualification import canonical, sha
 from .narrator_synthesis import (SynthesisError, atomic_bytes, audio_info, bounded_audio, job_lock,
                                  read_object, seal, ensure_regular_destination)
@@ -36,20 +37,17 @@ def contains(sequence, part):
 
 
 def repeated(history, predicate):
-    """Every saved take must be rejected and show the same specific finding."""
-    if len(history) < 2:
+    """Every saved take must be rejected, and at least two takes must show the same specific finding, each in both
+    readings where a second reading exists. One take garbling the same spot differently does not cancel the finding."""
+    if len(history) < 2 or any(record["outcome"] != "rejected" for record, _ in history):
         return False
-    for record, _ in history:
-        if record["outcome"] != "rejected":
-            return False
+
+    def shows(record):
         evidence = record["verification"].get("checks", {}).get("content") or {}
-        first = evidence.get("differences") or []
         second = evidence.get("second")
-        if not any(predicate(e) for e in first):
-            return False
-        if second is not None and not any(predicate(e) for e in second.get("differences", [])):
-            return False
-    return True
+        return (any(predicate(e) for e in evidence.get("differences") or [])
+                and (second is None or any(predicate(e) for e in second.get("differences", []))))
+    return sum(shows(record) for record, _ in history) >= 2
 
 
 def proposed_task(segment, row, piece, policy, history):
@@ -143,12 +141,25 @@ def evaluate(policy, expected, raw, render, first, padded):
             or max(quiet["internal_s"], quiet["trailing_s"]) > rules["max_silence_s"]):
         physical.append("silence")
     try:
-        readings = [equivalence.compare(expected, text)["edits"] for text in (first, padded)]
+        readings, set_aside = zip(*(reportable(expected, text) for text in (first, padded)))
+        readings, set_aside = list(readings), list(set_aside)
     except (ValueError, OverflowError):
-        readings = None
-    return {"audio": info, "physical_reasons": physical, "readings": readings,
+        readings = set_aside = None
+    return {"audio": info, "physical_reasons": physical, "readings": readings, "set_aside": set_aside,
             "candidate": not physical and readings == [[], []],
             "acceptance_authorized": False}
+
+
+def reportable(expected, text):
+    """(edits that could be defects, edits set aside) under the production content rule: spelling or name variants
+    and a closing stock phrase ("Thank you") are recogniser artefacts, not narration defects."""
+    result = equivalence.compare(expected, text)
+    found, aside = [], []
+    for row in result["edits"]:
+        stock = (row["kind"] == "extra" and row["start"] == result["reference_units"]
+                 and "".join(c for c in row["heard"].lower() if c.isalpha()) in STOCK_PHRASES)
+        (aside if row["kind"] == "variant" or stock else found).append(row)
+    return found, aside
 
 
 def write_once(path, value):
