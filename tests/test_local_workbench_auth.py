@@ -74,7 +74,7 @@ class LocalAuthTests(unittest.TestCase):
                 patch("transcriber.workbench.server.TranscriberServer") as destination, \
                 patch("transcriber.workbench.server.LocalLibrary.login") as login:
             destination.return_value.configuration.return_value = {"source_id": "home", "profile": "fixture:auto"}
-            library = LocalLibrary("http://example.test", "home", "fixture-token")
+            library = LocalLibrary("http://example.test", "home", "fixture-token", "fixture-refresh")
             login.return_value = library
             local = LocalWorkbench(args(), Path(directory))
             storage = Mock()
@@ -85,17 +85,20 @@ class LocalAuthTests(unittest.TestCase):
                     local.login(credentials(remember="yes"))
                 storage.save.assert_not_called()
                 local.login(credentials(remember=True))
-                storage.save.assert_called_once_with(credentials())
+                storage.save.assert_called_once_with({"method":"session","token":"fixture-token",
+                                                       "refresh":"fixture-refresh","allow_insecure":True})
                 local.logout()
                 storage.forget.assert_called_once()
                 storage.reset_mock()
                 storage.load.return_value = credentials()
                 local.restore_login()
                 self.assertEqual(local.status()["auth"]["state"], "connected")
-                storage.save.assert_not_called()
+                storage.save.assert_called_once_with({"method":"session","token":"fixture-token",
+                                                       "refresh":"fixture-refresh","allow_insecure":True})
                 local.logout()
+                storage.reset_mock()
                 local.login(credentials())
-                self.assertEqual(storage.forget.call_count, 2)
+                storage.forget.assert_called_once()
                 storage.save.assert_not_called()
 
     def test_terminal_authentication_failure_marks_local_session_expired(self):
@@ -177,6 +180,90 @@ class LocalAuthTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+
+    def test_rotated_session_is_saved_before_retried_request(self):
+        library = LocalLibrary("https://example.test", "local", "old-access", "old-refresh")
+        storage = Mock()
+        library.remember(storage, credentials())
+        storage.reset_mock()
+        def action(token):
+            if token == "old-access":
+                raise SourceError("unauthorized")
+            storage.save.assert_called_once_with({"method":"session","token":"new-access",
+                                                   "refresh":"new-refresh","allow_insecure":True})
+            return "ok"
+        with patch.object(library.source, "refresh_session", return_value=("new-access","new-refresh")) as refresh:
+            self.assertEqual(library.authorized(action), "ok")
+        refresh.assert_called_once_with("old-refresh")
+        library.stop_remembering()
+        storage.reset_mock()
+        with library._lock:
+            library._set_session("later-access","later-refresh")
+        storage.save.assert_not_called()
+
+    def test_storage_failure_does_not_break_live_session(self):
+        library = LocalLibrary("https://example.test","local","access","refresh")
+        storage = Mock()
+        storage.save.side_effect = CredentialStorageError("unavailable")
+        library.remember(storage, credentials())
+        self.assertTrue(library.storage_failed.is_set())
+        self.assertEqual(library.authorized(lambda token: token), "access")
+        storage.save.side_effect = None
+        with library._lock:
+            library._set_session("rotated","rotated-refresh")
+        self.assertFalse(library.storage_failed.is_set())
+
+    def test_restore_session_never_needs_password(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("transcriber.workbench.server.LocalLibrary.login") as login, \
+                patch("transcriber.audiobookshelf.Audiobookshelf.check_access"):
+            local = LocalWorkbench(args(), Path(directory))
+            storage = Mock(available=True)
+            local.remembered_login = storage
+            storage.load.return_value = {"method":"session","token":"saved-access",
+                                         "refresh":"saved-refresh","allow_insecure":True}
+            local.restore_login()
+            self.assertEqual(local.status()["auth"]["state"], "connected")
+            login.assert_not_called()
+            storage.save.assert_called_once_with(storage.load.return_value)
+            local.logout()
+            with self.assertRaises(LocalAuthError):
+                local.login(storage.load.return_value)
+
+    def test_keychain_backend_scopes_and_round_trips(self):
+        with patch("transcriber.workbench.remembered_auth.sys.platform","darwin"), \
+                patch("transcriber.workbench.remembered_auth.Keychain") as keychain:
+            store = RememberedLogin(args())
+            other = RememberedLogin(args(abs_url="http://other.test"))
+            self.assertNotEqual(keychain.call_args_list[0],keychain.call_args_list[1])
+            self.assertTrue(store.available)
+            saved = {"method":"session","token":"access","refresh":"refresh","allow_insecure":True}
+            store.save(saved)
+            raw = keychain.return_value.save.call_args.args[0]
+            self.assertEqual(json.loads(raw),saved)
+            self.assertIsNone(store.path)
+            keychain.return_value.load.return_value = raw
+            self.assertEqual(store.load(),saved)
+            store.forget()
+            keychain.return_value.forget.assert_called_once()
+
+    @unittest.skipUnless(__import__("sys").platform == "darwin" and os.getenv("FITBAUS_TEST_KEYCHAIN") == "1",
+                         "Opt-in physical macOS login Keychain test")
+    def test_native_keychain_round_trip(self):
+        from transcriber.workbench.keychain import Keychain
+        import uuid
+        keychain = Keychain("test-"+uuid.uuid4().hex)
+        self.addCleanup(keychain.forget)
+        self.assertFalse(keychain.exists())
+        self.assertIsNone(keychain.load())
+        keychain.save(b"test-session")
+        self.assertTrue(keychain.exists())
+        self.assertEqual(keychain.load(),b"test-session")
+        keychain.save(b"rotated-session")
+        self.assertEqual(keychain.load(),b"rotated-session")
+        keychain.forget()
+        self.assertFalse(keychain.exists())
 
 
 if __name__ == "__main__":

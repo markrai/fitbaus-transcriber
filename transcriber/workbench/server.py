@@ -12,7 +12,7 @@ from contextlib import contextmanager
 
 from .abs_auth import authenticate, getpass, LocalLibrary, LocalAuthError, validated_credentials
 from .remembered_auth import RememberedLogin, CredentialStorageError
-from transcriber.audiobookshelf import SourceConfig
+from transcriber.audiobookshelf import SourceConfig, valid_bearer
 from .gpu_batch import BatchGpuEngine as GpuEngine, GpuBatchError
 from transcriber.gpu_ownership import GpuOwnershipError
 from .coordinator import TranscriberServer, process_book, ROOT, atomic_json, SourceError, WorkbenchError, require_ffmpeg, preview_alignment, preview_visual_timing, prepare_enrichment
@@ -317,6 +317,9 @@ class LocalWorkbench:
                 value = {"running": False, "jobs": {}}
             transcription_error = (self.connected.transcription_error if self.connected is not None
                                    else self.transcription_configuration_error)
+            storage_failed = self.connected is not None and self.connected.library.storage_failed.is_set()
+            notice = ("Connected, but the current session could not be saved. Automatic sign-in after restart may fail."
+                      if storage_failed else self.remember_notice)
             value["auth"] = {"state": state, "configuration_error": self.configuration_error,
                              "transcription_ready": state == "connected" and transcription_error is None,
                              "transcription_error": transcription_error,
@@ -324,7 +327,7 @@ class LocalWorkbench:
                              "operator_token": bool(self.args.server_url), "can_change": not self._busy(),
                              "remember_available": self.remembered_login.available,
                              "remembered": self.remembered_login.exists(),
-                             "remember_notice": self.remember_notice}
+                             "remember_notice": notice}
             return value
 
     @contextmanager
@@ -349,10 +352,19 @@ class LocalWorkbench:
         if type(remember) is not bool:
             raise LocalAuthError("Invalid remember-login preference.", 400)
         if remember and not self.remembered_login.available:
-            raise LocalAuthError("Remembering login requires Windows user protection.", 400)
+            raise LocalAuthError("Remembering login requires macOS Keychain or Windows user protection.", 400)
         supplied = {k: v for k, v in value.items() if k != "remember"}
         if self.args.server_url and supplied.get("operator_token") == "":
             supplied.pop("operator_token")
+        saved_session = restoring and supplied.get("method") == "session"
+        refresh = None
+        if saved_session:
+            if "refresh" not in supplied:
+                raise LocalAuthError("Invalid saved Audiobookshelf session.", 400)
+            refresh = supplied.pop("refresh")
+            if refresh is not None and not valid_bearer(refresh):
+                raise LocalAuthError("Invalid saved Audiobookshelf session.", 400)
+            supplied["method"] = "token"
         credentials = validated_credentials(supplied,
                                             bool(self.args.server_url and "operator_token" in supplied),
                                             self.args.abs_url.startswith("http://"))
@@ -368,7 +380,7 @@ class LocalWorkbench:
                     library = LocalLibrary.login(self.args.abs_url, "local",
                                                  credentials["username"], credentials["password"])
                 else:
-                    library = LocalLibrary(self.args.abs_url, "local", credentials["token"])
+                    library = LocalLibrary(self.args.abs_url, "local", credentials["token"], refresh)
                 library.authorized(library.source.check_access)
             except SourceError as error:
                 rejected = error.code in ("unauthorized", "forbidden", "login_rejected")
@@ -381,12 +393,13 @@ class LocalWorkbench:
             with self.lock:
                 self.connected = instance
                 self.remember_notice = ""
-                if not restoring:
+                if remember:
+                    library.remember(self.remembered_login, credentials)
+                    if not library.renewable():
+                        self.remember_notice = "Session saved without a refresh token; sign in again if it expires."
+                elif not restoring:
                     try:
-                        if remember:
-                            self.remembered_login.save(credentials)
-                        else:
-                            self.remembered_login.forget()
+                        self.remembered_login.forget()
                     except CredentialStorageError:
                         self.remember_notice = "Connected, but the saved-login preference could not be applied. Use Sign out and forget to remove any previous saved login."
         finally:
@@ -432,6 +445,8 @@ class LocalWorkbench:
         with self.lock:
             if self._busy():
                 raise LocalAuthError("Wait for the current Transcriber operation to finish.", 409)
+            if self.connected is not None:
+                self.connected.library.stop_remembering()
             try:
                 self.remembered_login.forget()
             except CredentialStorageError:
