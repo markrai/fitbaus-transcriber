@@ -675,10 +675,6 @@ class AudiobookWorkerTests(unittest.TestCase):
                 app.audiobook(job)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LimitedMasteringPromotionTests(unittest.TestCase):
     def test_default_record_and_legacy_validation(self):
         from transcriber.workbench import audiobook as audio
@@ -734,3 +730,7 @@ class LimitedMasteringPromotionTests(unittest.TestCase):
             self.assertEqual(program.read_bytes(),raw)
             self.assertEqual(measure_loudness(shutil.which("ffmpeg"),out),
                              (record["output_lufs"],record["output_true_peak_dbtp"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
