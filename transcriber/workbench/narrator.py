@@ -30,7 +30,7 @@ from .audiobook_index import check_delivery_index
 from . import audiobook_api_delivery as api_delivery
 from . import audiobook_cleanup as cleanup
 from . import audiobook_lifecycle as lifecycle
-from . import narrator_routes, narrator_experimental, narrator_timeline
+from . import narrator_routes, narrator_experimental, narrator_timeline, narrator_local_edition
 from transcriber import narrator_jobs, narrator_review
 from transcriber.audiobookshelf import SourceError
 from transcriber import gpu_ownership
@@ -891,7 +891,9 @@ class NarratorWorkbench:
                   "regenerating": sorted(book.get("regenerating", ())),
                   "reviewed": sorted(book.get("reviewed", ())),
                   "experimental_preview_available": self.experimental_preview_available(book),
-                  "experimental_preview": book.get("experimental_preview")}
+                  "experimental_preview": book.get("experimental_preview"),
+                  "local_edition_available": narrator_local_edition.available(book),
+                  "local_edition": book.get("local_edition")}
         return output
 
     def status(self):
@@ -924,6 +926,8 @@ class NarratorWorkbench:
                     state = "Delivering audiobook"
                 if (audiobook.get("experimental_preview") or {}).get("state") == "building":
                     state = "Assembling experimental listening preview"
+                if (audiobook.get("local_edition") or {}).get("state") in ("preparing", "building"):
+                    state = "Preparing local edition" if audiobook["local_edition"]["state"] == "preparing" else "Mastering local edition"
                 error = audiobook["error"]
             return {"source": source_summary(self.source, self.titles, self.cover is not None), "running": self.running,
                     "state": state, "error": error,
@@ -1254,6 +1258,69 @@ class NarratorWorkbench:
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             raise NarratorUIError("Experimental preview notes failed integrity verification.", 404) from None
 
+    def start_local_edition(self, request, *, approve=False):
+        keys = {"job_id", "proposal_sha256", "approve_assumption"} if approve else {"job_id"}
+        if (not isinstance(request, dict) or set(request) != keys or not is_digest(request["job_id"])
+                or (approve and (not is_digest(request["proposal_sha256"]) or request["approve_assumption"] is not True))):
+            raise NarratorUIError("Invalid local edition request.", 400)
+        if not self.delivery_lock.acquire(blocking=False):
+            raise NarratorUIError("Wait for the current audiobook operation.", 409)
+        started = False
+        try:
+            with self.lock:
+                book = self.book
+                if (self.running or not narrator_local_edition.available(book) or book["job_id"] != request["job_id"]):
+                    raise NarratorUIError("Local edition requires a finished initial narration awaiting review.", 409)
+                current = book.get("local_edition") or {}
+                if approve and (current.get("state") != "proposal" or not current.get("can_complete")
+                                or current.get("proposal_sha256") != request["proposal_sha256"]):
+                    raise NarratorUIError("Prepare the exact current local edition proposal first.", 409)
+                self.require_clean_storage(book["config"])
+                self.running = True
+                book["local_edition"] = {"state": "building" if approve else "preparing"}
+                worker = threading.Thread(target=self.run_local_edition,
+                                          args=(book, request.get("proposal_sha256")), daemon=False)
+                try:
+                    worker.start()
+                    started = True
+                except RuntimeError:
+                    self.running = False
+                    book["local_edition"] = {"state": "failed", "error": "Cannot start local edition worker."}
+                    raise NarratorUIError("Cannot start local edition worker.", 500) from None
+        finally:
+            if not started:
+                self.delivery_lock.release()
+
+    def run_local_edition(self, book, proposal_sha256):
+        result = {"state": "failed", "error": "Local edition interrupted; original narration retained."}
+        try:
+            if proposal_sha256 is None:
+                result = narrator_local_edition.saved(book) or narrator_local_edition.prepare(book)
+            else:
+                result = narrator_local_edition.build(book, proposal_sha256, require_ffmpeg())
+        except (OSError, ValueError, SynthesisError, TypeError, KeyError, RuntimeError, RecursionError):
+            result = {"state": "failed", "error": "Local edition could not be verified or assembled. Check the retained audio, free space and FFmpeg. The original job was retained."}
+        finally:
+            with self.lock:
+                if self.book is book:
+                    book["local_edition"] = result
+                    self.running = False
+            self.delivery_lock.release()
+
+    def open_local_edition(self, job_id, completion_id):
+        with self.lock:
+            book = self.book
+            local = (book or {}).get("local_edition") or {}
+            if (not is_digest(job_id) or not is_digest(completion_id) or not book or book.get("job_id") != job_id
+                    or local.get("state") != "ready" or local.get("completion_id") != completion_id):
+                raise NarratorUIError("Local edition unavailable.", 404)
+            config, plan = book["config"], book["plan"]["plan_sha256"]
+        try:
+            directory = narrator_local_edition.workspace(config, job_id) / completion_id
+            return narrator_local_edition.open_audio(directory, job_id, plan, completion_id)
+        except (OSError, SynthesisError, ValueError, TypeError, KeyError, RecursionError):
+            raise NarratorUIError("Local edition failed integrity verification.", 404) from None
+
     def review_target(self, job_id, index):
         book = self.book
         if (book is None or not book.get("policy") or self.running or book["state"] != "needs_review"
@@ -1304,6 +1371,7 @@ class NarratorWorkbench:
                 raise NarratorUIError(str(error), 409) from None
             index = segment["index"]
             book["flagged"].discard(index)
+            book.pop("local_edition", None)
             book["accepted"].add(index)
             book["completed"] = len(book["accepted"])
             book["audio_frames"] = book.get("audio_frames", 0) + marker["frames"]
@@ -1324,6 +1392,7 @@ class NarratorWorkbench:
                 raise NarratorUIError(str(error), 409) from None
             index = segment["index"]
             book["flagged"].discard(index)
+            book.pop("local_edition", None)
             book.setdefault("regenerating", set()).add(index)
             book["review_passages"] = [p for p in book.get("review_passages") or [] if p["index"] != index]
             return {"index": index, "state": "pending", "regeneration_rounds_used": rounds}
@@ -1528,8 +1597,13 @@ class NarratorWorkbench:
                 passages = narrator_routes.review_passages(Path(config["work_dir"]), plan, book["job_id"],
                                                            book["adapter_sha256"], sorted(book["flagged"]),
                                                            self.titles)
+                try:
+                    local_edition = narrator_local_edition.saved(book)
+                except (OSError, SynthesisError, ValueError, TypeError, KeyError, RecursionError):
+                    local_edition = {"state": "failed", "error": "Saved local edition could not be verified."}
                 with self.lock:
                     book["review_passages"] = passages
+                    book["local_edition"] = local_edition
             if finished:
                 directory = Path(config["work_dir"]) / "audiobooks" / report["job_id"]
                 if any((directory / name).exists() or (directory / name).is_symlink()

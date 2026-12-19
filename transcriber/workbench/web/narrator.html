@@ -28,7 +28,20 @@
 <div id="book-experimental-files" hidden><audio id="book-experimental-audio" controls preload="none"></audio>
 <div class="actions"><a id="book-experimental-download" class="review-link" download="EXPERIMENTAL-PREVIEW.m4b">Download preview M4B</a>
 <a id="book-experimental-notes" class="review-link" download="LISTENING-NOTES.md">Download listening notes</a></div></div>
-</div><div id="book-review-passages" class="narrator-chapter-progress"></div>
+</div>
+<section id="book-local-edition" hidden>
+<h3>Local listening edition</h3>
+<p class="muted">Reuse retained audio and finish a local M4B without reviewing every clip. Some passages may contain errors. This does not change the original narration or enable Audiobookshelf delivery.</p>
+<button id="book-local-edition-prepare" class="secondary" type="button">Prepare completion proposal</button>
+<p id="book-local-edition-status" role="status"></p>
+<div id="book-local-edition-proposal" hidden>
+<details><summary>Selected attempts and outstanding flags</summary><div id="book-local-edition-findings"></div></details>
+<label class="enrichment-option"><input id="book-local-edition-approval" type="checkbox"> I authorize using these exact retained attempts despite the unresolved flags. This is not listening approval.</label>
+<button id="book-local-edition-build" type="button" disabled>Master local edition</button>
+</div>
+<div id="book-local-edition-files" hidden><audio id="book-local-edition-audio" controls preload="none"></audio>
+<p><a id="book-local-edition-download" class="review-link" download="LOCAL-EDITION.m4b">Download local edition</a></p></div>
+</section><div id="book-review-passages" class="narrator-chapter-progress"></div>
 <div id="book-review-detail" hidden><h3 id="book-review-title"></h3><p id="book-review-reasons" class="muted"></p><div id="book-review-pieces"></div>
 <label for="book-review-note">What did you check? (required to accept)</label><textarea id="book-review-note" rows="2" maxlength="1024"></textarea>
 <div class="actions"><button id="book-review-accept" type="button">Accept selected attempts</button><button id="book-review-regenerate" type="button" class="secondary">Regenerate</button><button id="book-review-close" type="button" class="secondary">Close</button></div></div>
