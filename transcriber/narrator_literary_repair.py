@@ -27,7 +27,17 @@ def propose(segment, start, end, policy_name, *, brackets=False, quotes=False):
     old, edits = presentation.present_piece(segment, span, policy_name)
     edits = list(edits)
     changes = []
-    for enabled, pattern, rule in ((brackets, BRACKETS, "literary-bracket-delimiter"),
+    bracket_depth = 0
+    nested_or_unbalanced = False
+    for char in source:
+        if char == "[":
+            bracket_depth += 1
+            nested_or_unbalanced |= bracket_depth > 1
+        elif char == "]":
+            bracket_depth -= 1
+            nested_or_unbalanced |= bracket_depth < 0
+    brackets_safe = not nested_or_unbalanced and bracket_depth == 0
+    for enabled, pattern, rule in ((brackets and brackets_safe, BRACKETS, "literary-bracket-delimiter"),
                                    (quotes, QUOTES, "literary-quote-delimiter")):
         if not enabled:
             continue

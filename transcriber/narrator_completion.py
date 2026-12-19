@@ -52,6 +52,17 @@ def template(directory, plan):
             pieces.append({"piece": piece, "span": span, "attempts": attempts,
                            "choice": ({"kind": "retained", "record_sha256": passed["record_sha256"],
                                        "basis": "parent-verifier", "note": ""} if passed else None)})
+        inventory = {a["record_sha256"]: a for p in pieces for a in p["attempts"]}
+        seen, reasons = set(), set()
+        for a in marker["attempts"]:
+            saved = inventory.get(a["record_sha256"])
+            if (saved is None or a["record_sha256"] in seen
+                    or any(saved[k] != a[k] for k in ("piece", "attempt", "outcome"))):
+                raise SynthesisError("Review attempt identity mismatch")
+            seen.add(a["record_sha256"])
+            reasons.update(saved["reasons"])
+        if not seen or sorted(reasons) != marker["reasons"]:
+            raise SynthesisError("Review reasons do not match retained attempts")
         reviews.append({"segment_index": segment["index"], "review_sha256": sha(canonical(marker)),
                         "layout": layout, "pieces": pieces, "replacement": None})
     if before != recovery.snapshot(directory):
@@ -108,7 +119,22 @@ def checked_request(request, expected):
     return request
 
 
-def repaired(segment, row, policy, authorization, assets):
+def selected_retained(directory, job, segment, row, piece, choice, authorization):
+    if not isinstance(choice, dict) or set(choice) != {"kind", "record_sha256", "basis", "note"} or choice["kind"] != "retained":
+        raise SynthesisError("Unresolved review piece")
+    matches = [a for a in piece["attempts"] if a["record_sha256"] == choice["record_sha256"]]
+    if len(matches) != 1:
+        raise SynthesisError("Choice must identify a retained attempt")
+    selected = matches[0]
+    found = jobs.read_attempt(directory, job, segment, row["layout"], piece["piece"], selected["attempt"])
+    if found is None or recovery.ref(*found) != selected:
+        raise SynthesisError("Selected attempt changed")
+    record, raw = found
+    decision = basis(choice, authorization, passed=record["outcome"] == "passed")
+    return raw, {"kind": "retained-attempt", "attempt": selected, **decision}
+
+
+def repaired(directory, job, segment, row, policy, authorization, assets):
     """Import explicitly approved replacement WAVs; external claims are not verified provenance."""
     replacement = row["replacement"]
     if (not isinstance(replacement, list) or not 1 <= len(replacement) <= jobs.MAX_PIECES
@@ -117,7 +143,21 @@ def repaired(segment, row, policy, authorization, assets):
     if assets is None or assets.is_symlink() or not assets.is_dir():
         raise SynthesisError("Separate repair assets directory required")
     position, parts, evidence = 0, [], []
+    protected = presentation.protected_spans(segment["text"], policy["presentation"]["name"],
+                                             section_start=presentation.opens_section(segment))
     for index, item in enumerate(replacement):
+        if isinstance(item, dict) and set(item) == {"retained_piece", "choice"}:
+            number = item["retained_piece"]
+            if type(number) is not int or not 0 <= number < len(row["pieces"]):
+                raise SynthesisError("Invalid retained replacement piece")
+            piece = row["pieces"][number]
+            if piece["span"]["start"] != position:
+                raise SynthesisError("Retained piece does not continue source coverage")
+            raw, decision = selected_retained(directory, job, segment, row, piece, item["choice"], authorization)
+            parts.append(raw)
+            evidence.append({"piece": index, **decision})
+            position = piece["span"]["end"]
+            continue
         keys = {"projection", "audio_sha256", "basis", "note", "render_evidence"}
         if not isinstance(item, dict) or set(item) != keys:
             raise SynthesisError("Invalid repair input")
@@ -125,6 +165,12 @@ def repaired(segment, row, policy, authorization, assets):
         if (not isinstance(p, dict) or p.get("start") != position or type(p.get("end")) is not int
                 or not 0 <= position < p["end"] <= len(segment["text"])):
             raise SynthesisError("Repair spans must cover the source without gaps")
+        if any(a < p["end"] < b or a < position < b for a,b in protected):
+            raise SynthesisError("Repair cut splits protected source text")
+        text = segment["text"]
+        for cut in (position, p["end"]):
+            if 0 < cut < len(text) and not (text[cut-1].isspace() or text[cut].isspace()):
+                raise SynthesisError("Repair cut must be at whitespace")
         if type(p.get("brackets")) is not bool or type(p.get("quotes")) is not bool:
             raise SynthesisError("Explicit repair switches required")
         actual = repair.propose(segment, position, p["end"], policy["presentation"]["name"],
@@ -158,23 +204,12 @@ def resolve(directory, job, policy, segment, row, authorization, assets):
     if row is None:
         raise SynthesisError("Missing review resolution")
     if row["replacement"] is not None:
-        return repaired(segment, row, policy, authorization, assets)
+        return repaired(directory, job, segment, row, policy, authorization, assets)
     parts, evidence = [], []
     for piece in row["pieces"]:
-        choice = piece["choice"]
-        if not isinstance(choice, dict) or set(choice) != {"kind", "record_sha256", "basis", "note"} or choice["kind"] != "retained":
-            raise SynthesisError("Unresolved review piece")
-        matches = [a for a in piece["attempts"] if a["record_sha256"] == choice["record_sha256"]]
-        if len(matches) != 1:
-            raise SynthesisError("Choice must identify a retained attempt")
-        selected = matches[0]
-        found = jobs.read_attempt(directory, job, segment, row["layout"], piece["piece"], selected["attempt"])
-        if found is None or recovery.ref(*found) != selected:
-            raise SynthesisError("Selected attempt changed")
-        record, raw = found
-        decision = basis(choice, authorization, passed=record["outcome"] == "passed")
+        raw, decision = selected_retained(directory, job, segment, row, piece, piece["choice"], authorization)
         parts.append(raw)
-        evidence.append({"kind": "retained-attempt", "attempt": selected, **decision})
+        evidence.append(decision)
     return join_wavs(parts)[0], evidence
 
 

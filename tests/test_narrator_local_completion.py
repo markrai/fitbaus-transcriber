@@ -27,6 +27,10 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(result["original_spoken"], result["spoken"])
         self.assertEqual(result["repair_edits"], [])
 
+    def test_nested_brackets_abstain(self):
+        result = self.project("[a [nested] aside]", brackets=True)
+        self.assertEqual(result["repair_edits"], [])
+
     def test_no_general_normalization(self):
         result = self.project("September 2d. Dr. Walton arrived.", brackets=True, quotes=True)
         self.assertEqual(result["original_spoken"], result["spoken"])
@@ -72,6 +76,17 @@ class CompletionTests(unittest.TestCase):
         self.request["authorization"]["allowed_bases"] = []
         with self.assertRaises(SynthesisError):
             completion.build(self.directory, self.plan, self.request, self.workspace)
+
+    def test_replacement_can_reuse_retained_audio_without_rendering(self):
+        row = self.request["reviews"][0]
+        row["replacement"] = [{"retained_piece": p["piece"], "choice": p["choice"]} for p in row["pieces"]]
+        for p in row["pieces"]:
+            p["choice"] = None
+        assets = self.workspace.parent / "assets"
+        assets.mkdir()
+        _, ledger = completion.build(self.directory, self.plan, self.request, self.workspace, assets=assets)
+        self.assertGreater(ledger["basis_counts"]["owner-assumed"], 0)
+        self.assertFalse(ledger["production_acceptance"])
 
     def test_incomplete_or_changed_inventory_holds(self):
         self.request["reviews"].clear()
