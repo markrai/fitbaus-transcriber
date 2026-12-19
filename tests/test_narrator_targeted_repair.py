@@ -109,6 +109,27 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(renderer.calls,2)
         self.assertEqual(len(list(target.glob("*.reserved.json"))),2)
 
+    def test_verification_interruption_reuses_committed_render(self):
+        renderer = Renderer()
+        def interrupted(raw):
+            raise RuntimeError("verifier interrupted")
+        original = self.probe
+        self.probe = interrupted
+        with self.assertRaisesRegex(RuntimeError, "verifier interrupted"):
+            self.run_trial(renderer)
+        self.probe = original
+        _, report = self.run_trial(renderer, max_new=0)
+        self.assertEqual(report["counts"], {"candidate":1})
+        self.assertEqual(renderer.calls, 1)
+
+    def test_real_parent_ambiguous_spelling_is_not_a_repair(self):
+        before = recovery.snapshot(self.directory)
+        plan = targeted.make_plan(self.directory, self.plan)
+        self.assertEqual(plan["tasks"], [])
+        self.assertTrue(plan["held"])
+        self.assertEqual(plan, targeted.make_plan(self.directory, self.plan))
+        self.assertEqual(before, recovery.snapshot(self.directory))
+
     def test_dirty_audio_is_not_candidate_and_retry_bound_survives(self):
         renderer = Renderer()
         self.probe = lambda raw: "wrong words"

@@ -86,6 +86,7 @@ def make_plan(directory, plan):
         raise SynthesisError("Targeted repair requires risk-v3 evidence")
     template = completion.template(directory, plan)
     tasks, held = [], []
+    projected_spans = 0
     for row in template["reviews"]:
         segment = plan["segments"][row["segment_index"]]
         used = set()
@@ -98,11 +99,10 @@ def make_plan(directory, plan):
             history = jobs.piece_attempts(directory, job, segment, row["layout"], index, jobs.MAX_ATTEMPT_FILES)
             task = proposed_task(segment, row, index, policy, history)
             if (task is None or used.intersection(task["pieces"])
-                    or len(tasks) + len(task["projections"]) > MAX_TASKS):
+                    or projected_spans + len(task["projections"]) > MAX_TASKS):
                 held.append({"segment_index": segment["index"], "piece": index,
                              "reason": "no-supported-repair-or-budget"})
                 continue
-            used.update(task["pieces"])
             inputs = [a for i in task["pieces"] for a in row["pieces"][i]["attempts"]]
             consumed = {a["attempt"] for a in inputs}
             routes = []
@@ -114,6 +114,9 @@ def make_plan(directory, plan):
             if not routes:
                 held.append({"segment_index": segment["index"], "piece": index, "reason": "route-budget-exhausted"})
                 continue
+            used.update(task["pieces"])
+            projected_spans += len(task["projections"])
+            held = [h for h in held if h["segment_index"] != segment["index"] or h["piece"] not in used]
             tasks.append(seal({**task, "segment_index": segment["index"], "review_sha256": row["review_sha256"],
                                "input_attempts": inputs, "routes": routes}, "task_sha256"))
     if before != recovery.snapshot(directory):
