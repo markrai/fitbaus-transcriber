@@ -5,7 +5,7 @@ import shutil
 from transcriber import narrator_targeted_repair as targeted, narrator_completion as completion
 from transcriber import narrator_contract as contracts, narrator_jobs as jobs
 from transcriber.narrator_qualification import canonical, sha, is_digest
-from transcriber.narrator_synthesis import SynthesisError, atomic_bytes, bounded_audio, read_object, seal, audio_info, job_lock
+from transcriber.narrator_synthesis import MAX_AUDIO_BYTES, SynthesisError, atomic_bytes, bounded_audio, read_object, seal, audio_info, job_lock
 from . import narrator_local_edition as edition
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -128,7 +128,8 @@ def prepare(book, run_command):
     if not plan["tasks"]:
         return edition.prepare(book)
     folder = location(book,create=True)
-    if shutil.disk_usage(folder).free < 256*1024*1024 + len(plan["tasks"])*2*2*completion.recovery.MAX_PLAN_BYTES:
+    spans = sum(len(task["projections"]) for task in plan["tasks"])
+    if shutil.disk_usage(folder).free < 256*1024*1024 + spans*(targeted.MAX_ATTEMPTS+1)*(MAX_AUDIO_BYTES+3*targeted.MAX_RECORD):
         raise SynthesisError("Insufficient private repair storage")
     plan_path = private(folder / ("plan-"+book["plan"]["plan_sha256"]+".json"))
     repair_path = private(folder / ("repair-"+plan["repair_plan_sha256"]+".json"))
