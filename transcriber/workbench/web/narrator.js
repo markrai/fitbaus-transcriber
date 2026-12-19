@@ -350,6 +350,9 @@ function stoppedProject() {
 
 function controls() {
     const busy = working || uploading || delivering || cleanupBusy || cleanupPending || Boolean(cleanupReview);
+    $("book-local-edition-prepare").disabled = busy || !activeBook?.local_edition_available;
+    $("book-local-edition-build").disabled = busy || !activeBook?.local_edition?.can_complete ||
+        activeBook.local_edition.state !== "proposal" || !$("book-local-edition-approval").checked;
     $("book-experimental-create").disabled = busy || !activeBook?.experimental_preview_available ||
         activeBook.experimental_preview?.state === "building";
     const storageBusy = working || uploading || delivering || indexChecking || cleanupBusy;
@@ -620,8 +623,84 @@ $("book-experimental-create").addEventListener("click", async () => {
     }
 });
 
+let localEditionSignature = "";
+function showLocalEdition(book) {
+    const local = book?.local_edition;
+    const visible = book?.state === "needs_review" && (book.local_edition_available || local?.state === "ready");
+    $("book-local-edition").hidden = !visible;
+    const proposal = visible && local?.state === "proposal";
+    const ready = visible && local?.state === "ready";
+    $("book-local-edition-prepare").hidden = !visible || ready || proposal || ["preparing", "building"].includes(local?.state);
+    $("book-local-edition-proposal").hidden = !proposal;
+    $("book-local-edition-files").hidden = !ready;
+    const signature = proposal ? book.job_id + ":" + local.proposal_sha256 : "";
+    if (signature !== localEditionSignature) {
+        localEditionSignature = signature;
+        $("book-local-edition-approval").checked = false;
+        $("book-local-edition-findings").replaceChildren(...(proposal ? local.findings.map(f => {
+            const p = document.createElement("p");
+            p.textContent = "Passage " + (f.segment_index + 1) + ", piece " + (f.piece + 1) + " · " +
+                (f.status === "blocked" ? "No eligible audio" : "Attempt " + (f.attempt + 1) + " · " + f.status) +
+                " · " + f.reasons.join(", ") + " · " + f.text +
+                (f.transcript ? " | Recognizer: " + f.transcript : "");
+            return p;
+        }) : []));
+    }
+    const counts = local?.counts || {};
+    $("book-local-edition-status").textContent = !visible ? "" : local?.state === "preparing" ?
+        "Checking retained attempts…" : local?.state === "building" ? "Mastering and checking the local edition…" :
+        local?.state === "failed" ? local.error : proposal ?
+        (counts["parent-verifier"] || 0) + " already-passed pieces · " + (counts.uncertain || 0) +
+        " uncertain · " + (counts["verifier-rejected"] || 0) + " verifier-rejected · " +
+        (counts.blocked || 0) + " blocked. " + (local.can_complete ?
+            "Unverified pieces require explicit assumption; they may contain errors." :
+            "Repair blocked pieces before completing.") : ready ?
+        "Local edition ready · " + (local.basis_counts["owner-assumed"] || 0) +
+        " pieces accepted by assumption, not listening or production verification." : "";
+    $("book-local-edition-approval").disabled = !proposal || !local.can_complete || working;
+    const player = $("book-local-edition-audio");
+    const url = ready ? "/api/narrator/local-edition/" + book.job_id + "/" + local.completion_id : "";
+    if (url) {
+        if (player.getAttribute("src") !== url) player.src = url;
+        $("book-local-edition-download").href = url;
+    } else if (player.getAttribute("src")) {
+        player.pause();
+        player.removeAttribute("src");
+        player.load();
+        $("book-local-edition-download").removeAttribute("href");
+    }
+}
+
+async function localEditionAction(approve) {
+    if (!activeBook?.local_edition_available || working) return;
+    const body = {job_id: activeBook.job_id};
+    if (approve) {
+        const proposal = activeBook.local_edition;
+        if (!proposal?.can_complete || proposal.state !== "proposal" || !$("book-local-edition-approval").checked) return;
+        body.proposal_sha256 = proposal.proposal_sha256;
+        body.approve_assumption = true;
+    }
+    working = true;
+    controls();
+    try {
+        await api(approve ? "local-edition-build" : "local-edition-prepare", {method: "POST",
+            headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+        error("");
+    } catch (failure) {
+        error(failure.message);
+        working = false;
+    } finally {
+        await refresh();
+        controls();
+    }
+}
+$("book-local-edition-prepare").addEventListener("click", () => localEditionAction(false));
+$("book-local-edition-build").addEventListener("click", () => localEditionAction(true));
+$("book-local-edition-approval").addEventListener("change", controls);
+
 function showReview(book) {
     showExperimentalPreview(book);
+    showLocalEdition(book);
     const reviewing = book.state === "needs_review";
     const passages = reviewing && Array.isArray(book.review) ? book.review : [];
     const resolved = reviewing ? (book.regenerating || []).length + (book.reviewed || []).length : 0;
@@ -629,7 +708,7 @@ function showReview(book) {
     $("book-review-summary").textContent = passages.length ?
         (passages.length === 1 ? "1 passage" : passages.length + " passages") +
         " did not pass verification after every allowed attempt. No audio was accepted for " +
-        (passages.length === 1 ? "it" : "them") + ", and the audiobook will not be mastered with gaps. All attempts are kept." :
+        (passages.length === 1 ? "it" : "them") + ", and the verified production audiobook will not be mastered with gaps. All attempts are kept." :
         reviewing ? "Every flagged passage has been accepted or queued for regeneration." : "";
     $("book-review-continue").hidden = !reviewing || !resolved;
     $("book-review-pending").textContent = reviewing && resolved ?
@@ -873,6 +952,7 @@ function showBook(book) {
     if (!book) {
         activeBook = null;
         showExperimentalPreview(null);
+        showLocalEdition(null);
         bookAudioKey = "";
         $("book-audio").pause();
         $("book-audio").removeAttribute("src");

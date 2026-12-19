@@ -487,3 +487,30 @@ test("review progress distinguishes processed from verified", () => {
     assert.equal(node("book-percent").textContent, "60% processed");
     assert.match(node("book-progress-note").textContent, /4 unprocessed/);
 });
+
+test("local edition requires fresh approval for an exact unblocked proposal", () => {
+    const {context, node} = narratorHarness();
+    const proposal = {state: "needs_review", job_id: "a".repeat(64), local_edition_available: true,
+        local_edition: {state: "proposal", proposal_sha256: "b".repeat(64), can_complete: true,
+            counts: {"verifier-rejected": 1, uncertain: 1}, findings: [
+                {segment_index: 1, piece: 0, status: "verifier-rejected", attempt: 1,
+                 reasons: ["words-missing"], text: "Original words", transcript: "Original"}]}};
+    const show = value => vm.runInContext("showLocalEdition(" + JSON.stringify(value) + ")", context);
+    show(proposal);
+    assert.equal(node("book-local-edition-proposal").hidden, false);
+    assert.equal(node("book-local-edition-approval").checked, false);
+    assert.match(node("book-local-edition-status").textContent, /1 verifier-rejected/);
+    assert.match(node("book-local-edition-findings").children[0].textContent, /words-missing/);
+    node("book-local-edition-approval").checked = true;
+    show(proposal);
+    assert.equal(node("book-local-edition-approval").checked, true);
+    proposal.local_edition.proposal_sha256 = "c".repeat(64);
+    proposal.local_edition.can_complete = false;
+    proposal.local_edition.counts.blocked = 1;
+    show(proposal);
+    assert.equal(node("book-local-edition-approval").checked, false);
+    assert.equal(node("book-local-edition-approval").disabled, true);
+    assert.match(node("book-local-edition-status").textContent, /Repair blocked pieces/);
+    show(null);
+    assert.equal(node("book-local-edition").hidden, true);
+});

@@ -581,6 +581,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, "text/plain; charset=utf-8", narrator.experimental_preview_notes(job, preview_id))
                 else:
                     self.json({"error": "Unknown experimental preview resource"}, 404)
+            elif self.path.startswith("/api/narrator/local-edition/"):
+                job, identity = self.path.removeprefix("/api/narrator/local-edition/").split("/")
+                stream, size = narrator.open_local_edition(job, identity)
+                with stream:
+                    self.send_audiobook_stream(stream, size)
             elif self.path.startswith("/api/narrator/audiobook/"):
                 job = self.path.removeprefix("/api/narrator/audiobook/")
                 stream, size = narrator.open_audiobook(job)
@@ -647,7 +652,8 @@ class Handler(BaseHTTPRequestHandler):
                                             "/api/narrator/cancel", "/api/narrator/restore-project", "/api/narrator/deliver",
                                             "/api/narrator/check-index", "/api/narrator/storage",
                                             "/api/narrator/review-accept", "/api/narrator/review-regenerate",
-                                            "/api/narrator/review-continue", "/api/narrator/experimental-preview"):
+                                            "/api/narrator/review-continue", "/api/narrator/experimental-preview",
+                                            "/api/narrator/local-edition-prepare", "/api/narrator/local-edition-build"):
             return self.json({"error": "Unknown Narrator route"}, 404)
         kind = "application/octet-stream" if upload else "application/json"
         if self.headers.get_content_type() != kind:
@@ -705,6 +711,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(narrator.regenerate_passage(json.loads(raw)))
             elif self.path == "/api/narrator/experimental-preview":
                 narrator.start_experimental_preview(json.loads(raw))
+                self.json({"accepted": True}, 202)
+            elif self.path == "/api/narrator/local-edition-prepare":
+                narrator.start_local_edition(json.loads(raw))
+                self.json({"accepted": True}, 202)
+            elif self.path == "/api/narrator/local-edition-build":
+                narrator.start_local_edition(json.loads(raw), approve=True)
                 self.json({"accepted": True}, 202)
             elif self.path == "/api/narrator/review-continue":
                 narrator.continue_review()
