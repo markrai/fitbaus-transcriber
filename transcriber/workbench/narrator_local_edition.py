@@ -11,7 +11,7 @@ from . import narrator_routes, audiobook
 from .audiobook_delivery import delivery_root, destination_identity
 
 FOLDER = "fitbaus-narrator-local-editions"
-APPROVAL = "I authorize a local edition using these exact retained attempts, including unverified passages. I understand that they may contain narration errors and that this is not listening approval or production verification."
+APPROVAL = "I authorize a local edition using these exact retained attempts and repair candidates, including unverified passages. I understand that they may contain narration errors and that this is not listening approval or production verification."
 BLOCKED = frozenset(preview.AUDIO_REASONS)
 AUDIO = "LOCAL-linear.m4b"
 MARKER = AUDIO + ".json"
@@ -57,7 +57,10 @@ def preview_policy(key):
     return policy is not None and policy["verification"]["name"] == "risk-v3"
 
 
-def draft(directory, plan):
+def draft(directory, plan, *, candidates=None, blocked=None):
+    from .narrator_edition_repair import integrate
+    candidates, blocked = candidates or {}, blocked or set()
+    repaired = {(index, piece) for (index, _), (pieces, items) in candidates.items() for piece in pieces}
     job, policy, _ = completion.parent(directory, plan)
     if policy["verification"]["name"] != "risk-v3":
         raise SynthesisError("Local edition requires risk-v3 evidence")
@@ -68,6 +71,17 @@ def draft(directory, plan):
     for row in request["reviews"]:
         segment = plan["segments"][row["segment_index"]]
         for piece in row["pieces"]:
+            key = (segment["index"], piece["piece"])
+            if key in repaired:
+                piece["choice"] = None
+                continue
+            if key in blocked:
+                piece["choice"] = None
+                counts["blocked"] += 1
+                findings.append({"segment_index": segment["index"], "piece": piece["piece"], "status": "blocked",
+                                 "reasons": ["targeted-repair-unresolved"],
+                                 "text": segment["text"][piece["span"]["start"]:piece["span"]["end"]]})
+                continue
             if piece["choice"] is not None:
                 counts["parent-verifier"] += 1
                 continue
@@ -93,6 +107,14 @@ def draft(directory, plan):
                              "reasons": record["verification"]["reasons"],
                              "text": segment["text"][piece["span"]["start"]:piece["span"]["end"]],
                              "transcript": record["verification"].get("transcript", "")})
+    repaired_count = integrate(request, candidates, blocked)
+    if repaired_count:
+        counts["repair-candidate"] = repaired_count
+        for (index, piece), (_, items) in candidates.items():
+            for item in items:
+                findings.append({"segment_index": index, "piece": piece, "status": "repair-candidate",
+                                 "reasons": ["targeted-repair-candidate"], "text": item["projection"]["spoken"],
+                                 "audio_sha256": item["audio_sha256"]})
     result = {"state": "proposal", "proposal_sha256": sha(canonical(request)),
               "counts": dict(counts), "review_passages": len(request["reviews"]),
               "findings": findings, "can_complete": bool(request["reviews"]) and not counts["blocked"]}
@@ -107,7 +129,9 @@ def opened(book):
 def prepare(book):
     directory = opened(book)
     with job_lock(directory):
-        return draft(directory, book["plan"])[1]
+        from . import narrator_edition_repair
+        candidates, blocked, _ = narrator_edition_repair.current(book, directory)
+        return draft(directory, book["plan"], candidates=candidates, blocked=blocked)[1]
 
 
 def checked(directory, job_id, plan_sha256, completion_id):
@@ -174,13 +198,15 @@ def build(book, proposal_sha256, ffmpeg):
     directory = opened(book)
     root = workspace(book["config"], book["job_id"], create=True)
     with job_lock(directory):
-        request, proposal = draft(directory, book["plan"])
+        from . import narrator_edition_repair
+        candidates, blocked, assets = narrator_edition_repair.current(book, directory)
+        request, proposal = draft(directory, book["plan"], candidates=candidates, blocked=blocked)
         if not proposal["can_complete"] or proposal["proposal_sha256"] != proposal_sha256:
             raise SynthesisError("Local edition proposal changed or contains blocked audio")
         upper = min(audiobook.MAX_FFMPEG_BYTES, book["plan"]["segment_count"] * (MAX_AUDIO_BYTES + 48000))
         if shutil.disk_usage(root).free < 3 * upper + 256 * 1024 * 1024:
             raise SynthesisError("Insufficient free space for local edition")
-        target, ledger = completion.build(directory, book["plan"], request, root)
+        target, ledger = completion.build(directory, book["plan"], request, root, assets=assets)
     if (target / MARKER).exists():
         _, record = checked(target, book["job_id"], book["plan"]["plan_sha256"], ledger["completion_id"])
     else:
