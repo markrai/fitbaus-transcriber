@@ -708,7 +708,7 @@ function showReview(book) {
     $("book-review-summary").textContent = passages.length ?
         (passages.length === 1 ? "1 passage" : passages.length + " passages") +
         " did not pass verification after every allowed attempt. No audio was accepted for " +
-        (passages.length === 1 ? "it" : "them") + ", and the audiobook will not be mastered with gaps. All attempts are kept." :
+        (passages.length === 1 ? "it" : "them") + ", and the verified production audiobook will not be mastered with gaps. All attempts are kept." :
         reviewing ? "Every flagged passage has been accepted or queued for regeneration." : "";
     $("book-review-continue").hidden = !reviewing || !resolved;
     $("book-review-pending").textContent = reviewing && resolved ?

@@ -151,6 +151,8 @@ def open_audio(directory, job_id, plan_sha256, completion_id):
 def saved(book):
     root = workspace(book["config"], book["job_id"])
     path = root / POINTER
+    if linked(path):
+        raise SynthesisError("Invalid local edition pointer")
     if not path.exists() and not path.is_symlink():
         return None
     pointer = read_object(path, 16384)
