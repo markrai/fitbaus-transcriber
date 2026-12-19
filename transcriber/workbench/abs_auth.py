@@ -3,6 +3,7 @@ import warnings
 import threading
 
 from .coordinator import Library
+from .remembered_auth import CredentialStorageError
 from transcriber.audiobookshelf import SourceError, valid_bearer
 
 
@@ -33,8 +34,40 @@ class LocalAuthError(RuntimeError):
 
 class LocalLibrary(Library):
     def __init__(self, *args, **kwargs):
+        self._remember = None
+        self.storage_failed = threading.Event()
         super().__init__(*args, **kwargs)
         self.expired = threading.Event()
+
+    def _set_session(self, token, refresh):
+        super()._set_session(token, refresh)
+        if self._remember is not None:
+            self._persist_session()
+
+    def _persist_session(self):
+        storage, extras = self._remember
+        access, refresh = self._session
+        try:
+            storage.save({**extras, "method": "session", "token": access, "refresh": refresh})
+            self.storage_failed.clear()
+        except CredentialStorageError:
+            self.storage_failed.set()
+
+    def remember(self, storage, credentials):
+        extras = {"allow_insecure": credentials["allow_insecure"]}
+        if "operator_token" in credentials:
+            extras["operator_token"] = credentials["operator_token"]
+        with self._lock:
+            self._remember = (storage, extras)
+            self._persist_session()
+
+    def stop_remembering(self):
+        with self._lock:
+            self._remember = None
+
+    def renewable(self):
+        with self._lock:
+            return self._session[1] is not None
 
     def authorized(self, action):
         try:

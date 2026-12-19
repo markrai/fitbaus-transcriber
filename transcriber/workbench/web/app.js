@@ -644,8 +644,8 @@ function authControls() {
     $("local-remember-option").hidden = !localAuth?.remember_available;
     $("local-remember").disabled = !ready || !localAuth?.remember_available;
     $("local-remember-note").textContent = localAuth?.operator_token ?
-        "Save the Audiobookshelf login, HTTP consent and any supplied operator credential with Windows user protection." :
-        "Save this login and HTTP consent with Windows user protection for automatic sign-in on restart.";
+        "Save the backend Audiobookshelf session, HTTP consent and any supplied operator credential using system credential protection." :
+        "Save the backend session securely for automatic sign-in on restart.";
     $("local-remember-status").textContent = localAuth?.remember_notice || "";
     $("local-signout").disabled = !ready;
     $("local-connect").disabled = !ready || (localAuth?.insecure_http && !$("local-http-confirm").checked);
@@ -673,7 +673,7 @@ function showLocalAuth(auth) {
         if (auth.state === "connected") $("local-auth-error").textContent = "";
     }
     $("local-auth-status").textContent = ({
-        connected: auth.remembered ? "Connected · login remembered on this Windows account." :
+        connected: auth.remembered ? "Connected · session remembered on this device." :
             "Connected. Audiobookshelf credentials are held in Workbench memory.",
         signed_out: "Sign in to Audiobookshelf for transcription and automatic audiobook delivery. Local-only narration does not require sign-in.",
         expired: "Audiobookshelf access expired. Sign in again when the current operation finishes.",

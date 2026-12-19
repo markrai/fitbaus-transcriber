@@ -5,6 +5,9 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import sys
+
+from .keychain import Keychain, KeychainError
 
 
 MAX_CREDENTIAL_BYTES = 65536
@@ -61,23 +64,32 @@ class RememberedLogin:
         local = os.environ.get("LOCALAPPDATA")
         self.path = None
         self.entropy = None
-        if os.name != "nt" or not local or not args.abs_url:
-            return
-        root = Path(local)
-        if not root.is_absolute():
+        self.keychain = None
+        if not args.abs_url:
             return
         scope = json.dumps(["fitbaus-workbench-login/v1", args.abs_url,
                             args.server_url, args.ssh_host, args.remote_dir],
                            ensure_ascii=True, separators=(",", ":")).encode("ascii")
         self.entropy = hashlib.sha256(scope).digest()
-        self.path = root / "FitBaus" / "remembered-logins" / (self.entropy.hex() + ".dpapi")
+        if sys.platform == "darwin":
+            try:
+                self.keychain = Keychain(self.entropy.hex())
+            except KeychainError:
+                pass
+        elif os.name == "nt" and local and Path(local).is_absolute():
+            self.path = Path(local) / "FitBaus" / "remembered-logins" / (self.entropy.hex() + ".dpapi")
 
     @property
     def available(self):
-        return self.path is not None
+        return self.path is not None or self.keychain is not None
 
     def exists(self):
-        return self.available and self.path.is_file()
+        if self.keychain is not None:
+            try:
+                return self.keychain.exists()
+            except KeychainError:
+                return False
+        return self.path is not None and self.path.is_file()
 
     def _check_path(self):
         if not self.available:
@@ -89,6 +101,17 @@ class RememberedLogin:
     def load(self):
         if not self.available:
             return None
+        if self.keychain is not None:
+            try:
+                raw = self.keychain.load()
+                if raw is None:
+                    return None
+                value = json.loads(raw)
+                if not isinstance(value, dict):
+                    raise CredentialStorageError("Invalid saved login.")
+                return value
+            except (KeychainError, ValueError, TypeError, RecursionError):
+                raise CredentialStorageError("Saved Keychain login unavailable.") from None
         self._check_path()
         try:
             with self.path.open("rb") as stream:
@@ -105,10 +128,16 @@ class RememberedLogin:
             raise CredentialStorageError("Saved login could not be read.") from None
 
     def save(self, credentials):
-        self._check_path()
         raw = json.dumps(credentials, ensure_ascii=True, separators=(",", ":")).encode("ascii")
         if len(raw) > MAX_CREDENTIAL_BYTES:
             raise CredentialStorageError("Saved login exceeds its size limit.")
+        if self.keychain is not None:
+            try:
+                self.keychain.save(raw)
+                return
+            except KeychainError:
+                raise CredentialStorageError("Saved Keychain login unavailable.") from None
+        self._check_path()
         encrypted = protected_bytes(raw, self.entropy)
         temporary = None
         try:
@@ -129,6 +158,12 @@ class RememberedLogin:
     def forget(self):
         if not self.available:
             return
+        if self.keychain is not None:
+            try:
+                self.keychain.forget()
+                return
+            except KeychainError:
+                raise CredentialStorageError("Cannot remove saved Keychain login.") from None
         self._check_path()
         try:
             self.path.unlink(missing_ok=True)
