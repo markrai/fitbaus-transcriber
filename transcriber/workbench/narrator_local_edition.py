@@ -13,7 +13,8 @@ from .audiobook_delivery import delivery_root, destination_identity
 FOLDER = "fitbaus-narrator-local-editions"
 APPROVAL = "I authorize a local edition using these exact retained attempts and repair candidates, including unverified passages. I understand that they may contain narration errors and that this is not listening approval or production verification."
 BLOCKED = frozenset(preview.AUDIO_REASONS)
-AUDIO = "LOCAL-linear.m4b"
+LEGACY_AUDIO = "LOCAL-linear.m4b"
+AUDIO = "LOCAL-limited.m4b"
 MARKER = AUDIO + ".json"
 POINTER = "edition.json"
 
@@ -136,11 +137,11 @@ def prepare(book):
         return draft(directory, book["plan"], candidates=candidates, blocked=blocked)[1]
 
 
-def checked(directory, job_id, plan_sha256, completion_id):
-    if not is_digest(completion_id) or linked(directory):
+def checked(directory, job_id, plan_sha256, completion_id, *, audio=AUDIO):
+    if not is_digest(completion_id) or linked(directory) or audio not in (LEGACY_AUDIO, AUDIO):
         raise SynthesisError("Invalid local edition identity")
     ledger = read_object(directory / "completion.json", completion.MAX)
-    record = read_object(directory / MARKER, completion.MAX)
+    record = read_object(directory / (audio + ".json"), completion.MAX)
     if (ledger.get("schema") != completion.LEDGER or ledger.get("completion_id") != completion_id
             or ledger.get("parent_job_id") != job_id or ledger.get("plan_sha256") != plan_sha256
             or ledger.get("production_acceptance") is not False or ledger.get("research_only") is not True
@@ -157,9 +158,9 @@ def checked(directory, job_id, plan_sha256, completion_id):
     return ledger, record
 
 
-def open_audio(directory, job_id, plan_sha256, completion_id):
-    _, record = checked(directory, job_id, plan_sha256, completion_id)
-    path = directory / AUDIO
+def open_audio(directory, job_id, plan_sha256, completion_id, *, audio=AUDIO):
+    _, record = checked(directory, job_id, plan_sha256, completion_id, audio=audio)
+    path = directory / audio
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_size != record["m4b_bytes"]:
         raise SynthesisError("Local edition audio changed")
@@ -182,16 +183,19 @@ def saved(book):
     if not path.exists() and not path.is_symlink():
         return None
     pointer = read_object(path, 16384)
-    if (not isinstance(pointer, dict) or set(pointer) != {"completion_id", "output_sha256"}
-            or not is_digest(pointer["completion_id"]) or not is_digest(pointer["output_sha256"])):
+    if (not isinstance(pointer, dict)
+            or set(pointer) not in ({"completion_id", "output_sha256"}, {"completion_id", "output_sha256", "audio"})
+            or not is_digest(pointer["completion_id"]) or not is_digest(pointer["output_sha256"])
+            or pointer.get("audio", LEGACY_AUDIO) not in (LEGACY_AUDIO, AUDIO)):
         raise SynthesisError("Invalid local edition pointer")
     identity = pointer["completion_id"]
     target = root / identity
     plan = book["plan"]["plan_sha256"]
-    ledger, record = checked(target, book["job_id"], plan, identity)
+    audio = pointer.get("audio", LEGACY_AUDIO)
+    ledger, record = checked(target, book["job_id"], plan, identity, audio=audio)
     if pointer["output_sha256"] != record["output_sha256"]:
         raise SynthesisError("Local edition pointer changed")
-    return {"state": "ready", "completion_id": identity, "seconds": record["seconds"],
+    return {"state": "ready", "completion_id": identity, "audio": audio, "seconds": record["seconds"],
             "basis_counts": ledger["basis_counts"], "output_sha256": record["output_sha256"],
             "mastering": record["mastering"]}
 
@@ -213,11 +217,12 @@ def build(book, proposal_sha256, ffmpeg):
         _, record = checked(target, book["job_id"], book["plan"]["plan_sha256"], ledger["completion_id"])
     else:
         _, record = completion.assemble(target, book["plan"], ledger, book["source"], book["review"],
-                                        book["epub_raw"], ffmpeg)
+                                        book["epub_raw"], ffmpeg, limited=True)
     stream, _ = open_audio(target, book["job_id"], book["plan"]["plan_sha256"], ledger["completion_id"])
     stream.close()
     pointer = root / POINTER
     if pointer.is_symlink() or (pointer.exists() and not pointer.is_file()):
         raise SynthesisError("Invalid local edition pointer")
-    atomic_bytes(pointer, canonical({"completion_id": ledger["completion_id"], "output_sha256": record["output_sha256"]}))
+    atomic_bytes(pointer, canonical({"completion_id": ledger["completion_id"], "output_sha256": record["output_sha256"],
+                                    "audio": AUDIO}))
     return saved(book)

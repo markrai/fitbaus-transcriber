@@ -34,6 +34,8 @@ TRUE_PEAK_LIMIT = -3.0
 ENCODER_HEADROOM = 1.0
 MAX_GAIN_DB = 12.0
 MASTERING_POLICY = "linear-integrated-loudness-v1"
+LIMITED_MASTERING_POLICY = "lookahead-limited-mastering-v1"
+DEFAULT_MASTERING_POLICY = LIMITED_MASTERING_POLICY
 CHAPTER_PAUSE_S = 1.0
 PEAK_DBFS = -3.0
 BITRATE = "64k"
@@ -395,14 +397,38 @@ def master_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path,
     raise SynthesisError("Mastered audiobook exceeded the true-peak ceiling")
 
 
+def master_default_m4b(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path, *,
+                       progress=None, seconds=None):
+    from transcriber.narrator_mastering_limiter import master_limited
+    record = master_limited(ffmpeg, wav_path, meta_path, cover_path, title, author, m4b_path,
+                            progress=progress, seconds=seconds)
+    record = {key: value for key, value in record.items() if key != "qualified"}
+    if not valid_mastering(record):
+        raise SynthesisError("Invalid limited mastering result")
+    return record
+
+
 def valid_mastering(record):
     keys = {"policy", "target_lufs", "true_peak_limit_dbtp", "input_lufs",
             "input_true_peak_dbtp", "gain_db", "output_lufs", "output_true_peak_dbtp"}
     def number(value, low, high):
         return type(value) in (int, float) and low <= value <= high
-    return (isinstance(record, dict) and set(record) == keys
-            and record["policy"] == MASTERING_POLICY
-            and record["target_lufs"] == LOUDNESS_TARGET
+    if not isinstance(record, dict):
+        return False
+    policy = record.get("policy")
+    if policy == LIMITED_MASTERING_POLICY:
+        extra = {"limiter_ceiling_dbfs", "target_met", "attempt"}
+        if (set(record) != keys | extra
+                or not number(record["limiter_ceiling_dbfs"], -20, TRUE_PEAK_LIMIT - ENCODER_HEADROOM)
+                or type(record["attempt"]) is not int or record["attempt"] not in (1, 2)
+                or record["input_lufs"] is None or record["output_lufs"] is None
+                or not number(record["output_lufs"], -100, 20)
+                or type(record["target_met"]) is not bool
+                or record["target_met"] != (abs(record["output_lufs"] - LOUDNESS_TARGET) <= 1.0)):
+            return False
+    elif policy != MASTERING_POLICY or set(record) != keys:
+        return False
+    return (record["target_lufs"] == LOUDNESS_TARGET
             and record["true_peak_limit_dbtp"] == TRUE_PEAK_LIMIT
             and all(record[key] is None or number(record[key], -100, 20)
                     for key in ("input_lufs", "output_lufs"))

@@ -675,5 +675,62 @@ class AudiobookWorkerTests(unittest.TestCase):
                 app.audiobook(job)
 
 
+class LimitedMasteringPromotionTests(unittest.TestCase):
+    def test_default_record_and_legacy_validation(self):
+        from transcriber.workbench import audiobook as audio
+        from transcriber import narrator_mastering_limiter as limiter
+        trial = {"policy": limiter.NAME, "target_lufs": -19.0, "true_peak_limit_dbtp": -3.0,
+                 "input_lufs": -23.28, "input_true_peak_dbtp": -4.02, "gain_db": 4.28,
+                 "limiter_ceiling_dbfs": -4.0, "output_lufs": -19.02, "output_true_peak_dbtp": -3.77,
+                 "target_met": True, "attempt": 1, "qualified": False}
+        with patch.object(limiter, "master_limited", return_value=trial) as master:
+            record = audio.master_default_m4b("ffmpeg", None, None, None, "T", "A", None, seconds=3)
+        master.assert_called_once()
+        self.assertNotIn("qualified", record)
+        self.assertEqual(record["policy"], audio.DEFAULT_MASTERING_POLICY)
+        self.assertTrue(audio.valid_mastering(record))
+        for changes in ({"target_met": False}, {"attempt": True}, {"limiter_ceiling_dbfs": -2.0},
+                        {"output_true_peak_dbtp": -2.99}, {"output_lufs": None}, {"qualified": True}):
+            self.assertFalse(audio.valid_mastering({**record, **changes}))
+        legacy = {key: value for key, value in record.items()
+                  if key not in ("limiter_ceiling_dbfs", "target_met", "attempt")}
+        legacy["policy"] = audio.MASTERING_POLICY
+        self.assertTrue(audio.valid_mastering(legacy))
+
+    def test_limiter_progress_and_peak_retry(self):
+        from transcriber.workbench import audiobook as audio
+        from transcriber import narrator_mastering_limiter as limiter
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "book.m4b"
+            path.write_bytes(b"fixture")
+            events = []
+            with patch.object(audio, "measure_loudness", side_effect=[(-23.3,-3),(-19,-2.8),(-19.2,-3.5)]), \
+                    patch.object(audio, "run_ffmpeg", return_value=type("R", (), {"returncode":0})()) as run:
+                record = audio.master_default_m4b("ffmpeg", path, path, None, "T", "A", path,
+                                                   seconds=3, progress=events.append)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(record["attempt"], 2)
+            self.assertEqual([(e["stage"], e["attempt"]) for e in events],
+                             [("analyze_loudness",1),("encode_m4b",1),("verify_output",1),
+                              ("encode_m4b",2),("verify_output",2)])
+            self.assertTrue(audio.valid_mastering(record))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg required for limiter test")
+    def test_default_mastering_measured_output(self):
+        from transcriber.workbench import audiobook as audio
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            program, meta, out = root / "program.wav", root / "chapters.ffmeta", root / "book.m4b"
+            raw, chapters, seconds = assemble_program([tone(72000, 1800)])
+            program.write_bytes(raw)
+            meta.write_bytes(ffmetadata("T","A",chapters))
+            record = audio.master_default_m4b(shutil.which("ffmpeg"),program,meta,None,"T","A",out,seconds=seconds)
+            self.assertTrue(audio.valid_mastering(record))
+            self.assertLessEqual(record["output_true_peak_dbtp"],-3)
+            self.assertEqual(program.read_bytes(),raw)
+            self.assertEqual(measure_loudness(shutil.which("ffmpeg"),out),
+                             (record["output_lufs"],record["output_true_peak_dbtp"]))
+
+
 if __name__ == "__main__":
     unittest.main()

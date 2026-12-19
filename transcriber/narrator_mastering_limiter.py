@@ -1,10 +1,11 @@
-"""Opt-in mastering trial using oversampled lookahead limiting; not the production default."""
+"""Oversampled lookahead limiter shared by new Workbench mastering and explicit CLI trials."""
 import math
+import subprocess
 
 from .narrator_synthesis import SynthesisError
 from .workbench import audiobook as book
 
-NAME = "lookahead-limited-mastering-v1"
+NAME = book.LIMITED_MASTERING_POLICY
 ATTACK_MS = 5
 RELEASE_MS = 80
 OVERSAMPLE = 96000
@@ -22,8 +23,15 @@ def filter_chain(gain, ceiling):
             "aresample=24000")
 
 
-def master_limited(ffmpeg, wav, meta, cover, title, author, output, *, seconds=None):
-    integrated, peak = book.measure_loudness(ffmpeg, wav, seconds=seconds)
+def master_limited(ffmpeg, wav, meta, cover, title, author, output, *, seconds=None, progress=None):
+    def stage(name, attempt=1):
+        book.report_progress(progress, name, 0, 100, attempt)
+        if progress is None:
+            return None
+        return lambda percent: book.report_progress(progress, name, percent, 100, attempt)
+
+    integrated, peak = book.measure_loudness(ffmpeg, wav, seconds=seconds,
+                                             progress=stage("analyze_loudness"))
     if integrated is None:
         raise SynthesisError("No measurable integrated loudness")
     gain = round(min(book.MAX_GAIN_DB, book.LOUDNESS_TARGET - integrated), 2)
@@ -39,10 +47,14 @@ def master_limited(ffmpeg, wav, meta, cover, title, author, output, *, seconds=N
             command += ["-map", "2:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
         command += ["-map_metadata", "1", "-map_chapters", "1", "-movflags", "+faststart",
                     "-metadata", "title="+title, "-metadata", "artist="+author, str(output)]
-        result = book.run_ffmpeg(command, seconds=seconds)
+        try:
+            result = book.run_ffmpeg(command, seconds=seconds, progress=stage("encode_m4b", attempt))
+        except (OSError, subprocess.SubprocessError):
+            raise SynthesisError("Limited mastering failed to launch") from None
         if result.returncode or not output.is_file() or not 0 < output.stat().st_size <= book.MAX_FFMPEG_BYTES:
             raise SynthesisError("Limited mastering failed")
-        out_i, out_peak = book.measure_loudness(ffmpeg, output, seconds=seconds)
+        out_i, out_peak = book.measure_loudness(ffmpeg, output, seconds=seconds,
+                                                progress=stage("verify_output", attempt))
         if out_peak <= book.TRUE_PEAK_LIMIT and out_i is not None:
             return {"policy": NAME, "target_lufs": book.LOUDNESS_TARGET, "true_peak_limit_dbtp": book.TRUE_PEAK_LIMIT,
                     "input_lufs": integrated, "input_true_peak_dbtp": peak, "gain_db": gain,

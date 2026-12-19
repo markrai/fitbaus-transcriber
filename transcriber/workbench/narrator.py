@@ -19,7 +19,7 @@ from transcriber.narrator_jobs import (
 )
 from .audiobook import (
     BITRATE, MASTERED_BOOK_SCHEMA, CHAPTER_PAUSE_S, PEAK_DBFS, assemble_checkpoint_program,
-    epub_presentation, ffmetadata, file_digest, master_m4b, report_progress,
+    epub_presentation, ffmetadata, file_digest, master_default_m4b as master_m4b, report_progress,
 )
 from .coordinator import require_ffmpeg
 from .audiobook_library import list_books, open_verified, record_for
@@ -1318,7 +1318,8 @@ class NarratorWorkbench:
             config, plan = book["config"], book["plan"]["plan_sha256"]
         try:
             directory = narrator_local_edition.workspace(config, job_id) / completion_id
-            return narrator_local_edition.open_audio(directory, job_id, plan, completion_id)
+            return narrator_local_edition.open_audio(directory, job_id, plan, completion_id,
+                                                     audio=local.get("audio", narrator_local_edition.LEGACY_AUDIO))
         except (OSError, SynthesisError, ValueError, TypeError, KeyError, RecursionError):
             raise NarratorUIError("Local edition failed integrity verification.", 404) from None
 

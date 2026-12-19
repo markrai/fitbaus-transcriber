@@ -7,3 +7,5 @@ One explicit owner authorization binds the exact proposal hash. Changed parent e
 This is a practical local completion option, not production verifier qualification. It does not automatically render repairs, apply the experimental limiter or import FR.5's separate artifacts. Material suspected faults may remain in the owner-assumed edition; resolve them through existing review/repair tools before choosing the edition if desired. External repaired audio can still be assembled with the explicit CLI workflow in NARRATOR-LOCAL-COMPLETION.md. Physical qualification is outstanding.
 
 The browser regression checks that polling the same proposal preserves approval, but a changed proposal clears the checkbox and blocked audio disables approval. No assumption is carried across a different proposal identity.
+
+FR.8 update: newly mastered Workbench local editions use the lookahead limiter rather than linear mastering. Legacy saved editions still reopen unchanged. See NARRATOR-MASTERING-POLICY.md.
