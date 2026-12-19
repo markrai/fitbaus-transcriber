@@ -138,3 +138,5 @@ FR.4A recovery foundation: sealed-parent read-only inventory and recovery manife
 FR.4A follow-up: compare inherited presentation identities, produce sealed acoustic triage ledger, record #244 CI corpus findings. Target re-verification and production derived commits remain separate gates.
 
 FR.4A execution trial: independent dual-transcript and physical checks, isolated content-addressed workspace, restart-safe candidate receipts and bounded same-layout retries under GPU ownership. Existing mastering assembly can create an experimental WAV only when complete. Workbench review progress distinguishes processed from verified. Production contract, resegmentation and delivery remain gated on physical qualification.
+
+FR.5 reported local Frankenstein completion: all 596 passages, only five regenerated, parent preserved. FR.6 local product foundation: explicit source-preserving literary repair proposals, scoped completion decisions and separate resumable local M4B assembly, optional measured limiter trial. See [NARRATOR-LOCAL-COMPLETION.md](NARRATOR-LOCAL-COMPLETION.md). Production registration and qualification remain pending; no forced-alignment or Vosk promotion.
