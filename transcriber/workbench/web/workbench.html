@@ -12,18 +12,29 @@
 <body>
 <main class="workbench-shell">
 <header class="workbench-header">
-<div class="brand">FITBAUS / GPU WORKBENCH</div>
+<div class="workbench-heading">
+<div><div class="brand">FITBAUS / GPU WORKBENCH</div>
 <h1>Workbench</h1>
-<p>Create audiobooks from ebooks or transcribe existing audiobooks on your local GPU.</p>
+<p>Create audiobooks from ebooks or transcribe existing audiobooks on your local GPU.</p></div>
+<div class="workbench-account" aria-label="Audiobookshelf account">
+<span id="local-auth-summary" role="status">Checking connection…</span>
+<div class="workbench-account-buttons">
+<button id="local-auth-open" type="button" class="secondary" aria-haspopup="dialog" aria-controls="local-auth" disabled>Sign in</button>
+<button id="local-signout-open" type="button" class="secondary" aria-haspopup="dialog" aria-controls="local-auth" hidden disabled>Sign out</button>
+</div>
+</div>
+</div>
 <div class="workbench-activities" aria-label="Production activity">
 <span>Transcription <strong id="transcriber-activity">Checking…</strong></span>
 <span>Narration <strong id="narrator-activity">Checking…</strong></span>
 <a id="review-link" class="review-link" href="/review" hidden>Visual review</a>
 </div>
 </header>
-<section id="local-auth" class="local-auth">
-<div class="section-header"><h2>Connect Audiobookshelf</h2><button id="local-signout" type="button" class="secondary" hidden disabled>Sign out</button></div>
+<dialog id="local-auth" class="local-auth" aria-labelledby="local-auth-title" aria-describedby="local-auth-status">
+<div class="section-header"><h2 id="local-auth-title">Connect Audiobookshelf</h2><button id="local-auth-close" type="button" class="secondary">Close</button></div>
 <p id="local-auth-status" role="status">Checking connection…</p>
+<p id="local-signout-note" hidden>Signing out stops automatic audiobook delivery until you reconnect. Any saved login on this device will be forgotten, and Workbench will request logout of this renewable session only.</p>
+<button id="local-signout" type="button" class="secondary" hidden disabled>Sign out</button>
 <form id="local-login" hidden autocomplete="off">
 <label class="search" for="local-method">Authentication method</label>
 <select id="local-method"><option value="password">Username and password</option><option value="token">API key or access token</option></select>
@@ -42,7 +53,7 @@
 </form>
 <p id="local-auth-error" role="alert"></p>
 <p id="local-remember-status" role="status"></p>
-</section>
+</dialog>
 <details id="production-editor" class="workbench-operation">
 <summary>Audiobook production</summary>
 <div id="narrator-panel" class="narrator-main narrator-workspace" role="region" aria-label="Audiobook production">
@@ -59,15 +70,15 @@
 <div class="section-header"><h2 id="library-heading">Library</h2><div class="actions"><button id="new-ebook" type="button">Import EPUB</button><button id="refresh" class="secondary">Refresh library</button></div></div>
 <label class="search"><span>Find a book</span><input id="search" type="search" placeholder="Search title or author"></label>
 <p id="unified-catalog-status" role="status" class="muted">Connect Audiobookshelf to load your library. Local projects remain available.</p>
-<div id="books" aria-live="polite"></div>
-<div id="library-books" aria-live="polite"></div>
-<p id="library-status" role="status" class="muted">Loading local projects…</p>
-<p id="unified-empty" class="muted" hidden>No books match your search.</p>
 <div id="transcriber-panel" role="region" aria-label="Transcription">
 <div id="local-transcriber-content" hidden>
 {{transcriber_actions}}
 </div>
 </div>
+<div id="books" class="workbench-book-grid" aria-live="polite"></div>
+<div id="library-books" class="workbench-book-grid" aria-live="polite"></div>
+<p id="library-status" role="status" class="muted">Loading local projects…</p>
+<p id="unified-empty" class="muted" hidden>No books match your search.</p>
 {{narrator_actions}}
 </section>
 </main>

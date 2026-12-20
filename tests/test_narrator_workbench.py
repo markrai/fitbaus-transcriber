@@ -355,6 +355,15 @@ class NarratorWorkbenchTests(unittest.TestCase):
                 self.assertNotIn("hidden", parser.ids["transcriber-panel"])
                 self.assertNotIn("hidden", parser.ids["narrator-panel"])
                 self.assertIn("hidden", parser.ids["local-transcriber-content"])
+                markup = assets[route][1].decode("utf-8")
+                self.assertIn('<dialog id="local-auth"', markup)
+                self.assertEqual(parser.ids["local-auth"]["aria-labelledby"], "local-auth-title")
+                for button in ("local-auth-open", "local-signout-open"):
+                    self.assertEqual(parser.ids[button]["aria-haspopup"], "dialog")
+                    self.assertEqual(parser.ids[button]["aria-controls"], "local-auth")
+                self.assertLess(markup.index('id="start"'), markup.index('id="books"'))
+                self.assertIn("workbench-book-grid", parser.ids["books"]["class"])
+                self.assertIn("workbench-book-grid", parser.ids["library-books"]["class"])
                 for src in ("/app.js", "/narrator.js"):
                     self.assertIn({"type": "module", "src": src}, parser.scripts)
                 self.assertIn({"defer": None, "src": "/workbench.js"}, parser.scripts)
