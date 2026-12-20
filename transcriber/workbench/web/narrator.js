@@ -769,6 +769,13 @@ async function openReview(job, index) {
                 const row = document.createElement("div");
                 const label = document.createElement("label");
                 const choice = document.createElement("input");
+                if (book.delivery_monitor) {
+                    const monitor = document.createElement("small");
+                    monitor.textContent = ["exhausted", "conflict", "blocked"].includes(book.delivery_monitor.state) ?
+                        "Automatic delivery needs attention · check Audiobookshelf manually." :
+                        "Backend delivery/index recovery is active.";
+                    info.append(monitor);
+                }
                 const play = document.createElement("button");
                 const heard = document.createElement("small");
                 choice.type = "radio";
@@ -1193,8 +1200,16 @@ async function checkBookIndex(entry) {
     }
 }
 
+let lastBackendDeliveryRefresh = 0;
 async function maybeCheckRecentDelivery() {
     const entry = indexRows.get(recentDelivery);
+    if (Array.from(indexRows.values()).some(row => row.book.api_delivery &&
+            row.book.api_delivery.state !== "indexed") && !document.hidden &&
+            performance.now() - lastBackendDeliveryRefresh >= 15000) {
+        lastBackendDeliveryRefresh = performance.now();
+        refreshLibrary();
+    }
+    if (entry?.book.api_delivery) return;
     indexWatch.select(recentDelivery);
     const ready = Boolean(entry && indexAuthState === "connected" &&
         !indexChecking && !working && !uploading && !delivering && !cleanupBusy && !cleanupPending && !cleanupReview && !document.hidden);

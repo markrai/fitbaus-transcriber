@@ -27,7 +27,7 @@ from .audiobook_delivery import (delivery_root, publish_file, destination_identi
                                  delivery_summary, deliver_project)
 from .audiobook_projects import collection_groups, list_projects, read_project, save_project
 from .audiobook_index import check_delivery_index
-from . import audiobook_api_delivery as api_delivery
+from . import audiobook_api_delivery as api_delivery, audiobook_delivery_worker
 from . import audiobook_cleanup as cleanup
 from . import audiobook_lifecycle as lifecycle
 from . import narrator_routes, narrator_experimental, narrator_timeline, narrator_local_edition
@@ -1846,6 +1846,9 @@ class NarratorWorkbench:
             for item in result["books"]:
                 api = api_delivery.api_summary(config, item["job_id"], item["book_id"])
                 item["api_delivery"] = api
+                monitor = audiobook_delivery_worker.summary(config, item["job_id"], item["book_id"])
+                if monitor is not None:
+                    item["delivery_monitor"] = monitor
                 item["delivery"] = (("transferred" if api["state"] == "indexed" else api["state"])
                                     if api is not None else delivery_summary(config, item["job_id"], item["book_id"]))
             try:
