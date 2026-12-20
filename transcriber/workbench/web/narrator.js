@@ -210,6 +210,13 @@ function proposalDestinationReady(local) {
     return !local?.automatic_delivery || Boolean(proposalDestination(local));
 }
 
+function derivedTagNote(delivery) {
+    if (delivery?.phase !== "indexed") return "";
+    if (delivery.derived_tag === "confirmed") return " · Derived-edition tag confirmed";
+    if (delivery.derived_tag === "missing") return " · Derived-edition tag missing in Audiobookshelf; check metadata settings";
+    return " · Derived-edition tag not confirmed";
+}
+
 function deliveryStatus(state, key, phase = state) {
     const labels = {
         indexed: "Audiobook and EPUB verified in Audiobookshelf",
@@ -725,7 +732,8 @@ function showLocalEdition(book) {
         "Local edition ready · " + (local.basis_counts["owner-assumed"] || 0) +
         " pieces accepted by assumption · " + (local.basis_counts["external-evidence"] || 0) +
         " repaired candidates. Neither is listening or production verification." +
-        (local.delivery ? " · " + deliveryStatus(local.delivery.state, local.delivery.destination_key, local.delivery.phase) : "") : "";
+        (local.delivery ? " · " + deliveryStatus(local.delivery.state, local.delivery.destination_key, local.delivery.phase) +
+            derivedTagNote(local.delivery) : "") : "";
     $("book-local-edition-approval").disabled = !proposal || !local.can_complete || working || !proposalDestinationReady(local);
     const player = $("book-local-edition-audio");
     const url = ready ? "/api/narrator/local-edition/" + book.job_id + "/" + local.completion_id : "";
@@ -1470,7 +1478,7 @@ async function refreshLibrary() {
                     derived.textContent = version.derived_delivery_error ?
                         "Derived delivery inventory could not be verified · local projects protected" :
                         delivery.phase === "indexed" ?
-                        "Derived edition · verified in Audiobookshelf (not production narration verification)" :
+                        "Derived edition · verified in Audiobookshelf (not production narration verification)" + derivedTagNote(delivery) :
                         "Derived edition · " + deliveryStatus(delivery.state, delivery.destination_key, delivery.phase);
                     heading.append(derived);
                 }

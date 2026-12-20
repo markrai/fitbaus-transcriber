@@ -565,3 +565,13 @@ test("delivery holds distinguish authentication, account, permission and remote 
     assert.match(status("upgrade_required","a","uncertain"),/2.39/);
     assert.match(status("retry_exhausted","a","uncertain"),/exhausted/);
 });
+
+
+test("derived metadata observation stays distinct from verified remote audio", () => {
+    const {context} = narratorHarness();
+    const note = state => vm.runInContext("derivedTagNote("+JSON.stringify(state)+")",context);
+    assert.equal(note({phase:"pending"}),"");
+    assert.match(note({phase:"indexed",derived_tag:"confirmed"}),/tag confirmed/);
+    assert.match(note({phase:"indexed",derived_tag:"missing"}),/tag missing/);
+    assert.match(note({phase:"indexed"}),/not confirmed/);
+});

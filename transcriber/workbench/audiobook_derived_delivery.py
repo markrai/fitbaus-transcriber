@@ -93,7 +93,8 @@ def receipt(folder, auth):
         return None
     row = read_object(path,32768)
     keys = {"schema","authorization_id","state","phase","checks","next_at","item_id","target","receipt_id"}
-    if (not isinstance(row,dict) or set(row)!=keys or row["schema"]!=RECEIPT
+    if (not isinstance(row,dict) or set(row) not in (keys, keys | {"derived_tag"}) or row["schema"]!=RECEIPT
+            or ("derived_tag" in row and (row["phase"]!="indexed" or row["derived_tag"] not in ("confirmed","missing","unknown")))
             or row["authorization_id"]!=auth["authorization_id"]
             or row["phase"] not in api.STATES or row["state"] not in worker.RESULTS
             or type(row["checks"]) is not int or not 1<=row["checks"]<=worker.MAX_CHECKS
@@ -105,12 +106,12 @@ def receipt(folder, auth):
     return row
 
 
-def write(folder,auth,target,phase,state,count,now,item=None):
+def write(folder,auth,target,phase,state,count,now,item=None,*,derived_tag=None):
     if count>=worker.MAX_CHECKS and state not in worker.TERMINAL | {"occupied","upgrade_required","upload_denied"}:
         state="exhausted"
     row=seal({"schema":RECEIPT,"authorization_id":auth["authorization_id"],"target":target,
               "phase":phase,"state":state,"checks":count,"next_at":now+min(worker.MAX_DELAY,worker.INTERVAL*2**min(count-1,5)),
-              "item_id":item},"receipt_id")
+              "item_id":item, **({"derived_tag": derived_tag} if derived_tag is not None else {})},"receipt_id")
     path=folder/FILE
     if edition.linked(path):
         raise SynthesisError("Linked derived delivery receipt")
@@ -124,7 +125,8 @@ def status(folder,auth):
     if row is None:
         return {**result, "state":"pending", "phase":"pending"}
     return {**result, "state":row["state"], "phase":row["phase"], "checks":row["checks"],
-            "next_at":row["next_at"]}
+            "next_at":row["next_at"],
+            **({"derived_tag":row.get("derived_tag","unknown")} if row["phase"]=="indexed" else {})}
 
 
 def summaries(config):
@@ -235,7 +237,10 @@ def tick(config,library,*,now=None):
                                 phase,state,count="transferred","transferred",1
                 if state=="indexed":
                     phase="indexed"
-                    row=write(folder,auth,target,phase,state,count,now,identifier(result["item_id"]))
+                    tag=result.get("derived_tag","unknown")
+                    if tag not in ("confirmed","missing","unknown"):
+                        tag="unknown"
+                    row=write(folder,auth,target,phase,state,count,now,identifier(result["item_id"]),derived_tag=tag)
                     return auth
         except SourceError as error:
             state="sign_in" if error.code in ("unauthorized","login_rejected") else "unavailable"
