@@ -133,6 +133,9 @@ def deletion_plan(config, kind, ident):
     if kind != "output" and not selected:
         raise SynthesisError("Project changed or no longer exists.")
     plans = {row["plan_sha256"] for row in selected}
+    from . import audiobook_derived_delivery
+    if plans and audiobook_derived_delivery.protects(config, plans):
+        raise SynthesisError("A derived edition has an authorized delivery; its source and checkpoints are protected.")
     chosen = {row["project_id"] for row in selected}
     if any(row["plan_sha256"] in plans and row["project_id"] not in chosen for row in rows):
         raise SynthesisError("Another saved project shares this plan; deletion refused.")

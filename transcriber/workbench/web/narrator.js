@@ -654,11 +654,14 @@ function showLocalEdition(book) {
         (counts["parent-verifier"] || 0) + " already-passed pieces · " + (counts.uncertain || 0) +
         " uncertain · " + (counts["verifier-rejected"] || 0) + " verifier-rejected · " +
         (counts["repair-candidate"] || 0) + " repair candidates · " + (counts.blocked || 0) + " blocked. " + (local.can_complete ?
-            "Unverified pieces require explicit assumption; they may contain errors." :
+            "Unverified pieces require explicit assumption; they may contain errors." +
+            (local.automatic_delivery ? " Approval also authorizes automatic delivery to the saved Audiobookshelf destination." : "") :
             "Repair blocked pieces before completing.") : ready ?
         "Local edition ready · " + (local.basis_counts["owner-assumed"] || 0) +
         " pieces accepted by assumption · " + (local.basis_counts["external-evidence"] || 0) +
-        " repaired candidates. Neither is listening or production verification." : "";
+        " repaired candidates. Neither is listening or production verification." +
+        (local.delivery ? (local.delivery.phase === "indexed" ? " · Audiobookshelf indexed" :
+            " · Audiobookshelf delivery: " + local.delivery.state) : "") : "";
     $("book-local-edition-approval").disabled = !proposal || !local.can_complete || working;
     const player = $("book-local-edition-audio");
     const url = ready ? "/api/narrator/local-edition/" + book.job_id + "/" + local.completion_id : "";

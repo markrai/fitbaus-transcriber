@@ -58,7 +58,7 @@ def preview_policy(key):
     return policy is not None and policy["verification"]["name"] == "risk-v3"
 
 
-def draft(directory, plan, *, candidates=None, blocked=None):
+def draft(directory, plan, *, candidates=None, blocked=None, delivery_intent=None):
     from .narrator_edition_repair import integrate
     candidates, blocked = candidates or {}, blocked or set()
     repaired = {(index, piece) for (index, _), (pieces, items) in candidates.items() for piece in pieces}
@@ -66,7 +66,9 @@ def draft(directory, plan, *, candidates=None, blocked=None):
     if policy["verification"]["name"] != "risk-v3":
         raise SynthesisError("Local edition requires risk-v3 evidence")
     request = completion.template(directory, plan)
-    request["authorization"] = {"operator": "local-workbench-owner", "statement": APPROVAL,
+    from . import audiobook_derived_delivery as derived
+    request["authorization"] = {"operator": "local-workbench-owner",
+                                "statement": derived.statement(delivery_intent) if delivery_intent else APPROVAL,
                                 "allowed_bases": ["owner-assumed"]}
     findings, counts = [], Counter()
     for row in request["reviews"]:
@@ -120,7 +122,8 @@ def draft(directory, plan, *, candidates=None, blocked=None):
                                  "audio_sha256": item["audio_sha256"]})
     result = {"state": "proposal", "proposal_sha256": sha(canonical(request)),
               "counts": dict(counts), "review_passages": len(request["reviews"]),
-              "findings": findings, "can_complete": bool(request["reviews"]) and not counts["blocked"]}
+              "findings": findings, "can_complete": bool(request["reviews"]) and not counts["blocked"],
+              "automatic_delivery": delivery_intent is not None}
     return request, result
 
 
@@ -134,7 +137,9 @@ def prepare(book):
     with job_lock(directory):
         from . import narrator_edition_repair
         candidates, blocked, _ = narrator_edition_repair.current(book, directory)
-        return draft(directory, book["plan"], candidates=candidates, blocked=blocked)[1]
+        from . import audiobook_derived_delivery as derived
+        return draft(directory, book["plan"], candidates=candidates, blocked=blocked,
+                     delivery_intent=derived.intent_for(book))[1]
 
 
 def checked(directory, job_id, plan_sha256, completion_id, *, audio=AUDIO):
@@ -184,7 +189,8 @@ def saved(book):
         return None
     pointer = read_object(path, 16384)
     if (not isinstance(pointer, dict)
-            or set(pointer) not in ({"completion_id", "output_sha256"}, {"completion_id", "output_sha256", "audio"})
+            or set(pointer) not in ({"completion_id", "output_sha256"}, {"completion_id", "output_sha256", "audio"},
+                                    {"completion_id", "output_sha256", "audio", "delivery"})
             or not is_digest(pointer["completion_id"]) or not is_digest(pointer["output_sha256"])
             or pointer.get("audio", LEGACY_AUDIO) not in (LEGACY_AUDIO, AUDIO)):
         raise SynthesisError("Invalid local edition pointer")
@@ -195,18 +201,30 @@ def saved(book):
     ledger, record = checked(target, book["job_id"], plan, identity, audio=audio)
     if pointer["output_sha256"] != record["output_sha256"]:
         raise SynthesisError("Local edition pointer changed")
-    return {"state": "ready", "completion_id": identity, "audio": audio, "seconds": record["seconds"],
-            "basis_counts": ledger["basis_counts"], "output_sha256": record["output_sha256"],
-            "mastering": record["mastering"]}
+    result = {"state": "ready", "completion_id": identity, "audio": audio, "seconds": record["seconds"],
+              "basis_counts": ledger["basis_counts"], "output_sha256": record["output_sha256"],
+              "mastering": record["mastering"]}
+    if "delivery" in pointer:
+        from . import audiobook_derived_delivery as derived
+        matches = [auth for folder, _, auth in derived.pointers(book["config"]) if folder == root]
+        if len(matches) != 1 or matches[0]["plan_sha256"] != plan:
+            raise SynthesisError("Derived delivery authorization changed")
+        result["delivery"] = derived.status(root, matches[0])
+    return result
 
 
 def build(book, proposal_sha256, ffmpeg):
     directory = opened(book)
     root = workspace(book["config"], book["job_id"], create=True)
+    from . import audiobook_derived_delivery as derived
+    intent = derived.intent_for(book)
+    if (root / POINTER).exists() or linked(root / POINTER):
+        raise SynthesisError("Existing local edition is protected")
     with job_lock(directory):
         from . import narrator_edition_repair
         candidates, blocked, assets = narrator_edition_repair.current(book, directory)
-        request, proposal = draft(directory, book["plan"], candidates=candidates, blocked=blocked)
+        request, proposal = draft(directory, book["plan"], candidates=candidates, blocked=blocked,
+                                  delivery_intent=intent)
         if not proposal["can_complete"] or proposal["proposal_sha256"] != proposal_sha256:
             raise SynthesisError("Local edition proposal changed or contains blocked audio")
         upper = min(audiobook.MAX_FFMPEG_BYTES, book["plan"]["segment_count"] * (MAX_AUDIO_BYTES + 48000))
@@ -223,6 +241,9 @@ def build(book, proposal_sha256, ffmpeg):
     pointer = root / POINTER
     if pointer.is_symlink() or (pointer.exists() and not pointer.is_file()):
         raise SynthesisError("Invalid local edition pointer")
-    atomic_bytes(pointer, canonical({"completion_id": ledger["completion_id"], "output_sha256": record["output_sha256"],
-                                    "audio": AUDIO}))
+    value = {"completion_id": ledger["completion_id"], "output_sha256": record["output_sha256"], "audio": AUDIO}
+    auth = derived.authorization(book, ledger, record, intent)
+    if auth is not None:
+        value["delivery"] = auth
+    atomic_bytes(pointer, canonical(value))
     return saved(book)
