@@ -34,7 +34,6 @@ def authorization(book, ledger, record, intent):
         return None
     if (intent != intent_for(book) or ledger["authorization"]["statement"] != statement(intent)
             or protects(book["config"], {ledger["plan_sha256"]})):
-
         raise SynthesisError("Derived delivery approval changed")
     return seal({"schema":AUTH,"parent_job_id":book["job_id"],"completion_id":ledger["completion_id"],
                  "output_sha256":record["output_sha256"],"plan_sha256":ledger["plan_sha256"],
@@ -158,6 +157,9 @@ def inputs(config,folder,pointer,auth,*,pending):
             or ledger["authorization"]["statement"]!=statement(intent)
             or ledger["production_acceptance"] is not False):
         raise SynthesisError("Derived completion approval or output changed")
+    if (not isinstance(record.get("title"), str) or not record["title"].strip()
+            or len(record["title"]) > 300):
+        raise SynthesisError("Invalid derived mastering title for delivery")
     books=list_books(config)
     if pending and (books["truncated"] or books["skipped"] or
                     any(b["plan_sha256"]==auth["plan_sha256"] for b in books["books"])):

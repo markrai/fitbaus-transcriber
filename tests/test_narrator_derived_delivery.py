@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from tests import test_narrator_workbench_local_edition as fixtures
-from transcriber.narrator_synthesis import SynthesisError, canonical, sha, atomic_bytes
+from transcriber.narrator_synthesis import SynthesisError, canonical, sha, seal, atomic_bytes
 from transcriber.workbench import audiobook_derived_delivery as derived, narrator_local_edition as edition
 
 
@@ -45,6 +45,11 @@ class DerivedDeliveryTests(unittest.TestCase):
         self.assertTrue(derived.protects(self.config,{self.project["plan_sha256"]}))
         self.assertEqual(derived.tick(self.config,object(),now=100),auth)
         self.mocks[4].assert_called_once()
+        self.assertEqual(self.mocks[3].call_args.args[2]["directory"],
+                         "Fixture - FitBaus " + self.book["job_id"])
+        uploaded_record = self.mocks[4].call_args.args[2]
+        self.assertEqual(uploaded_record["title"], "Fixture")
+        self.assertFalse(uploaded_record["production_acceptance"])
         self.assertEqual(derived.receipt(folder,auth)["phase"],"transferred")
         self.assertEqual(derived.tick(self.config,object(),now=200),auth)
         self.assertEqual(edition.saved(self.book)["delivery"]["phase"],"indexed")
@@ -90,4 +95,24 @@ class DerivedDeliveryTests(unittest.TestCase):
         (folder/ready["completion_id"]/pointer["audio"]).write_bytes(b"corrupt")
         derived.tick(self.config,object(),now=200)
         self.assertEqual(derived.receipt(folder,auth)["state"],"blocked")
+        self.mocks[4].assert_not_called()
+
+    def test_missing_title_is_refused_before_remote_requests(self):
+        self.build()
+        folder,pointer,auth=derived.pointers(self.config)[0]
+        directory=folder/pointer["completion_id"]
+        ledger,record=edition.checked(directory,auth["parent_job_id"],auth["plan_sha256"],
+                                      auth["completion_id"],audio=pointer["audio"])
+        malformed=seal({k:v for k,v in record.items() if k not in ("title","output_sha256")},
+                       "output_sha256")
+        auth=seal({**{k:v for k,v in auth.items() if k!="authorization_id"},
+                   "output_sha256":malformed["output_sha256"]},"authorization_id")
+        pointer={**pointer,"output_sha256":malformed["output_sha256"],"delivery":auth}
+        atomic_bytes(directory/(pointer["audio"]+".json"),canonical(malformed))
+        atomic_bytes(folder/edition.POINTER,canonical(pointer))
+        with self.assertRaisesRegex(SynthesisError,"Invalid derived mastering title"):
+            derived.inputs(self.config,folder,pointer,auth,pending=True)
+        derived.tick(self.config,object(),now=100)
+        self.assertEqual(derived.receipt(folder,auth)["state"],"blocked")
+        self.mocks[3].assert_not_called()
         self.mocks[4].assert_not_called()
