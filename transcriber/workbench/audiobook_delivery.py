@@ -264,6 +264,10 @@ def publish_bundle(config, job, book_id, project_id, destination_id):
 
 
 def deliver_project(config, job, book_id, project_id, destination_id):
+    from . import audiobook_derived_delivery
+    record, _ = record_for(config, job)
+    if audiobook_derived_delivery.protects(config, {record["plan_sha256"]}):
+        raise SynthesisError("A derived edition already has delivery authorization for this plan")
     existing = delivery_receipt(config, job, book_id)
     if existing is not None and (existing["destination_id"] != destination_id
                                  or existing["project_id"] != project_id):

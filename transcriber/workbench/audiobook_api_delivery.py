@@ -125,6 +125,10 @@ def write_receipt(config, job, book_id, project_id, target, state):
 
 
 def prepare_delivery(config, job, book_id, project_id, target):
+    from . import audiobook_derived_delivery
+    record, _ = retained_record(config, job)
+    if record["book_id"] != book_id or audiobook_derived_delivery.protects(config, {record["plan_sha256"]}):
+        raise SynthesisError("A derived edition already has delivery authorization for this plan")
     if delivery_receipt(config, job, book_id) is not None:
         raise SynthesisError("This audiobook already has a filesystem delivery receipt; use that destination")
     existing = api_receipt(config, job, book_id)

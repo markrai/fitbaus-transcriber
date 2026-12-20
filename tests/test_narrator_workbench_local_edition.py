@@ -42,7 +42,8 @@ class LocalEditionTests(unittest.TestCase):
         raw = b"fixture audio"
         path = directory / edition.AUDIO
         path.write_bytes(raw)
-        record = seal({"ledger_sha256": ledger["ledger_sha256"], "seconds": 12,
+        record = seal({"ledger_sha256": ledger["ledger_sha256"], "title": self.book["source"]["title"],
+                       "author": self.book["source"]["author"], "chapters": [], "seconds": 12,
                        "m4b_sha256": sha(raw), "m4b_bytes": len(raw), "mastering": {},
                        "research_only": True, "synthesis_qualified": False,
                        "production_acceptance": False}, "output_sha256")
