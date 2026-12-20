@@ -1,10 +1,12 @@
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+import errno
 import hashlib
 from http.client import HTTPException
 import json
 import math
 import re
+import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
@@ -23,7 +25,17 @@ _ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 class SourceError(Exception):
     def __init__(self, code):
         self.code = code
+        self.local_network = False
         super().__init__(code)
+
+
+def unreachable(code, error):
+    """Mark a macOS "no route" failure, which is also how Local Network privacy refuses a connection."""
+    failure = SourceError(code)
+    reason = getattr(error, "reason", error)
+    failure.local_network = (sys.platform == "darwin" and isinstance(reason, OSError)
+                             and reason.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH))
+    return failure
 
 
 def identifier(value):
@@ -181,8 +193,8 @@ class Audiobookshelf:
             status = error.code
             error.close()
             raise SourceError({401: "unauthorized", 403: "forbidden", 404: "not_found"}.get(status, "upstream_error")) from None
-        except (OSError, URLError, HTTPException):
-            raise SourceError("upstream_unavailable") from None
+        except (OSError, URLError, HTTPException) as error:
+            raise unreachable("upstream_unavailable", error) from None
 
     def _chunks(self, response, limit, deadline):
         total = 0
@@ -264,8 +276,8 @@ class Audiobookshelf:
             status = error.code
             error.close()
             raise SourceError("login_rejected" if status in (400, 401, 403) else "login_unavailable") from None
-        except (OSError, URLError, HTTPException):
-            raise SourceError("login_unavailable") from None
+        except (OSError, URLError, HTTPException) as error:
+            raise unreachable("login_unavailable", error) from None
         except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
             raise SourceError("invalid_login_response") from None
 

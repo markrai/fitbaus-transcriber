@@ -101,6 +101,26 @@ class LocalAuthTests(unittest.TestCase):
                 storage.forget.assert_called_once()
                 storage.save.assert_not_called()
 
+    def test_restore_names_local_network_permission_only_for_no_route_failures(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("transcriber.workbench.server.require_ffmpeg"), \
+                patch("transcriber.workbench.server.TranscriberServer"), \
+                patch("transcriber.workbench.server.LocalLibrary.login") as login:
+            local = LocalWorkbench(args(), Path(directory))
+            storage = Mock(available=True)
+            storage.load.return_value = credentials()
+            local.remembered_login = storage
+            for no_route, expected in ((True, "Privacy & Security > Local Network"),
+                                       (False, "Check its configured address")):
+                failure = SourceError("login_unavailable")
+                failure.local_network = no_route
+                login.side_effect = failure
+                local.restore_login()
+                notice = local.status()["auth"]["remember_notice"]
+                self.assertIn(expected, notice)
+                self.assertEqual("Local Network" in notice, no_route)
+                storage.forget.assert_not_called()
+
     def test_terminal_authentication_failure_marks_local_session_expired(self):
         library = LocalLibrary("https://example.test", "home", "fixture-token")
 

@@ -386,9 +386,15 @@ class LocalWorkbench:
                 library.authorized(library.source.check_access)
             except SourceError as error:
                 rejected = error.code in ("unauthorized", "forbidden", "login_rejected")
-                raise LocalAuthError("Audiobookshelf rejected the credentials or access." if rejected else
-                                     "Audiobookshelf is unavailable. Check its configured address and retry.",
-                                     401 if rejected else 502) from None
+                if rejected:
+                    message = "Audiobookshelf rejected the credentials or access."
+                elif error.local_network:
+                    message = ("Audiobookshelf is unreachable from this Mac (no route to host). If FitBaus was "
+                               "started by its app or at login, allow it in System Settings > Privacy & Security "
+                               "> Local Network; otherwise check the configured address and retry.")
+                else:
+                    message = "Audiobookshelf is unavailable. Check its configured address and retry."
+                raise LocalAuthError(message, 401 if rejected else 502) from None
             except ValueError:
                 raise LocalAuthError("Invalid Audiobookshelf credentials or configuration.", 400) from None
             instance = self.initialize_transcription(library, credentials)

@@ -25,7 +25,8 @@ class DeliveryTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        # Resolve macOS's /var -> /private/var link: delivery deliberately refuses linked folders.
+        root = Path(temporary.name).resolve()
         self.config = {"work_dir": str(root / "workspace")}
         self.target = root / "library"
         self.target.mkdir()
