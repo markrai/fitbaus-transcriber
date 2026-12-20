@@ -164,3 +164,5 @@ ABS.6C: distinguish newly uploaded derived editions using ABS tags-only metadata
 ABS.6D: authorize mastered local Workbench derived editions from the collection with explicit private-library consent, separate sealed publication authorization, no synthesis/remaster, preserve original ledger and production intent, no arbitrary export import. Existing API destination binding and duplicate guards retained.
 
 ABS.6E: scoped server logout of the current renewable session on explicit sign-out/forget, local removal first, clear acknowledgment versus unconfirmed/offline/token-only status, no all-device revocation or automatic logout on shutdown. Physical verification pending.
+
+ABS.6F: Apple Silicon native menu-bar Workbench launcher with explicit existing runtime/configuration, Local Network purpose string, local code signing, opt-in SMAppService login item and graceful quit. No root service, permission bypass or production deployment; actual login/reboot/Keychain/network qualification pending.
