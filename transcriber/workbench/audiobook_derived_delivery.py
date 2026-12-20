@@ -74,28 +74,30 @@ def edition_pointers(config):
 def pointers(config):
     rows = []
     for folder,pointer in edition_pointers(config):
-            if "delivery" in pointer:
-                auth = pointer["delivery"]
-                keys = {"schema","parent_job_id","completion_id","output_sha256","plan_sha256",
-                        "request_sha256","project_id","intent_id","destination_key","production_acceptance","authorization_id"}
-                saved = isinstance(auth,dict) and auth.get("schema")==SAVED_AUTH
-                expected = keys | {"statement","ledger_sha256"} if saved else keys
-                digests = keys-{"schema","production_acceptance","intent_id"}
-                if (not isinstance(auth,dict) or set(auth)!=expected or auth["schema"] not in (AUTH,SAVED_AUTH)
-                        or auth["parent_job_id"]!=folder.name or auth["production_acceptance"] is not False
-                        or any(not is_digest(auth[k]) for k in digests)
-                        or (not is_digest(auth["intent_id"]) and not (saved and auth["intent_id"] is None))
-                        or (saved and (auth["statement"]!=SAVED_STATEMENT or not is_digest(auth["ledger_sha256"])))
-                        or seal({k:v for k,v in auth.items() if k!="authorization_id"},"authorization_id")!=auth
-                        or pointer.get("completion_id")!=auth["completion_id"]
-                        or pointer.get("output_sha256")!=auth["output_sha256"]
-                        or pointer.get("audio") not in (edition.AUDIO,edition.LEGACY_AUDIO)):
-                    raise SynthesisError("Invalid derived delivery authorization")
-                rows.append((folder,pointer,auth))
+        if "delivery" in pointer:
+            auth = pointer["delivery"]
+            keys = {"schema","parent_job_id","completion_id","output_sha256","plan_sha256",
+                    "request_sha256","project_id","intent_id","destination_key","production_acceptance","authorization_id"}
+            saved = isinstance(auth,dict) and auth.get("schema")==SAVED_AUTH
+            expected = keys | {"statement","ledger_sha256"} if saved else keys
+            digests = keys-{"schema","production_acceptance","intent_id"}
+            if (not isinstance(auth,dict) or set(auth)!=expected or auth["schema"] not in (AUTH,SAVED_AUTH)
+                    or auth["parent_job_id"]!=folder.name or auth["production_acceptance"] is not False
+                    or any(not is_digest(auth[k]) for k in digests)
+                    or (not is_digest(auth["intent_id"]) and not (saved and auth["intent_id"] is None))
+                    or (saved and (auth["statement"]!=SAVED_STATEMENT or not is_digest(auth["ledger_sha256"])))
+                    or seal({k:v for k,v in auth.items() if k!="authorization_id"},"authorization_id")!=auth
+                    or pointer.get("completion_id")!=auth["completion_id"]
+                    or pointer.get("output_sha256")!=auth["output_sha256"]
+                    or pointer.get("audio") not in (edition.AUDIO,edition.LEGACY_AUDIO)):
+                raise SynthesisError("Invalid derived delivery authorization")
+            rows.append((folder,pointer,auth))
     return rows
 
 
 def local_candidate(config, folder, pointer):
+    if not isinstance(pointer,dict):
+        raise SynthesisError("Invalid local-only edition pointer")
     if "delivery" in pointer:
         return None
     if set(pointer) not in ({"completion_id","output_sha256"},{"completion_id","output_sha256","audio"}):

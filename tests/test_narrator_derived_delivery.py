@@ -266,3 +266,19 @@ class DerivedDeliveryTests(unittest.TestCase):
                 derived.authorize_saved(self.config,object(),request)
         self.assertEqual(path.read_bytes(),original)
         self.mocks[4].assert_not_called()
+
+
+    def test_saved_delivery_endpoint_requires_explicit_consent(self):
+        from transcriber.workbench import narrator
+        app=self.fixture.app
+        request={"job_id":"a"*64,"completion_id":"b"*64,"output_sha256":"c"*64,
+                 "project_id":"d"*64,"intent_id":None,"api_destination":"e"*64,"private_research":False}
+        with patch.object(derived,"authorize_saved") as authorize:
+            with self.assertRaises(narrator.NarratorUIError):
+                app.authorize_local_delivery(object(),request)
+            authorize.assert_not_called()
+            app.running=True
+            with self.assertRaises(narrator.NarratorUIError):
+                app.authorize_local_delivery(object(),{**request,"private_research":True})
+            authorize.assert_not_called()
+            self.assertFalse(app.delivery_lock.locked())
