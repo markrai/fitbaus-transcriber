@@ -575,3 +575,15 @@ test("derived metadata observation stays distinct from verified remote audio", (
     assert.match(note({phase:"indexed",derived_tag:"missing"}),/tag missing/);
     assert.match(note({phase:"indexed"}),/not confirmed/);
 });
+
+
+test("saved derived delivery requires the bound API destination", () => {
+    const {context,node}=narratorHarness();
+    vm.runInContext('indexAuthState="connected"; apiDestinations=[{key:"a",label:"Private"},{key:"b",label:"Other"}]',context);
+    node("abs-destination").value="a";
+    vm.runInContext("selectDestination()",context);
+    assert.equal(vm.runInContext('canDeliverBook({saved_derived:true,can_deliver:true,destination_key:"a"})',context),true);
+    assert.equal(vm.runInContext('canDeliverBook({saved_derived:true,can_deliver:true,destination_key:"b"})',context),false);
+    assert.equal(vm.runInContext('canDeliverBook({saved_derived:true,can_deliver:true,approved_picker:"b"})',context),false);
+    assert.equal(vm.runInContext('canDeliverBook({saved_derived:true,can_deliver:false})',context),false);
+});

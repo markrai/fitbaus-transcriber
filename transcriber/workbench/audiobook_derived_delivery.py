@@ -12,6 +12,8 @@ from .audiobook_library import list_books
 from .audiobook_projects import read_project
 
 AUTH = "fitbaus.narrator-derived-delivery-authorization/v1"
+SAVED_AUTH = "fitbaus.narrator-derived-delivery-authorization/v2"
+SAVED_STATEMENT = "I authorize private Audiobookshelf delivery of this exact saved derived edition and its original EPUB. This is not listening approval or production verification."
 RECEIPT = "fitbaus.narrator-derived-delivery/v1"
 FILE = "derived-delivery.json"
 MAX_EDITIONS = 512
@@ -43,7 +45,7 @@ def authorization(book, ledger, record, intent):
                  "production_acceptance":False},"authorization_id")
 
 
-def pointers(config):
+def edition_pointers(config):
     root = Path(config["work_dir"]).parent / edition.FOLDER
     if edition.linked(root):
         raise SynthesisError("Linked local edition inventory")
@@ -65,13 +67,25 @@ def pointers(config):
             pointer = read_object(path,16384)
             if not isinstance(pointer,dict):
                 raise SynthesisError("Invalid local edition pointer")
+            rows.append((folder,pointer))
+    return rows
+
+
+def pointers(config):
+    rows = []
+    for folder,pointer in edition_pointers(config):
             if "delivery" in pointer:
                 auth = pointer["delivery"]
                 keys = {"schema","parent_job_id","completion_id","output_sha256","plan_sha256",
                         "request_sha256","project_id","intent_id","destination_key","production_acceptance","authorization_id"}
-                if (not isinstance(auth,dict) or set(auth)!=keys or auth["schema"]!=AUTH
-                        or auth["parent_job_id"]!=entry.name or auth["production_acceptance"] is not False
-                        or any(not is_digest(auth[k]) for k in keys-{"schema","production_acceptance"})
+                saved = isinstance(auth,dict) and auth.get("schema")==SAVED_AUTH
+                expected = keys | {"statement","ledger_sha256"} if saved else keys
+                digests = keys-{"schema","production_acceptance","intent_id"}
+                if (not isinstance(auth,dict) or set(auth)!=expected or auth["schema"] not in (AUTH,SAVED_AUTH)
+                        or auth["parent_job_id"]!=folder.name or auth["production_acceptance"] is not False
+                        or any(not is_digest(auth[k]) for k in digests)
+                        or (not is_digest(auth["intent_id"]) and not (saved and auth["intent_id"] is None))
+                        or (saved and (auth["statement"]!=SAVED_STATEMENT or not is_digest(auth["ledger_sha256"])))
                         or seal({k:v for k,v in auth.items() if k!="authorization_id"},"authorization_id")!=auth
                         or pointer.get("completion_id")!=auth["completion_id"]
                         or pointer.get("output_sha256")!=auth["output_sha256"]
@@ -79,6 +93,106 @@ def pointers(config):
                     raise SynthesisError("Invalid derived delivery authorization")
                 rows.append((folder,pointer,auth))
     return rows
+
+
+def local_candidate(config, folder, pointer):
+    if "delivery" in pointer:
+        return None
+    if set(pointer) not in ({"completion_id","output_sha256"},{"completion_id","output_sha256","audio"}):
+        raise SynthesisError("Invalid local-only edition pointer")
+    identity=pointer["completion_id"]
+    audio=pointer.get("audio",edition.LEGACY_AUDIO)
+    if not is_digest(identity) or audio not in (edition.AUDIO,edition.LEGACY_AUDIO):
+        raise SynthesisError("Invalid local-only edition identity")
+    directory=folder/identity
+    if edition.linked(directory):
+        raise SynthesisError("Linked local edition")
+    ledger=read_object(directory/"completion.json",edition.completion.MAX)
+    plan=ledger.get("plan_sha256")
+    if not is_digest(plan):
+        raise SynthesisError("Invalid local edition plan")
+    ledger,record=edition.checked(directory,folder.name,plan,identity,audio=audio)
+    if record["output_sha256"]!=pointer["output_sha256"]:
+        raise SynthesisError("Local edition pointer changed")
+    if ledger["authorization"]["statement"]!=edition.APPROVAL:
+        return None
+    if any(path.exists() or edition.linked(path) for path in (folder/FILE,folder/recovery.FILE)):
+        raise SynthesisError("Prior derived delivery history exists")
+    return ledger,record,audio
+
+
+def local_summaries(config,projects):
+    by_plan={}
+    for project in projects:
+        by_plan.setdefault(project["plan_sha256"],[]).append(project)
+    result={}
+    for folder,pointer in edition_pointers(config):
+        candidate=local_candidate(config,folder,pointer)
+        if candidate is None:
+            continue
+        ledger,record,audio=candidate
+        matches=by_plan.get(ledger["plan_sha256"],[])
+        if len(matches)!=1:
+            continue
+        project=matches[0]
+        ident=project["project_id"]
+        if ident in result:
+            raise SynthesisError("Ambiguous local editions")
+        intent=lifecycle.read_intent(config,project)
+        result[ident]={"job_id":folder.name,"completion_id":ledger["completion_id"],
+                       "output_sha256":record["output_sha256"],"project_id":ident,
+                       "intent_id":intent["intent_id"] if intent else None,
+                       "destination_key":intent["destination_key"] if intent and intent["mode"]=="api" else None,
+                       "can_deliver":not intent or intent["mode"] in ("local","api")}
+    return result
+
+
+def authorize_saved(config,library,request):
+    from .audiobook_projects import list_projects
+    project,raw=read_project(config,request["project_id"])
+    inventory=list_projects(config)
+    matches=[row for row in inventory["projects"] if row["plan_sha256"]==project["plan_sha256"]]
+    if inventory["truncated"] or inventory["skipped"] or len(matches)!=1 or matches[0]["project_id"]!=project["project_id"]:
+        raise SynthesisError("Cannot uniquely identify the saved source project")
+    folder=edition.workspace(config,request["job_id"])
+    path=folder/edition.POINTER
+    if edition.linked(path):
+        raise SynthesisError("Linked edition pointer")
+    pointer=read_object(path,16384)
+    candidate=local_candidate(config,folder,pointer)
+    if candidate is None:
+        raise SynthesisError("Edition already authorized or not a local Workbench edition")
+    ledger,record,audio=candidate
+    if (ledger["plan_sha256"]!=project["plan_sha256"] or ledger["completion_id"]!=request["completion_id"]
+            or record["output_sha256"]!=request["output_sha256"]):
+        raise SynthesisError("Saved edition changed; refresh the collection")
+    intent=lifecycle.read_intent(config,project)
+    previous=intent["intent_id"] if intent else None
+    if previous!=request["intent_id"]:
+        raise SynthesisError("Saved destination intent changed; refresh the collection")
+    key=request["api_destination"]
+    if intent and (intent["mode"]=="filesystem" or (intent["mode"]=="api" and intent["destination_key"]!=key)):
+        raise SynthesisError("Delivery must use the previously approved API destination")
+    target=api.resolve_destination(library,key)
+    if sha(canonical(target))!=key:
+        raise SynthesisError("Destination changed")
+    books=list_books(config)
+    if books["truncated"] or books["skipped"] or any(b["plan_sha256"]==ledger["plan_sha256"] for b in books["books"]):
+        raise SynthesisError("Ordinary mastered output exists or inventory is incomplete")
+    if protects(config,{ledger["plan_sha256"]}):
+        raise SynthesisError("Another derived edition already has delivery authorization")
+    stream,_=edition.open_audio(folder/ledger["completion_id"],folder.name,ledger["plan_sha256"],
+                               ledger["completion_id"],audio=audio)
+    stream.close()
+    if read_object(path,16384)!=pointer or lifecycle.read_intent(config,project)!=intent:
+        raise SynthesisError("Saved edition or destination changed")
+    auth=seal({"schema":SAVED_AUTH,"parent_job_id":folder.name,"completion_id":ledger["completion_id"],
+               "output_sha256":record["output_sha256"],"plan_sha256":ledger["plan_sha256"],
+               "request_sha256":ledger["request_sha256"],"ledger_sha256":ledger["ledger_sha256"],
+               "project_id":project["project_id"],"intent_id":previous,"destination_key":key,
+               "statement":SAVED_STATEMENT,"production_acceptance":False},"authorization_id")
+    atomic_bytes(path,canonical({**pointer,"audio":audio,"delivery":auth}))
+    return status(folder,auth)
 
 
 def protects(config, plans):
@@ -153,14 +267,19 @@ def due(config,now):
 def inputs(config,folder,pointer,auth,*,pending):
     project,raw=read_project(config,auth["project_id"])
     intent=lifecycle.read_intent(config,project)
-    if (project["plan_sha256"]!=auth["plan_sha256"] or not intent or intent["mode"]!="api"
-            or intent["intent_id"]!=auth["intent_id"] or intent["destination_key"]!=auth["destination_key"]):
+    saved=auth["schema"]==SAVED_AUTH
+    if (project["plan_sha256"]!=auth["plan_sha256"]
+            or (intent["intent_id"] if intent else None)!=auth["intent_id"]
+            or (not saved and (not intent or intent["mode"]!="api"))
+            or (intent and (intent["mode"]=="filesystem" or
+                (intent["mode"]=="api" and intent["destination_key"]!=auth["destination_key"])))):
         raise SynthesisError("Approved derived destination changed")
     directory=folder/auth["completion_id"]
     ledger,record=edition.checked(directory,auth["parent_job_id"],auth["plan_sha256"],
                                   auth["completion_id"],audio=pointer["audio"])
     if (record["output_sha256"]!=auth["output_sha256"] or ledger["request_sha256"]!=auth["request_sha256"]
-            or ledger["authorization"]["statement"]!=statement(intent)
+            or ledger["authorization"]["statement"]!=(edition.APPROVAL if saved else statement(intent))
+            or (saved and ledger["ledger_sha256"]!=auth["ledger_sha256"])
             or ledger["production_acceptance"] is not False):
         raise SynthesisError("Derived completion approval or output changed")
     if (not isinstance(record.get("title"), str) or not record["title"].strip()

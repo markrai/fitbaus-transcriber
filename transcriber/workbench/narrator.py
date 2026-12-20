@@ -1308,6 +1308,40 @@ class NarratorWorkbench:
                     self.running = False
             self.delivery_lock.release()
 
+    def authorize_local_delivery(self, library, request):
+        from . import audiobook_derived_delivery
+        keys = {"job_id","completion_id","output_sha256","project_id","intent_id","api_destination","private_research"}
+        if (not isinstance(request,dict) or set(request)!=keys or request["private_research"] is not True
+                or any(not is_digest(request[key]) for key in keys-{"private_research","intent_id"})
+                or (request["intent_id"] is not None and not is_digest(request["intent_id"]))):
+            raise NarratorUIError("Explicit saved edition delivery approval is required.",400)
+        if not self.delivery_lock.acquire(blocking=False):
+            raise NarratorUIError("Wait for the current audiobook operation.",409)
+        started=False
+        try:
+            with self.lock:
+                if self.running:
+                    raise NarratorUIError("Wait for the current Narrator job to finish.",409)
+                config=read_config()
+                self.require_clean_storage(config)
+                self.running=started=True
+            result=audiobook_derived_delivery.authorize_saved(config,library,request)
+            with self.lock:
+                if self.book and self.book.get("job_id")==request["job_id"]:
+                    self.book["local_edition"]=narrator_local_edition.saved(self.book)
+            return result
+        except SynthesisError as error:
+            raise NarratorUIError(str(error),409) from None
+        except SourceError:
+            raise NarratorUIError("Audiobookshelf connection or permission unavailable.",409) from None
+        except (OSError,ValueError,TypeError,KeyError,RecursionError):
+            raise NarratorUIError("Saved edition could not be verified; local audio retained.",409) from None
+        finally:
+            if started:
+                with self.lock:
+                    self.running=False
+            self.delivery_lock.release()
+
     def open_local_edition(self, job_id, completion_id):
         with self.lock:
             book = self.book
@@ -1767,8 +1801,9 @@ class NarratorWorkbench:
             derived_error = False
             try:
                 derived = audiobook_derived_delivery.summaries(config)
+                local_editions = audiobook_derived_delivery.local_summaries(config, projects["projects"])
             except (OSError, ValueError, TypeError, KeyError, RecursionError):
-                derived, derived_error = {}, True
+                derived, local_editions, derived_error = {}, {}, True
             for group in groups:
                 for version in group["versions"]:
                     project = version["project"]
@@ -1778,6 +1813,8 @@ class NarratorWorkbench:
                     elif project and derived_error:
                         version["delivery_protected"] = True
                         version["derived_delivery_error"] = True
+                    elif project and project["project_id"] in local_editions:
+                        version["local_derived_edition"] = local_editions[project["project_id"]]
             return {"groups": groups,
                     "project_count": len(projects["projects"]), "book_count": len(library["books"]),
                     "skipped": projects["skipped"] + library["skipped"],

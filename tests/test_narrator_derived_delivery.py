@@ -207,3 +207,62 @@ class DerivedDeliveryTests(unittest.TestCase):
         self.assertEqual(derived.status(folder,auth)["derived_tag"],"unknown")
         self.assertIsNone(derived.tick(self.config,object(),now=10000))
         self.mocks[4].assert_called_once()
+
+
+    def test_authorize_existing_local_edition_without_remastering(self):
+        from transcriber.workbench import audiobook_projects
+        saved_intent=self.intent
+        self.intent=None
+        ready=self.build()
+        folder=edition.workspace(self.config,self.book["job_id"])
+        directory=folder/ready["completion_id"]
+        before={p.name:p.read_bytes() for p in directory.iterdir() if p.is_file()}
+        self.assertEqual(derived.pointers(self.config),[])
+        request={"job_id":self.book["job_id"],"completion_id":ready["completion_id"],
+                 "output_sha256":ready["output_sha256"],"project_id":self.project["project_id"],
+                 "intent_id":None,"private_research":True,"api_destination":saved_intent["destination_key"]}
+        with patch.object(audiobook_projects,"list_projects",return_value={"projects":[self.project],"skipped":0,"truncated":False}), \
+                patch.object(derived.api,"resolve_destination",return_value=self.target), \
+                patch.object(edition.completion,"assemble") as assemble, \
+                patch.object(edition.completion,"build") as build:
+            summary=derived.local_summaries(self.config,[self.project])[self.project["project_id"]]
+            self.assertTrue(summary["can_deliver"])
+            result=derived.authorize_saved(self.config,object(),request)
+            self.assertEqual(result["phase"],"pending")
+            assemble.assert_not_called()
+            build.assert_not_called()
+            with self.assertRaises(SynthesisError):
+                derived.authorize_saved(self.config,object(),request)
+        self.assertEqual(before,{p.name:p.read_bytes() for p in directory.iterdir() if p.is_file()})
+        _,_,auth=derived.pointers(self.config)[0]
+        self.assertEqual(auth["schema"],derived.SAVED_AUTH)
+        self.assertFalse(auth["production_acceptance"])
+        derived.tick(self.config,object(),now=100)
+        derived.tick(self.config,object(),now=200)
+        self.assertEqual(derived.receipt(folder,auth)["phase"],"indexed")
+        self.mocks[4].assert_called_once()
+
+    def test_saved_delivery_refuses_changed_approval_and_corruption(self):
+        from transcriber.workbench import audiobook_projects
+        intent=self.intent
+        self.intent=None
+        ready=self.build()
+        folder=edition.workspace(self.config,self.book["job_id"])
+        path=folder/edition.POINTER
+        original=path.read_bytes()
+        request={"job_id":self.book["job_id"],"completion_id":ready["completion_id"],
+                 "output_sha256":ready["output_sha256"],"project_id":self.project["project_id"],
+                 "intent_id":None,"private_research":True,"api_destination":intent["destination_key"]}
+        with patch.object(audiobook_projects,"list_projects",return_value={"projects":[self.project],"skipped":0,"truncated":False}), \
+                patch.object(derived.api,"resolve_destination",return_value=self.target):
+            self.intent={**intent,"destination_key":"f"*64}
+            with self.assertRaises(SynthesisError):
+                derived.authorize_saved(self.config,object(),request)
+            with self.assertRaises(SynthesisError):
+                derived.authorize_saved(self.config,object(),{**request,"intent_id":intent["intent_id"]})
+            self.intent=None
+            (folder/ready["completion_id"]/ready["audio"]).write_bytes(b"corrupted")
+            with self.assertRaises(SynthesisError):
+                derived.authorize_saved(self.config,object(),request)
+        self.assertEqual(path.read_bytes(),original)
+        self.mocks[4].assert_not_called()

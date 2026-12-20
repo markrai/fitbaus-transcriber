@@ -257,6 +257,9 @@ function deliveryStatus(state, key, phase = state) {
 function canDeliverBook(book) {
     if (!book || book.local_audio === false || !deliveryAvailable) return false;
     const key = apiDestination();
+    if (book.saved_derived) return Boolean(key && book.can_deliver && indexAuthState === "connected" &&
+        (!book.destination_key || key === book.destination_key) &&
+        (!book.approved_picker || key === book.approved_picker));
     if (["invalid", "destination_changed"].includes(book.delivery)) return false;
     if (book.api_delivery) return Boolean(key && key === book.api_delivery.key);
     const intent = book.production_intent;
@@ -1172,7 +1175,8 @@ function closeDelivery() {
 
 function chooseDelivery(book) {
     if (!canDeliverBook(book) || delivering || working || uploading || cleanupBusy || cleanupPending || cleanupReview) return;
-    deliveryBook = book;
+    deliveryBook = book.saved_derived ? {...book, approved_picker: apiDestination()} : book;
+    $("delivery-edition-note").hidden = !book.saved_derived;
     $("delivery-title").textContent = book.title + " · " +
         ($("abs-destination").selectedOptions?.[0]?.textContent || "Selected library");
     $("delivery-panel").hidden = false;
@@ -1190,8 +1194,18 @@ $("delivery-confirm").addEventListener("click", async () => {
     delivering = true;
     ++requestVersion;
     controls();
-    $("delivery-status").textContent = "Verifying and transferring audiobook…";
+    $("delivery-status").textContent = book.saved_derived ? "Verifying saved edition and recording delivery approval…" :
+        "Verifying and transferring audiobook…";
     try {
+        if (book.saved_derived) {
+            await api("local-edition-deliver", {method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({job_id:book.job_id, completion_id:book.completion_id,
+                    output_sha256:book.output_sha256, project_id:book.project_id, intent_id:book.intent_id,
+                    private_research:true, api_destination:book.approved_picker})});
+            $("delivery-status").textContent = "Saved edition authorized · backend delivery queued.";
+            closeDelivery();
+            return;
+        }
         const result = await api("deliver", {method: "POST", headers: {"Content-Type": "application/json"},
             body: JSON.stringify({job_id: book.job_id, book_id: book.book_id, private_research: true,
                 ...(apiDestination() ? {api_destination: apiDestination()} : {})})});
@@ -1481,6 +1495,21 @@ async function refreshLibrary() {
                         "Derived edition · verified in Audiobookshelf (not production narration verification)" + derivedTagNote(delivery) :
                         "Derived edition · " + deliveryStatus(delivery.state, delivery.destination_key, delivery.phase);
                     heading.append(derived);
+                }
+                if (version.local_derived_edition) {
+                    const saved = {...version.local_derived_edition, title:group.title, saved_derived:true};
+                    const note = document.createElement("small");
+                    note.textContent = "Derived edition · mastered locally, not production verified. " +
+                        (canDeliverBook(saved) ? "Ready to authorize delivery." :
+                            saved.can_deliver ? "Select the approved private Audiobookshelf library." : "Previously configured filesystem destination; API delivery unavailable.");
+                    heading.append(note);
+                    if (canDeliverBook(saved)) {
+                        const send = document.createElement("button");
+                        send.className = "secondary deliver-book";
+                        send.textContent = "Deliver saved edition";
+                        send.addEventListener("click", () => chooseDelivery(saved));
+                        heading.append(send);
+                    }
                 }
                 if (project) {
                     const open = document.createElement("button");
