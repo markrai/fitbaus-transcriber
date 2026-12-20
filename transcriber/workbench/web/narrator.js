@@ -769,13 +769,6 @@ async function openReview(job, index) {
                 const row = document.createElement("div");
                 const label = document.createElement("label");
                 const choice = document.createElement("input");
-                if (book.delivery_monitor) {
-                    const monitor = document.createElement("small");
-                    monitor.textContent = ["exhausted", "conflict", "blocked"].includes(book.delivery_monitor.state) ?
-                        "Automatic delivery needs attention · check Audiobookshelf manually." :
-                        "Backend delivery/index recovery is active.";
-                    info.append(monitor);
-                }
                 const play = document.createElement("button");
                 const heard = document.createElement("small");
                 choice.type = "radio";
@@ -1201,10 +1194,10 @@ async function checkBookIndex(entry) {
 }
 
 let lastBackendDeliveryRefresh = 0;
+let backendDeliveryPending = false;
 async function maybeCheckRecentDelivery() {
     const entry = indexRows.get(recentDelivery);
-    if (Array.from(indexRows.values()).some(row => row.book.api_delivery &&
-            row.book.api_delivery.state !== "indexed") && !document.hidden &&
+    if (backendDeliveryPending && !document.hidden && !libraryLoading &&
             performance.now() - lastBackendDeliveryRefresh >= 15000) {
         lastBackendDeliveryRefresh = performance.now();
         refreshLibrary();
@@ -1243,6 +1236,9 @@ async function refreshLibrary() {
     $("library-refresh").disabled = true;
     try {
         const result = await api("collection");
+        backendDeliveryPending = result.groups.some(group => group.versions.some(version =>
+            version.books.some(book => (book.api_delivery && ["pending", "uncertain", "transferred"].includes(book.api_delivery.state)) ||
+                (!book.api_delivery && book.production_intent?.mode === "api" && book.delivery === "pending"))));
         cleanupPending = result.cleanup_pending === true;
         $("cleanup-recovery").hidden = !cleanupPending;
         legacyAvailable = result.delivery_available === true;
@@ -1272,6 +1268,13 @@ async function refreshLibrary() {
                     const note = document.createElement("small");
                     note.textContent = delivery;
                     info.append(note);
+                }
+                if (book.delivery_monitor) {
+                    const monitor = document.createElement("small");
+                    monitor.textContent = ["exhausted", "conflict", "blocked"].includes(book.delivery_monitor.state) ?
+                        "Automatic delivery needs attention · check Audiobookshelf manually." :
+                        "Backend delivery/index recovery is active.";
+                    info.append(monitor);
                 }
                 const play = document.createElement("button");
                 play.className = "secondary";

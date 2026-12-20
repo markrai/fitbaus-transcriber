@@ -100,3 +100,9 @@ class WorkerTests(unittest.TestCase):
         self.tick(200)
         self.mocks[8].assert_called_once()
         self.mocks[9].assert_called_once()
+
+    def test_removed_intent_before_receipt_never_uploads(self):
+        self.mocks[2].side_effect = [self.intent,None]
+        self.assertIsNone(self.tick(100))
+        self.mocks[7].assert_not_called()
+        self.mocks[8].assert_not_called()

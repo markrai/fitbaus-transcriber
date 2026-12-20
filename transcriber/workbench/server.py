@@ -6,6 +6,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading
+import time
 import webbrowser
 
 from contextlib import contextmanager
@@ -451,6 +452,8 @@ class LocalWorkbench:
                             return
                         config = read_config()
                         narrator.require_clean_storage(config)
+                        if not audiobook_delivery_worker.candidates(config, int(time.time())):
+                            return
                         narrator.running = started = True
                     result = audiobook_delivery_worker.tick(config, instance.library)
                     if result:

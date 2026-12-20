@@ -104,7 +104,8 @@ def candidates(config, now):
                 count = prior["checks"]+1
             else:
                 count = 1
-            result.append({"job_id":job,"book_id":book_id,"project_id":project,"key":key,
+            result.append({"job_id":job,"book_id":book_id,"project_id":project,
+                           "plan_sha256":book["plan_sha256"],"key":key,
                            "phase":phase,"receipt":receipt,"count":count,
                            "due":prior["next_at"] if prior else 0})
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
@@ -113,7 +114,8 @@ def candidates(config, now):
 
 
 def tick(config, library, *, now=None):
-    now = int(time.time()) if now is None else now
+    clock = now
+    now = int(time.time()) if clock is None else clock
     pending = candidates(config,now)
     if not pending:
         return None
@@ -129,9 +131,9 @@ def tick(config, library, *, now=None):
         if receipt != task["receipt"]:
             continue
         if receipt is None:
-            lifecycle.require_destination(config,{"project_id":project,
-                "plan_sha256":next(b["plan_sha256"] for b in list_books(config)["books"] if b["job_id"]==job)},
-                "api",key)
+            current_intent = lifecycle.read_intent(config,{"project_id":project,"plan_sha256":task["plan_sha256"]})
+            if not current_intent or current_intent["mode"] != "api" or current_intent["destination_key"] != key:
+                continue
             receipt = api.prepare_delivery(config,job,book_id,project,target)
         if receipt["target"] != target or receipt["project_id"] != project:
             continue
@@ -158,7 +160,7 @@ def tick(config, library, *, now=None):
         if final_phase != phase:
             count = 1
         write_monitor(config,job,book_id,key,final_phase,count,
-                      int(time.time()) if now is None else now,state)
+                      int(time.time()) if clock is None else clock,state)
         return {"job_id":job,"book_id":book_id,"state":final_phase}
     return None
 
