@@ -1764,15 +1764,20 @@ class NarratorWorkbench:
             config = read_config()
             lifecycle.annotate_collection(config, groups, projects["projects"], active)
             from . import audiobook_derived_delivery
+            derived_error = False
             try:
                 derived = audiobook_derived_delivery.summaries(config)
             except (OSError, ValueError, TypeError, KeyError, RecursionError):
-                derived = {}
+                derived, derived_error = {}, True
             for group in groups:
                 for version in group["versions"]:
                     project = version["project"]
                     if project and project["project_id"] in derived:
                         version["derived_delivery"] = derived[project["project_id"]]
+                        version["delivery_protected"] = True
+                    elif project and derived_error:
+                        version["delivery_protected"] = True
+                        version["derived_delivery_error"] = True
             return {"groups": groups,
                     "project_count": len(projects["projects"]), "book_count": len(library["books"]),
                     "skipped": projects["skipped"] + library["skipped"],

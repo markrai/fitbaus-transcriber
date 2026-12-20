@@ -120,8 +120,11 @@ def write(folder,auth,target,phase,state,count,now,item=None):
 
 def status(folder,auth):
     row=receipt(folder,auth)
-    return {"state":"pending","phase":"pending"} if row is None else {
-        "state":row["state"],"phase":row["phase"],"checks":row["checks"]}
+    result = {"destination_key": auth["destination_key"]}
+    if row is None:
+        return {**result, "state":"pending", "phase":"pending"}
+    return {**result, "state":row["state"], "phase":row["phase"], "checks":row["checks"],
+            "next_at":row["next_at"]}
 
 
 def summaries(config):

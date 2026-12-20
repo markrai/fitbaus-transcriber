@@ -123,7 +123,8 @@ def draft(directory, plan, *, candidates=None, blocked=None, delivery_intent=Non
     result = {"state": "proposal", "proposal_sha256": sha(canonical(request)),
               "counts": dict(counts), "review_passages": len(request["reviews"]),
               "findings": findings, "can_complete": bool(request["reviews"]) and not counts["blocked"],
-              "automatic_delivery": delivery_intent is not None}
+              "automatic_delivery": delivery_intent is not None,
+              "destination_key": delivery_intent["destination_key"] if delivery_intent else None}
     return request, result
 
 

@@ -40,6 +40,7 @@ class DerivedDeliveryTests(unittest.TestCase):
         before=self.fixture.fixture.files()
         ready=self.build()
         self.assertEqual(ready["delivery"]["state"],"pending")
+        self.assertEqual(ready["delivery"]["destination_key"], self.intent["destination_key"])
         folder,pointer,auth=derived.pointers(self.config)[0]
         self.assertFalse(auth["production_acceptance"])
         self.assertTrue(derived.protects(self.config,{self.project["plan_sha256"]}))
@@ -157,3 +158,24 @@ class DerivedDeliveryTests(unittest.TestCase):
         derived.tick(self.config,object(),now=500)
         self.assertEqual(derived.receipt(folder,auth)["state"],"occupied")
         self.mocks[4].assert_called_once()
+
+
+    def test_corrupt_derived_inventory_remains_protected_in_collection(self):
+        from transcriber.workbench import narrator
+        self.build()
+        folder,pointer,auth=derived.pointers(self.config)[0]
+        with patch.object(narrator, "read_config", return_value=self.config), \
+                patch.object(self.fixture.app, "projects", return_value={"projects":[{
+                    **self.project,"source_sha256":"d"*64,"title":"Fixture","author":"Author",
+                    "sections":[0],"segment_count":self.book["plan"]["segment_count"]}],
+                    "skipped":0,"truncated":False}), \
+                patch.object(self.fixture.app,"library",return_value={"books":[],"skipped":0,
+                    "truncated":False,"delivery_available":False}), \
+                patch.object(narrator.lifecycle,"annotate_collection"):
+            version=self.fixture.app.collection()["groups"][0]["versions"][0]
+            self.assertTrue(version["delivery_protected"])
+            self.assertIn("derived_delivery",version)
+            atomic_bytes(folder/edition.POINTER,b"invalid")
+            version=self.fixture.app.collection()["groups"][0]["versions"][0]
+            self.assertTrue(version["delivery_protected"])
+            self.assertTrue(version["derived_delivery_error"])
