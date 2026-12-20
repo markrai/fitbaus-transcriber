@@ -1,11 +1,15 @@
 import copy
+import errno
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
+from urllib.error import URLError
 
 from transcriber.audiobookshelf import Audiobookshelf, SourceConfig, SourceError, parse_manifest
 from transcriber.config import Config
@@ -198,6 +202,21 @@ class IntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(SourceError, "login_rejected"):
             self.adapter.refresh_session("invalid")
         self.assertEqual(self.upstream.login_requests, ["/audiobookshelf/login", "/audiobookshelf/auth/refresh", "/audiobookshelf/auth/refresh"])
+
+    def test_no_route_failure_is_marked_as_possible_local_network_refusal_on_macos(self):
+        cases = [("darwin", errno.EHOSTUNREACH, True), ("darwin", errno.ENETUNREACH, True),
+                 ("darwin", errno.ECONNREFUSED, False), ("linux", errno.EHOSTUNREACH, False)]
+        for platform, number, expected in cases:
+            with self.subTest(platform=platform, errno=number), \
+                    patch("transcriber.audiobookshelf.sys.platform", platform), \
+                    patch.object(self.adapter.opener, "open",
+                                 side_effect=URLError(OSError(number, os.strerror(number)))):
+                with self.assertRaisesRegex(SourceError, "login_unavailable") as login:
+                    self.adapter.login("reader", "test-password")
+                with self.assertRaisesRegex(SourceError, "upstream_unavailable") as access:
+                    self.adapter.check_access(USER)
+                self.assertEqual((login.exception.local_network, access.exception.local_network),
+                                 (expected, expected))
 
     def test_login_redirect_never_forwards_credentials(self):
         self.upstream.redirect = self.source.base_url + "/other"
