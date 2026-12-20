@@ -80,7 +80,7 @@ class LocalAuthTests(unittest.TestCase):
             storage = Mock()
             storage.available = True
             local.remembered_login = storage
-            with patch.object(library.source, "check_access"):
+            with patch.object(library.source, "check_access"), patch.object(library.source, "logout_session"):
                 with self.assertRaises(LocalAuthError):
                     local.login(credentials(remember="yes"))
                 storage.save.assert_not_called()
@@ -218,7 +218,8 @@ class LocalAuthTests(unittest.TestCase):
     def test_restore_session_never_needs_password(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch("transcriber.workbench.server.LocalLibrary.login") as login, \
-                patch("transcriber.audiobookshelf.Audiobookshelf.check_access"):
+                patch("transcriber.audiobookshelf.Audiobookshelf.check_access"), \
+                patch("transcriber.audiobookshelf.Audiobookshelf.logout_session"):
             local = LocalWorkbench(args(), Path(directory))
             storage = Mock(available=True)
             local.remembered_login = storage
@@ -231,6 +232,105 @@ class LocalAuthTests(unittest.TestCase):
             local.logout()
             with self.assertRaises(LocalAuthError):
                 local.login(storage.load.return_value)
+
+    def test_logout_revokes_only_current_rotated_session(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            local = LocalWorkbench(args(), Path(directory))
+            library = LocalLibrary("http://example.test", "local", "access", "refresh")
+            storage = local.remembered_login = Mock(available=True)
+            library.remember(storage, credentials())
+            with library._lock:
+                library._set_session("new-access", "new-refresh")
+            local.connected = SimpleNamespace(library=library, lock=threading.Lock(),
+                                              running=False, inspecting_epub=False)
+            with patch.object(library.source, "logout_session") as revoke:
+                notice = local.logout()
+                revoke.assert_called_once_with("new-refresh")
+            storage.forget.assert_called_once()
+            self.assertIsNone(local.connected)
+            self.assertFalse(local.connecting)
+            self.assertIn("acknowledged", notice)
+            self.assertIsNone(library._remember)
+
+    def test_offline_logout_forgets_locally_and_reports_uncertainty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            local = LocalWorkbench(args(), Path(directory))
+            storage = local.remembered_login = Mock(available=True)
+            storage.load.return_value = {"method":"session","token":"access","refresh":"refresh","allow_insecure":True}
+            with patch("transcriber.audiobookshelf.Audiobookshelf.logout_session",
+                       side_effect=SourceError("logout_unconfirmed")) as revoke:
+                notice = local.logout()
+                revoke.assert_called_once_with("refresh")
+            storage.forget.assert_called_once()
+            self.assertIn("could not be confirmed",notice)
+            self.assertEqual(local.status()["auth"]["state"],"signed_out")
+            self.assertNotIn("refresh",notice)
+
+    def test_failed_local_forget_does_not_claim_logout(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            local = LocalWorkbench(args(), Path(directory))
+            library = LocalLibrary("http://example.test","local","access","refresh")
+            storage = local.remembered_login = Mock(available=True)
+            library.remember(storage,credentials())
+            local.connected = SimpleNamespace(library=library,lock=threading.Lock(),
+                                              running=False,inspecting_epub=False)
+            storage.forget.side_effect = CredentialStorageError("unavailable")
+            with patch.object(library.source,"logout_session") as revoke:
+                with self.assertRaises(LocalAuthError):
+                    local.logout()
+                revoke.assert_not_called()
+            self.assertIs(local.connected.library,library)
+            self.assertIsNotNone(library._remember)
+
+    def test_token_only_logout_does_not_attempt_remote_revocation(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            local=LocalWorkbench(args(),Path(directory))
+            local.remembered_login=Mock(available=False)
+            library=LocalLibrary("http://example.test","local","api-key")
+            local.connected=SimpleNamespace(library=library,lock=threading.Lock(),
+                                            running=False,inspecting_epub=False)
+            with patch.object(library.source,"logout_session") as revoke:
+                notice=local.logout()
+                revoke.assert_not_called()
+            self.assertIn("No renewable session",notice)
+            self.assertIsNone(local.connected)
+
+    def test_logout_http_contract_only_current_refresh_token(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from transcriber.audiobookshelf import Audiobookshelf, SourceConfig
+        seen=[]
+        class Endpoint(BaseHTTPRequestHandler):
+            def log_message(self,*args):
+                pass
+            def do_POST(self):
+                seen.append((self.path,self.headers.get("x-refresh-token"),
+                             self.headers.get("Authorization")))
+                if self.path!="/logout":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                body=b'{"redirect_url":null}'
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        with ThreadingHTTPServer(("127.0.0.1",0),Endpoint) as server:
+            thread=threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                source=Audiobookshelf(SourceConfig("local",f"http://127.0.0.1:{server.server_port}"))
+                source.logout_session("fixture-refresh")
+                self.assertEqual(seen,[("/logout","fixture-refresh",None)])
+                with self.assertRaises(SourceError):
+                    source.logout_session("invalid token")
+                self.assertEqual(len(seen),1)
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_keychain_backend_scopes_and_round_trips(self):
         with patch("transcriber.workbench.remembered_auth.sys.platform","darwin"), \
