@@ -6,6 +6,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading
+import time
 import webbrowser
 
 from contextlib import contextmanager
@@ -22,7 +23,8 @@ from transcriber.enrichment.epub_enrichment import EnrichmentError
 from transcriber.enrichment.epub_delivery import DeliveryError, prepare_delivery
 from transcriber.enrichment.companions import CompanionError, choose_epub
 from .visual_review import VisualReview, ReviewError, stage_retained_delivery
-from .narrator import NarratorWorkbench, NarratorUIError, MAX_UPLOAD_BYTES
+from .narrator import NarratorWorkbench, NarratorUIError, MAX_UPLOAD_BYTES, read_config
+from . import audiobook_delivery_worker
 from . import audiobook_api_delivery as api_delivery
 from .web_assets import render_local_workbench
 
@@ -436,6 +438,37 @@ class LocalWorkbench:
                 library.source.config = original
                 error = "Cannot open Transcriber workspace. Check local storage and configuration, then reconnect."
         return Workbench(library, None, None, self.root, narrator=self.narrator, transcription_error=error)
+
+    def delivery_cycle(self):
+        narrator = self.narrator
+        try:
+            with self.transcriber() as instance:
+                if not narrator.delivery_lock.acquire(blocking=False):
+                    return
+                started = False
+                try:
+                    with narrator.lock:
+                        if narrator.running:
+                            return
+                        config = read_config()
+                        narrator.require_clean_storage(config)
+                        if not audiobook_delivery_worker.candidates(config, int(time.time())):
+                            return
+                        narrator.running = started = True
+                    result = audiobook_delivery_worker.tick(config, instance.library)
+                    if result:
+                        with narrator.lock:
+                            book = narrator.book
+                            if (book and book.get("job_id") == result["job_id"]
+                                    and (book.get("assembled") or {}).get("book_id") == result["book_id"]):
+                                book["delivery"] = "transferred" if result["state"] == "indexed" else result["state"]
+                finally:
+                    if started:
+                        with narrator.lock:
+                            narrator.running = False
+                    narrator.delivery_lock.release()
+        except (LocalAuthError, SourceError, OSError, ValueError, TypeError, KeyError, RecursionError):
+            return
 
     def narrator_api_send(self, config, job, book_id, project_id, target, progress):
         with self.transcriber() as instance:
@@ -889,10 +922,14 @@ def main(argv=None, *, default_work_dir=ROOT / "work"):
         print("Workbench: " + address)
         if not args.no_browser:
             webbrowser.open(address)
+        worker = audiobook_delivery_worker.DeliveryWorker(server.workbench.delivery_cycle)
+        worker.start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:
-            print("Closing UI; any running batch finishes before Python exits.")
+            print("Closing UI; any running batch or delivery finishes before Python exits.")
+        finally:
+            worker.stop()
 
 
 def launch_cli(argv=None, *, default_work_dir=None):
