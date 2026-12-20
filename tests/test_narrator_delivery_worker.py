@@ -33,6 +33,7 @@ class WorkerTests(unittest.TestCase):
             patch.object(worker.api,"prepare_delivery",side_effect=lambda *a:self.set_phase("pending")),
             patch.object(worker.api,"deliver_api",side_effect=lambda *a:self.transfer()),
             patch.object(worker.api,"check_api_index",side_effect=lambda *a:{"state":"not_indexed"}),
+            patch.object(worker.api,"recover_uncertain",side_effect=lambda *a,**kw:kw["index_state"]),
         ]
         self.mocks = [p.start() for p in self.patches]
         for p in self.patches:

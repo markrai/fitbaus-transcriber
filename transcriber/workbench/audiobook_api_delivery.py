@@ -15,6 +15,7 @@ from .audiobook_delivery import READER, delivery_receipt
 from .audiobook_index import verify_grouped_item
 from .audiobook_library import library_root, open_verified, record_for, retained_record
 from .audiobook_projects import list_projects, read_project
+from . import audiobook_upload_recovery as recovery
 
 SCHEMA = "fitbaus.narrator-api-delivery/v1"
 STATES = {"pending", "uncertain", "transferred", "indexed"}
@@ -346,9 +347,40 @@ def deliver_api(config, library, job, book_id, project_id, target, progress=None
         return {"state": result["state"], "bundle": True}
     with open_verified(config, job, record)[0] as stream:
         write_receipt(config, job, book_id, project_id, target, "uncertain")
+        recovery.reserve(receipt_path(config, job).parent, book_id, target, int(time.time()))
         upload(library, target, record, raw, stream, record["m4b_bytes"], progress)
     write_receipt(config, job, book_id, project_id, target, "transferred")
     return {"state": "transferred", "bundle": True}
+
+
+def recover_uncertain(config, library, job, book_id, *, can_upload, now, index_state):
+    receipt = api_receipt(config, job, book_id)
+    if receipt is None or receipt["state"] != "uncertain":
+        return index_state
+    folder = receipt_path(config, job).parent
+    target = receipt["target"]
+    record, _ = record_for(config, job)
+    if record["book_id"] != book_id:
+        raise SynthesisError("Audiobook changed")
+    state = recovery.classify(folder, book_id, target, record, library, index_state, now,
+                              can_upload=can_upload)
+    if state != "retry":
+        return state
+    if resolve_destination(library, sha(canonical(target))) != target:
+        raise SynthesisError("Audiobookshelf destination changed")
+    project, raw = read_project(config, receipt["project_id"])
+    if project["plan_sha256"] != record["plan_sha256"]:
+        raise SynthesisError("Saved EPUB does not match narrated plan")
+    with open_verified(config, job, record)[0] as stream:
+        if post_json(library, "/api/filesystem/pathexists",
+                     {"directory": directory_name(record), "folderPath": target["root"]}).get("exists") is not False:
+            return "occupied"
+        if not recovery.supported(library):
+            return "upgrade_required"
+        recovery.mark_retry(folder, book_id, target, now)
+        upload(library, target, record, raw, stream, record["m4b_bytes"])
+    write_receipt(config, job, book_id, receipt["project_id"], target, "transferred")
+    return "transferred"
 
 
 def api_summary(config, job, book_id):
