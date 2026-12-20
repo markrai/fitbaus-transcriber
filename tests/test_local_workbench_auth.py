@@ -114,7 +114,8 @@ class LocalAuthTests(unittest.TestCase):
     def test_loopback_login_logout_and_narrator_independence(self):
         with tempfile.TemporaryDirectory() as directory, WorkbenchHTTPServer(("127.0.0.1", 0), Handler) as server:
             server.host = f"127.0.0.1:{server.server_port}"
-            server.workbench = local = LocalWorkbench(args(), Path(directory))
+            with patch("transcriber.workbench.server.sys.platform", "linux"):
+                server.workbench = local = LocalWorkbench(args(), Path(directory))
             local.remembered_login = Mock(available=False)
             local.remembered_login.exists.return_value = False
             server.static_assets = load_static_assets()
