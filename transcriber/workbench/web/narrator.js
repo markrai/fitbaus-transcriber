@@ -42,7 +42,12 @@ function restoreDestination(intent) {
     $("book-deliver").checked = intent.mode !== "local";
     $("book-local").checked = intent.mode === "local";
     if (intent.mode !== "local") {
-        destinationPreference = intent.mode === "api" ? intent.destination_key : "legacy";
+        const desired = intent.mode === "api" ? intent.destination_key : "legacy";
+        if (desired !== (destinationPreference ?? $("abs-destination").value)) {
+            $("book-license").checked = false;
+            $("delivery-approval").checked = false;
+        }
+        destinationPreference = desired;
         renderDestinations();
     }
 }
@@ -80,6 +85,7 @@ let automaticDeliveryConfigured = false;
 let legacyConfigured = false;
 let legacyAvailable = false;
 let apiDestinations = [];
+let readableDestinationKeys = [];
 let destinationEpoch = 0;
 
 function signalProjects(name) {
@@ -88,6 +94,7 @@ function signalProjects(name) {
 }
 
 function setReadableKeys(keys) {
+    readableDestinationKeys = keys;
     document.documentElement.dataset.workbenchReadableKeys = JSON.stringify(keys);
     signalProjects("workbench:scope-changed");
 }
@@ -113,6 +120,7 @@ function renderDestinations() {
     const select = $("abs-destination");
     const previous = select.value;
     const desired = destinationPreference ?? previous;
+    const temporary = ["loading", "error"].includes(destinationDiscovery);
     const placeholder = document.createElement("option");
     placeholder.value = "";
     placeholder.textContent = "Choose a private audiobook library";
@@ -133,7 +141,13 @@ function renderDestinations() {
     select.value = desired && rows.some(row => row.value === desired) ? desired :
         !desired && apiDestinations.length === 1 ? apiDestinations[0].key : "";
     selectDestination();
-    if (select.value !== previous) {
+    if (desired && !select.value) destinationPreference = desired;
+    if (select.value !== previous &&
+            !(desired && (select.value === desired || (temporary && !select.value)))) {
+        $("book-license").checked = false;
+        $("delivery-approval").checked = false;
+    }
+    if (!select.value && desired && !temporary) {
         $("book-license").checked = false;
         $("delivery-approval").checked = false;
     }
@@ -146,6 +160,8 @@ async function refreshDestinations() {
     const note = $("abs-destination-status");
     destinationFailure = "";
     if (indexAuthState !== "connected") {
+        $("book-license").checked = false;
+        $("delivery-approval").checked = false;
         destinationDiscovery = "signed_out";
         renderDestinations();
         note.textContent = "Connect Audiobookshelf above to discover libraries.";
@@ -183,6 +199,52 @@ function destinationNotice() {
     if (destinationDiscovery === "empty") return "No eligible book folders found. Check upload permission and library access.";
     if (indexAuthState === "connected") return "Select a private audiobook library in Audiobookshelf destination.";
     return "Connect Audiobookshelf above.";
+}
+
+function proposalDestination(local) {
+    if (!local?.automatic_delivery) return null;
+    return apiDestinations.find(row => row.key === local.destination_key) || null;
+}
+
+function proposalDestinationReady(local) {
+    return !local?.automatic_delivery || Boolean(proposalDestination(local));
+}
+
+function deliveryStatus(state, key, phase = state) {
+    const labels = {
+        indexed: "Audiobook and EPUB verified in Audiobookshelf",
+        pending: "Waiting for backend delivery",
+        attempting: "Backend checking or transferring saved audiobook",
+        transferred: "Transferred · waiting for index and integrity confirmation",
+        uncertain: "Upload interrupted or unconfirmed · checking remote copy",
+        not_indexed: "Waiting for Audiobookshelf indexing",
+        incomplete: "Remote item is missing expected files · local copy retained",
+        occupied: "Remote folder is occupied · nothing overwritten; inspect Audiobookshelf",
+        conflict: "Remote content conflicts with saved audiobook · inspect Audiobookshelf",
+        settling: "Checking that the interrupted upload is absent before retry",
+        upgrade_required: "Automatic retry requires Audiobookshelf 2.39 or later (2.x)",
+        upload_denied: "Upload permission unavailable · restore access to approved library",
+        legacy_hold: "Older interrupted delivery has no retry history · manual review required",
+        retry_exhausted: "Upload attempts exhausted · local copy retained",
+        exhausted: "Automatic checks exhausted · inspect Audiobookshelf; local copy retained",
+        sign_in: "Sign in to the approved Audiobookshelf account",
+        unavailable: "Audiobookshelf unavailable · waiting to reconnect",
+        inconclusive: "Remote verification inconclusive · local copy retained",
+        blocked: "Delivery blocked · check saved approval, files and destination",
+        invalid: "Delivery records could not be verified · local files protected"
+    };
+    if (phase !== "indexed" && !["conflict", "exhausted", "retry_exhausted", "legacy_hold", "invalid", "blocked"].includes(state)) {
+        if (indexAuthState !== "connected") return labels.sign_in;
+        if (key && ["ready", "empty"].includes(destinationDiscovery)) {
+            if (!readableDestinationKeys.includes(key) && !apiDestinations.some(row => row.key === key))
+                return "Approved account or library unavailable · reconnect with the original account and library";
+            if (phase === "pending" && !apiDestinations.some(row => row.key === key))
+                return labels.upload_denied;
+        }
+        if (destinationDiscovery === "error" && state === "pending")
+            return "Cannot discover Audiobookshelf libraries · refresh connection";
+    }
+    return labels[state] || "Delivery needs attention · local copy retained";
 }
 
 function canDeliverBook(book) {
@@ -352,7 +414,8 @@ function controls() {
     const busy = working || uploading || delivering || cleanupBusy || cleanupPending || Boolean(cleanupReview);
     $("book-local-edition-prepare").disabled = busy || !activeBook?.local_edition_available;
     $("book-local-edition-build").disabled = busy || !activeBook?.local_edition?.can_complete ||
-        activeBook.local_edition.state !== "proposal" || !$("book-local-edition-approval").checked;
+        activeBook.local_edition.state !== "proposal" || !proposalDestinationReady(activeBook.local_edition) ||
+        !$("book-local-edition-approval").checked;
     $("book-experimental-create").disabled = busy || !activeBook?.experimental_preview_available ||
         activeBook.experimental_preview?.state === "building";
     const storageBusy = working || uploading || delivering || indexChecking || cleanupBusy;
@@ -655,14 +718,15 @@ function showLocalEdition(book) {
         " uncertain · " + (counts["verifier-rejected"] || 0) + " verifier-rejected · " +
         (counts["repair-candidate"] || 0) + " repair candidates · " + (counts.blocked || 0) + " blocked. " + (local.can_complete ?
             "Unverified pieces require explicit assumption; they may contain errors." +
-            (local.automatic_delivery ? " Approval also authorizes automatic delivery to the saved Audiobookshelf destination." : "") :
+            (local.automatic_delivery ? (proposalDestination(local) ?
+                " Approval also authorizes automatic delivery to " + proposalDestination(local).label + "." :
+                " Approved Audiobookshelf destination unavailable. Reconnect or refresh libraries before approving.") : "") :
             "Repair blocked pieces before completing.") : ready ?
         "Local edition ready · " + (local.basis_counts["owner-assumed"] || 0) +
         " pieces accepted by assumption · " + (local.basis_counts["external-evidence"] || 0) +
         " repaired candidates. Neither is listening or production verification." +
-        (local.delivery ? (local.delivery.phase === "indexed" ? " · Audiobookshelf indexed" :
-            " · Audiobookshelf delivery: " + local.delivery.state) : "") : "";
-    $("book-local-edition-approval").disabled = !proposal || !local.can_complete || working;
+        (local.delivery ? " · " + deliveryStatus(local.delivery.state, local.delivery.destination_key, local.delivery.phase) : "") : "";
+    $("book-local-edition-approval").disabled = !proposal || !local.can_complete || working || !proposalDestinationReady(local);
     const player = $("book-local-edition-audio");
     const url = ready ? "/api/narrator/local-edition/" + book.job_id + "/" + local.completion_id : "";
     if (url) {
@@ -681,7 +745,8 @@ async function localEditionAction(approve) {
     const body = {job_id: activeBook.job_id};
     if (approve) {
         const proposal = activeBook.local_edition;
-        if (!proposal?.can_complete || proposal.state !== "proposal" || !$("book-local-edition-approval").checked) return;
+        if (!proposal?.can_complete || proposal.state !== "proposal" || !proposalDestinationReady(proposal) ||
+                !$("book-local-edition-approval").checked) return;
         body.proposal_sha256 = proposal.proposal_sha256;
         body.approve_assumption = true;
     }
@@ -1251,7 +1316,8 @@ async function refreshLibrary() {
         $("delivery-config").hidden = deliveryAvailable;
         $("delivery-config").textContent = "Select an accessible private Audiobookshelf library above to continue delivery.";
         if (!deliveryAvailable && !delivering) closeDelivery();
-        const key = JSON.stringify([result.groups, deliveryAvailable, $("abs-destination").value]);
+        const key = JSON.stringify([result.groups, deliveryAvailable, $("abs-destination").value,
+            indexAuthState, destinationDiscovery, readableDestinationKeys, apiDestinations]);
         if (key !== libraryKey) {
             const nextRows = new Map();
             function outputRow(book) {
@@ -1274,11 +1340,11 @@ async function refreshLibrary() {
                     note.textContent = delivery;
                     info.append(note);
                 }
-                if (book.delivery_monitor) {
+                const approvedKey = book.api_delivery?.key || book.production_intent?.destination_key;
+                if (book.delivery_monitor || (book.delivery === "pending" && book.production_intent?.mode === "api")) {
                     const monitor = document.createElement("small");
-                    monitor.textContent = ["exhausted", "conflict", "blocked"].includes(book.delivery_monitor.state) ?
-                        "Automatic delivery needs attention · check Audiobookshelf manually." :
-                        "Backend delivery/index recovery is active.";
+                    monitor.textContent = deliveryStatus(book.delivery_monitor?.state || "pending",
+                        approvedKey, book.api_delivery?.state || "pending");
                     info.append(monitor);
                 }
                 const play = document.createElement("button");
@@ -1398,11 +1464,14 @@ async function refreshLibrary() {
                     (version.lifecycle?.saved_segments != null && project ?
                         " · " + version.lifecycle.saved_segments + "/" + project.segment_count + " segment files" : "");
                 heading.append(title, description);
-                if (version.derived_delivery) {
+                if (version.derived_delivery || version.derived_delivery_error) {
                     const derived = document.createElement("small");
-                    derived.textContent = version.derived_delivery.phase === "indexed" ?
+                    const delivery = version.derived_delivery;
+                    derived.textContent = version.derived_delivery_error ?
+                        "Derived delivery inventory could not be verified · local projects protected" :
+                        delivery.phase === "indexed" ?
                         "Derived edition · verified in Audiobookshelf (not production narration verification)" :
-                        "Derived edition · Audiobookshelf delivery: " + version.derived_delivery.state;
+                        "Derived edition · " + deliveryStatus(delivery.state, delivery.destination_key, delivery.phase);
                     heading.append(derived);
                 }
                 if (project) {
@@ -1421,7 +1490,7 @@ async function refreshLibrary() {
                     heading.append(open);
                     heading.append(deleteButton("version", project.project_id,
                         group.title + " · " + project.sections.length + " selected chapters",
-                        Boolean(version.derived_delivery) || version.books.some(book => book.delivery !== "local")));
+                        Boolean(version.delivery_protected || version.derived_delivery) || version.books.some(book => book.delivery !== "local")));
                 } else {
                     const book = version.books[0];
                     heading.append(deleteButton("output", book.job_id, group.title, book.delivery !== "local"));
@@ -1465,7 +1534,7 @@ async function refreshLibrary() {
                 }
                 if (group.key.startsWith("source:") && group.versions.length > 1) {
                     card.append(deleteButton("source", group.key.slice(7), group.title + " · all saved versions",
-                        group.versions.some(version => version.derived_delivery ||
+                        group.versions.some(version => version.delivery_protected || version.derived_delivery ||
                             version.books.some(book => book.delivery !== "local"))));
                 }
                 return card;

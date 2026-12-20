@@ -514,3 +514,54 @@ test("local edition requires fresh approval for an exact unblocked proposal", ()
     show(null);
     assert.equal(node("book-local-edition").hidden, true);
 });
+
+
+test("temporary destination loss does not revoke consent or silently change library", () => {
+    const {context, node} = narratorHarness();
+    const picker = node("abs-destination");
+    vm.runInContext('indexAuthState = "connected"; destinationDiscovery = "ready"; apiDestinations = [{key:"a",label:"Original"}]; renderDestinations()', context);
+    assert.equal(picker.value,"a");
+    node("book-license").checked = true;
+    vm.runInContext('destinationDiscovery = "error"; apiDestinations = []; renderDestinations()', context);
+    assert.equal(picker.value,"");
+    assert.equal(node("book-license").checked,true);
+    assert.equal(vm.runInContext("automaticDeliveryConfigured",context),false);
+    vm.runInContext('destinationDiscovery = "ready"; apiDestinations = [{key:"a",label:"Original"}]; renderDestinations()', context);
+    assert.equal(picker.value,"a");
+    assert.equal(node("book-license").checked,true);
+    vm.runInContext('apiDestinations = [{key:"b",label:"Other"}]; renderDestinations()',context);
+    assert.equal(picker.value,"");
+    assert.equal(node("book-license").checked,false);
+});
+
+test("derived approval identifies the bound library, not the current picker", () => {
+    const {context,node} = narratorHarness();
+    const proposal = {state:"needs_review",job_id:"a",local_edition_available:true,
+        local_edition:{state:"proposal",proposal_sha256:"b",can_complete:true,findings:[],
+            automatic_delivery:true,destination_key:"original"}};
+    const show = () => vm.runInContext("showLocalEdition("+JSON.stringify(proposal)+")",context);
+    vm.runInContext('apiDestinations = [{key:"other",label:"Other"}]',context);
+    show();
+    assert.equal(node("book-local-edition-approval").disabled,true);
+    assert.match(node("book-local-edition-status").textContent,/destination unavailable/);
+    vm.runInContext('apiDestinations.push({key:"original",label:"Private books"})',context);
+    node("abs-destination").value="other";
+    show();
+    assert.equal(node("book-local-edition-approval").disabled,false);
+    assert.match(node("book-local-edition-status").textContent,/automatic delivery to Private books/);
+});
+
+test("delivery holds distinguish authentication, account, permission and remote conflict", () => {
+    const {context} = narratorHarness();
+    const status = (state,key="a",phase="pending") =>
+        vm.runInContext("deliveryStatus("+JSON.stringify(state)+","+JSON.stringify(key)+","+JSON.stringify(phase)+")",context);
+    assert.match(status("pending"),/Sign in/);
+    vm.runInContext('indexAuthState="connected"; destinationDiscovery="ready"; readableDestinationKeys=["b"]; apiDestinations=[]',context);
+    assert.match(status("pending"),/account or library unavailable/);
+    vm.runInContext('readableDestinationKeys=["a"]',context);
+    assert.match(status("pending"),/Upload permission/);
+    vm.runInContext('apiDestinations=[{key:"a",label:"Private"}]',context);
+    assert.match(status("occupied","a","uncertain"),/nothing overwritten/);
+    assert.match(status("upgrade_required","a","uncertain"),/2.39/);
+    assert.match(status("retry_exhausted","a","uncertain"),/exhausted/);
+});
