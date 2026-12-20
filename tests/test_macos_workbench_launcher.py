@@ -32,9 +32,17 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             for extra in (["--abs-url", "http://user:password@example.test"],
                           ["--abs-url", "http://example.test?token=secret"],
-                          ["--port", "0"], ["--ssh-host", "-bad"]):
+                          ["--port", "0"], ["--ssh-host=-bad"]):
                 with self.subTest(extra=extra), self.assertRaises(ValueError):
                     builder.configuration(self.args(work, *extra))
+
+    def test_cli_rejects_option_like_ssh_host(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        with tempfile.TemporaryDirectory() as work, redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                self.args(work, "--ssh-host", "-bad")
+            self.assertEqual(error.exception.code, 2)
 
     def test_bundle_identity_and_privacy_description(self):
         info = plistlib.loads(plistlib.dumps(builder.info(builder.BUNDLE_ID)))
