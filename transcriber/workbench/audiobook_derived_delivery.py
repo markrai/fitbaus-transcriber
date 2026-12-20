@@ -32,7 +32,9 @@ def statement(intent):
 def authorization(book, ledger, record, intent):
     if intent is None:
         return None
-    if intent != intent_for(book) or ledger["authorization"]["statement"] != statement(intent):
+    if (intent != intent_for(book) or ledger["authorization"]["statement"] != statement(intent)
+            or protects(book["config"], {ledger["plan_sha256"]})):
+
         raise SynthesisError("Derived delivery approval changed")
     return seal({"schema":AUTH,"parent_job_id":book["job_id"],"completion_id":ledger["completion_id"],
                  "output_sha256":record["output_sha256"],"plan_sha256":ledger["plan_sha256"],
@@ -122,6 +124,16 @@ def status(folder,auth):
         "state":row["state"],"phase":row["phase"],"checks":row["checks"]}
 
 
+def summaries(config):
+    result={}
+    for folder,_,auth in pointers(config):
+        key=auth["project_id"]
+        if key in result:
+            raise SynthesisError("Multiple derived delivery authorizations for project")
+        result[key]=status(folder,auth)
+    return result
+
+
 def due(config,now):
     result=[]
     for folder,pointer,auth in pointers(config):
@@ -133,7 +145,7 @@ def due(config,now):
     return sorted(result,key=lambda item:(item[3]["next_at"] if item[3] else 0,item[2]["parent_job_id"]))
 
 
-def inputs(config,folder,pointer,auth):
+def inputs(config,folder,pointer,auth,*,pending):
     project,raw=read_project(config,auth["project_id"])
     intent=lifecycle.read_intent(config,project)
     if (project["plan_sha256"]!=auth["plan_sha256"] or not intent or intent["mode"]!="api"
@@ -147,7 +159,8 @@ def inputs(config,folder,pointer,auth):
             or ledger["production_acceptance"] is not False):
         raise SynthesisError("Derived completion approval or output changed")
     books=list_books(config)
-    if books["truncated"] or books["skipped"] or any(b["plan_sha256"]==auth["plan_sha256"] for b in books["books"]):
+    if pending and (books["truncated"] or books["skipped"] or
+                    any(b["plan_sha256"]==auth["plan_sha256"] for b in books["books"])):
         raise SynthesisError("Ordinary mastered output exists or inventory is incomplete")
     return project,raw,directory,{**record,"job_id":auth["parent_job_id"]}
 
@@ -171,7 +184,7 @@ def tick(config,library,*,now=None):
         row=write(folder,auth,target,phase,"attempting",count,now)
         state="blocked"
         try:
-            project,raw,directory,record=inputs(config,folder,pointer,auth)
+            project,raw,directory,record=inputs(config,folder,pointer,auth,pending=phase=="pending")
             if phase=="pending":
                 existing=api.post_json(library,"/api/filesystem/pathexists",
                     {"directory":api.directory_name(record),"folderPath":target["root"]})

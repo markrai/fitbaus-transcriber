@@ -1240,6 +1240,8 @@ async function refreshLibrary() {
     try {
         const result = await api("collection");
         backendDeliveryPending = result.groups.some(group => group.versions.some(version =>
+            (version.derived_delivery && version.derived_delivery.phase !== "indexed" &&
+                !["exhausted", "conflict"].includes(version.derived_delivery.state)) ||
             version.books.some(book => (book.api_delivery && ["pending", "uncertain", "transferred"].includes(book.api_delivery.state)) ||
                 (!book.api_delivery && book.production_intent?.mode === "api" && book.delivery === "pending"))));
         cleanupPending = result.cleanup_pending === true;
@@ -1396,6 +1398,13 @@ async function refreshLibrary() {
                     (version.lifecycle?.saved_segments != null && project ?
                         " · " + version.lifecycle.saved_segments + "/" + project.segment_count + " segment files" : "");
                 heading.append(title, description);
+                if (version.derived_delivery) {
+                    const derived = document.createElement("small");
+                    derived.textContent = version.derived_delivery.phase === "indexed" ?
+                        "Derived edition · verified in Audiobookshelf (not production narration verification)" :
+                        "Derived edition · Audiobookshelf delivery: " + version.derived_delivery.state;
+                    heading.append(derived);
+                }
                 if (project) {
                     const open = document.createElement("button");
                     open.className = "secondary restore-project";
@@ -1412,7 +1421,7 @@ async function refreshLibrary() {
                     heading.append(open);
                     heading.append(deleteButton("version", project.project_id,
                         group.title + " · " + project.sections.length + " selected chapters",
-                        version.books.some(book => book.delivery !== "local")));
+                        Boolean(version.derived_delivery) || version.books.some(book => book.delivery !== "local")));
                 } else {
                     const book = version.books[0];
                     heading.append(deleteButton("output", book.job_id, group.title, book.delivery !== "local"));
@@ -1456,7 +1465,8 @@ async function refreshLibrary() {
                 }
                 if (group.key.startsWith("source:") && group.versions.length > 1) {
                     card.append(deleteButton("source", group.key.slice(7), group.title + " · all saved versions",
-                        group.versions.some(version => version.books.some(book => book.delivery !== "local"))));
+                        group.versions.some(version => version.derived_delivery ||
+                            version.books.some(book => book.delivery !== "local"))));
                 }
                 return card;
             });

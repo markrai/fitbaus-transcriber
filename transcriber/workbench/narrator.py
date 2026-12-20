@@ -1761,7 +1761,18 @@ class NarratorWorkbench:
             if self.running and self.book:
                 active = {"plan_sha256": self.book["plan"]["plan_sha256"],
                           "stage": "delivering" if self.book["delivery"] == "transferring" else self.book["state"]}
-            lifecycle.annotate_collection(read_config(), groups, projects["projects"], active)
+            config = read_config()
+            lifecycle.annotate_collection(config, groups, projects["projects"], active)
+            from . import audiobook_derived_delivery
+            try:
+                derived = audiobook_derived_delivery.summaries(config)
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                derived = {}
+            for group in groups:
+                for version in group["versions"]:
+                    project = version["project"]
+                    if project and project["project_id"] in derived:
+                        version["derived_delivery"] = derived[project["project_id"]]
             return {"groups": groups,
                     "project_count": len(projects["projects"]), "book_count": len(library["books"]),
                     "skipped": projects["skipped"] + library["skipped"],
