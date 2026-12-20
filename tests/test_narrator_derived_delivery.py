@@ -25,7 +25,7 @@ class DerivedDeliveryTests(unittest.TestCase):
             patch.object(derived.api,"library_access",return_value=([{"key":self.intent["destination_key"],"target":self.target}],True)),
             patch.object(derived.api,"post_json",return_value={"exists":False}),
             patch.object(derived.api,"upload"),
-            patch.object(derived.api,"find_index",return_value={"state":"indexed","item_id":"item"}),
+            patch.object(derived.api,"find_index",return_value={"state":"indexed","item_id":"item","derived_tag":"confirmed"}),
         ]
         self.mocks=[p.start() for p in self.patches]
         for p in self.patches:
@@ -54,6 +54,7 @@ class DerivedDeliveryTests(unittest.TestCase):
         self.assertEqual(derived.receipt(folder,auth)["phase"],"transferred")
         self.assertEqual(derived.tick(self.config,object(),now=200),auth)
         self.assertEqual(edition.saved(self.book)["delivery"]["phase"],"indexed")
+        self.assertEqual(edition.saved(self.book)["delivery"]["derived_tag"],"confirmed")
         self.assertIsNone(derived.tick(self.config,object(),now=10000))
         self.mocks[4].assert_called_once()
         self.assertEqual(self.fixture.fixture.files(),before)
@@ -179,3 +180,30 @@ class DerivedDeliveryTests(unittest.TestCase):
             version=self.fixture.app.collection()["groups"][0]["versions"][0]
             self.assertTrue(version["delivery_protected"])
             self.assertTrue(version["derived_delivery_error"])
+
+
+    def test_missing_metadata_tag_does_not_retry_or_change_content_acceptance(self):
+        self.build()
+        derived.tick(self.config,object(),now=100)
+        self.mocks[5].return_value={"state":"indexed","item_id":"item","derived_tag":"missing"}
+        derived.tick(self.config,object(),now=200)
+        folder,_,auth=derived.pointers(self.config)[0]
+        self.assertEqual(derived.receipt(folder,auth)["derived_tag"],"missing")
+        self.assertEqual(edition.saved(self.book)["delivery"]["derived_tag"],"missing")
+        self.assertEqual(derived.receipt(folder,auth)["phase"],"indexed")
+        self.assertFalse(auth["production_acceptance"])
+        self.assertIsNone(derived.tick(self.config,object(),now=10000))
+        self.mocks[4].assert_called_once()
+
+    def test_legacy_indexed_receipt_is_not_republished(self):
+        self.build()
+        derived.tick(self.config,object(),now=100)
+        derived.tick(self.config,object(),now=200)
+        folder,_,auth=derived.pointers(self.config)[0]
+        prior=derived.receipt(folder,auth)
+        legacy=seal({k:v for k,v in prior.items() if k not in ("derived_tag","receipt_id")},"receipt_id")
+        atomic_bytes(folder/derived.FILE,canonical(legacy))
+        self.assertEqual(derived.receipt(folder,auth),legacy)
+        self.assertEqual(derived.status(folder,auth)["derived_tag"],"unknown")
+        self.assertIsNone(derived.tick(self.config,object(),now=10000))
+        self.mocks[4].assert_called_once()

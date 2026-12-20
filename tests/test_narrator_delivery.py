@@ -238,7 +238,8 @@ class DeliveryTests(unittest.TestCase):
                     return self.send_value({"id": "item", "libraryId": "books", "path": item_path,
                                             "isMissing": False, "isInvalid": False,
                                             "media": {"audioFiles": [file("book.m4b", "audio")],
-                                                      "ebookFile": file("source.epub", "ebook")}})
+                                                      "ebookFile": file("source.epub", "ebook"),
+                                                      "tags": state.get("tags", [])}})
                 names = {"/api/items/item/file/audio": "book.m4b", "/api/items/item/file/ebook": "source.epub"}
                 if self.path in names:
                     raw = state["files"][names[self.path]]
@@ -273,6 +274,7 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(state["uploads"], 1)
             self.assertEqual(state["files"]["book.m4b"], self.raw)
             self.assertEqual(state["files"]["source.epub"], raw)
+            self.assertNotIn("metadata.json", state["files"])
             self.assertEqual(state["fields"]["overwrite"], "false")
             self.assertEqual(state["fields"]["folder"], "folder")
             self.assertEqual(state["path_probe"]["directory"], state["fields"]["title"])
@@ -293,6 +295,31 @@ class DeliveryTests(unittest.TestCase):
                              "conflict")
         self.assertEqual(api_delivery.api_receipt(self.config, self.job, self.record["book_id"])["project_id"],
                          project["project_id"])
+
+    def test_derived_upload_sidecar_and_index_tag_observation(self):
+        project, raw = self.project()
+        library, state = self.api_server()
+        target = api_delivery.destinations(library)[0]["target"]
+        record = {**self.record, "production_acceptance": False}
+        api_delivery.upload(library, target, record, raw, io.BytesIO(self.raw), len(self.raw))
+        self.assertEqual(state["files"]["book.m4b"], self.raw)
+        self.assertEqual(state["files"]["source.epub"], raw)
+        self.assertEqual(json.loads(state["files"]["metadata.json"]), {"tags": [api_delivery.DERIVED_TAG]})
+        self.assertEqual(state["fields"]["title"], api_delivery.directory_name(self.record))
+        self.assertEqual(state["fields"]["overwrite"], "false")
+        state["indexed"] = True
+        state["tags"] = ["Existing tag", api_delivery.DERIVED_TAG]
+        result = api_delivery.find_index(library, target, record, project)
+        self.assertEqual(result["state"], "indexed")
+        self.assertEqual(result["derived_tag"], "confirmed")
+        state["tags"] = ["Existing tag"]
+        result = api_delivery.find_index(library, target, record, project)
+        self.assertEqual(result["state"], "indexed")
+        self.assertEqual(result["derived_tag"], "missing")
+        state["tags"] = None
+        self.assertEqual(api_delivery.find_index(library, target, record, project)["derived_tag"], "unknown")
+        self.assertNotIn("derived_tag", api_delivery.find_index(library, target, self.record, project))
+        self.assertEqual(state["uploads"], 1)
 
     def test_api_ambiguous_response_reconciles_without_second_upload(self):
         project, _ = self.project()

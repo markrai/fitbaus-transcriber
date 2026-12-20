@@ -21,6 +21,7 @@ SCHEMA = "fitbaus.narrator-api-delivery/v1"
 STATES = {"pending", "uncertain", "transferred", "indexed"}
 CHUNK = 65536
 TRANSFER_SECONDS = 3600
+DERIVED_TAG = "FitBaus · Derived edition"
 
 
 def post_json(library, path, value):
@@ -207,11 +208,14 @@ def upload(library, target, record, raw, stream, size, progress=None):
     def action(token):
         if not valid_bearer(token):
             raise SynthesisError("Invalid Audiobookshelf authentication")
+        files = [("book.m4b", "audio/mp4", stream, size, record["m4b_sha256"]),
+                 ("source.epub", "application/epub+zip", io.BytesIO(raw), len(raw), sha(raw)),
+                 ("reader.txt", "text/plain", io.BytesIO(READER), len(READER), sha(READER))]
+        if record.get("production_acceptance") is False:
+            metadata = canonical({"tags": [DERIVED_TAG]})
+            files.append(("metadata.json", "application/json", io.BytesIO(metadata), len(metadata), sha(metadata)))
         body = Multipart({"title": directory_name(record), "library": target["library"],
-                          "folder": target["folder"], "overwrite": "false"},
-                         [("book.m4b", "audio/mp4", stream, size, record["m4b_sha256"]),
-                          ("source.epub", "application/epub+zip", io.BytesIO(raw), len(raw), sha(raw)),
-                          ("reader.txt", "text/plain", io.BytesIO(READER), len(READER), sha(READER))], progress)
+                          "folder": target["folder"], "overwrite": "false"}, files, progress)
         request = Request(library.source.config.base_url + "/api/upload", data=body,
                           headers={"Authorization": "Bearer " + token,
                                    "Content-Type": "multipart/form-data; boundary=" + body.boundary,
@@ -263,7 +267,12 @@ def find_index(library, target, record, project):
     state = verify_grouped_item(library, item_id, item, root, record, project)
     if state != "indexed":
         return {"state": state}
-    return {"state": "indexed", "item_id": item_id, "url": target["server"] + "/item/" + item_id}
+    result = {"state": "indexed", "item_id": item_id, "url": target["server"] + "/item/" + item_id}
+    if record.get("production_acceptance") is False:
+        tags = item.get("media", {}).get("tags")
+        result["derived_tag"] = ("confirmed" if DERIVED_TAG in tags else "missing") if (
+            isinstance(tags, list) and all(isinstance(tag, str) for tag in tags)) else "unknown"
+    return result
 
 
 OBSERVATIONS = {"indexed", "not_indexed", "incomplete", "conflict", "inconclusive"}
