@@ -712,7 +712,8 @@ class Handler(BaseHTTPRequestHandler):
                                             "/api/narrator/check-index", "/api/narrator/storage",
                                             "/api/narrator/review-accept", "/api/narrator/review-regenerate",
                                             "/api/narrator/review-continue", "/api/narrator/experimental-preview",
-                                            "/api/narrator/local-edition-prepare", "/api/narrator/local-edition-build"):
+                                            "/api/narrator/local-edition-prepare", "/api/narrator/local-edition-build",
+                                            "/api/narrator/local-edition-deliver"):
             return self.json({"error": "Unknown Narrator route"}, 404)
         kind = "application/octet-stream" if upload else "application/json"
         if self.headers.get_content_type() != kind:
@@ -774,6 +775,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/narrator/local-edition-prepare":
                 narrator.start_local_edition(json.loads(raw))
                 self.json({"accepted": True}, 202)
+            elif self.path == "/api/narrator/local-edition-deliver":
+                with self.server.workbench.transcriber() as instance:
+                    self.json(narrator.authorize_local_delivery(instance.library,json.loads(raw)),202)
             elif self.path == "/api/narrator/local-edition-build":
                 narrator.start_local_edition(json.loads(raw), approve=True)
                 self.json({"accepted": True}, 202)
