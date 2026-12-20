@@ -65,6 +65,10 @@ class LocalLibrary(Library):
         with self._lock:
             self._remember = None
 
+    def logout_refresh(self):
+        with self._lock:
+            return self._session[1]
+
     def renewable(self):
         with self._lock:
             return self._session[1] is not None

@@ -225,6 +225,26 @@ class Audiobookshelf:
             raise SourceError("invalid_login_response")
         return access, replacement
 
+    def logout_session(self, refresh):
+        if not valid_bearer(refresh):
+            raise SourceError("logout_unconfirmed")
+        request = Request(self.config.base_url + "/logout", data=b"", method="POST",
+                          headers={"x-refresh-token": refresh, "Accept": "application/json",
+                                   "Accept-Encoding": "identity"})
+        try:
+            with self.opener.open(request, timeout=self.timeout) as response:
+                if (response.status != 200 or response.headers.get_content_type() != "application/json"
+                        or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
+                    raise SourceError("logout_unconfirmed")
+                value = json.loads(b"".join(self._chunks(response, 16384, time.monotonic() + 15)))
+                if not isinstance(value, dict) or "redirect_url" not in value:
+                    raise SourceError("logout_unconfirmed")
+        except HTTPError as error:
+            error.close()
+            raise SourceError("logout_unconfirmed") from None
+        except (OSError, URLError, HTTPException, ValueError, TypeError, RecursionError):
+            raise SourceError("logout_unconfirmed") from None
+
     def _session_response(self, request, renewable):
         try:
             with self.opener.open(request, timeout=self.timeout) as response:

@@ -638,7 +638,7 @@ function authControls() {
     const connected = state === "connected";
     const ready = localAuth?.can_change && !authBusy;
     $("local-login").hidden = !["signed_out", "expired", "connecting"].includes(state);
-    $("local-signout").hidden = !connected && !localAuth?.remembered;
+    $("local-signout").hidden = !connected && state !== "expired" && !localAuth?.remembered;
     $("local-signout").textContent = localAuth?.remembered ?
         (connected ? "Sign out and forget" : "Forget saved login") : "Sign out";
     $("local-remember-option").hidden = !localAuth?.remember_available;
@@ -732,8 +732,8 @@ function initLocalAuth() {
         $("local-auth-error").textContent = "";
         authControls();
         try {
-            await api("/api/auth/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
-            showLocalAuth({...localAuth, state: "signed_out", remembered: false, remember_notice: ""});
+            const result = await api("/api/auth/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+            showLocalAuth({...localAuth, state: "signed_out", remembered: false, remember_notice: result.notice || ""});
         } catch (error) {
             $("local-auth-error").textContent = error.message;
         } finally {

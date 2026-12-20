@@ -13,7 +13,7 @@ from contextlib import contextmanager
 
 from .abs_auth import authenticate, getpass, LocalLibrary, LocalAuthError, validated_credentials
 from .remembered_auth import RememberedLogin, CredentialStorageError
-from transcriber.audiobookshelf import SourceConfig, valid_bearer
+from transcriber.audiobookshelf import Audiobookshelf, SourceConfig, valid_bearer
 from .gpu_batch import BatchGpuEngine as GpuEngine, GpuBatchError
 from transcriber.gpu_ownership import GpuOwnershipError
 from .coordinator import TranscriberServer, process_book, ROOT, atomic_json, SourceError, WorkbenchError, require_ffmpeg, preview_alignment, preview_visual_timing, prepare_enrichment
@@ -489,14 +489,42 @@ class LocalWorkbench:
         with self.lock:
             if self._busy():
                 raise LocalAuthError("Wait for the current Transcriber operation to finish.", 409)
-            if self.connected is not None:
-                self.connected.library.stop_remembering()
+            library = self.connected.library if self.connected is not None else None
+            refresh = library.logout_refresh() if library is not None else None
+            unreadable = False
+            if library is None and self.remembered_login.available:
+                try:
+                    saved = self.remembered_login.load()
+                    if isinstance(saved, dict) and saved.get("method") == "session":
+                        refresh = saved.get("refresh")
+                        if refresh is not None and not valid_bearer(refresh):
+                            refresh, unreadable = None, True
+                except CredentialStorageError:
+                    unreadable = True
             try:
                 self.remembered_login.forget()
             except CredentialStorageError:
                 raise LocalAuthError("Cannot remove the saved login. Check local credential storage.", 500) from None
+            if library is not None:
+                library.stop_remembering()
             self.connected = None
+            self.connecting = True
             self.remember_notice = ""
+        notice = ("Signed out locally and forgot the saved login. Server session could not be identified."
+                  if unreadable else "Signed out locally. No renewable session to revoke; any supplied API key or access token remains valid until revoked or expired.")
+        try:
+            if refresh is not None:
+                source = library.source if library is not None else Audiobookshelf(SourceConfig("local", self.args.abs_url))
+                try:
+                    source.logout_session(refresh)
+                    notice = "Signed out locally. Audiobookshelf acknowledged logout of this session. Previously issued access tokens may remain valid until expiry."
+                except (SourceError, ValueError, OSError):
+                    notice = "Signed out locally and forgot the saved login. Audiobookshelf logout could not be confirmed; revoke the session on the server if needed."
+        finally:
+            with self.lock:
+                self.remember_notice = notice
+                self.connecting = False
+        return notice
 
 
 def load_static_assets():
@@ -822,7 +850,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 if value:
                     raise ValueError()
-                self.server.workbench.logout()
+                notice = self.server.workbench.logout()
+                return self.json({"ok": True, "notice": notice})
             self.json({"ok": True})
         except LocalAuthError as error:
             self.json({"error": str(error)}, error.status)
