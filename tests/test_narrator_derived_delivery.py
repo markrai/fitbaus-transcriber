@@ -87,6 +87,23 @@ class DerivedDeliveryTests(unittest.TestCase):
         self.mocks[4].assert_called_once()
         self.mocks[5].assert_called_once()
 
+    def test_failed_transfer_is_recorded_uncertain_not_blocked(self):
+        self.build()
+        folder,_,auth=derived.pointers(self.config)[0]
+        self.mocks[4].side_effect=SynthesisError("Audiobookshelf upload interrupted; verify before retrying")
+        derived.tick(self.config,object(),now=100)
+        row=derived.receipt(folder,auth)
+        self.assertEqual((row["phase"],row["state"]),("uncertain","uncertain"))
+        self.mocks[4].assert_called_once()
+        self.mocks[5].return_value={"state":"not_indexed"}
+        with patch.object(derived.recovery,"classify",return_value="retry"), \
+                patch.object(derived.api,"resolve_destination",return_value=self.target), \
+                patch.object(derived.recovery,"supported",return_value=True):
+            derived.tick(self.config,object(),now=row["next_at"])
+        row=derived.receipt(folder,auth)
+        self.assertEqual((row["phase"],row["state"]),("uncertain","uncertain"))
+        self.assertEqual(self.mocks[4].call_count,2)
+
     def test_wrong_account_and_corrupted_audio_hold(self):
         ready=self.build()
         self.mocks[2].return_value=([],True)

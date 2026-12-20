@@ -312,6 +312,7 @@ def tick(config,library,*,now=None):
         count=prior["checks"]+1 if prior else 1
         row=write(folder,auth,target,phase,"attempting",count,now)
         state="blocked"
+        uploading=False
         try:
             project,raw,directory,record=inputs(config,folder,pointer,auth,pending=phase=="pending")
             if phase=="pending":
@@ -325,7 +326,9 @@ def tick(config,library,*,now=None):
                         count=1
                         write(folder,auth,target,phase,"attempting",count,now)
                         recovery.reserve(folder,auth["authorization_id"],target,now)
+                        uploading=True
                         api.upload(library,target,record,raw,stream,size)
+                        uploading=False
                     phase="transferred"
                     state="transferred"
                 else:
@@ -354,7 +357,9 @@ def tick(config,library,*,now=None):
                                 state="upgrade_required"
                             else:
                                 recovery.mark_retry(folder,auth["authorization_id"],target,now)
+                                uploading=True
                                 api.upload(library,target,record,raw,stream,size)
+                                uploading=False
                                 phase,state,count="transferred","transferred",1
                 if state=="indexed":
                     phase="indexed"
@@ -366,7 +371,8 @@ def tick(config,library,*,now=None):
         except SourceError as error:
             state="sign_in" if error.code in ("unauthorized","login_rejected") else "unavailable"
         except (OSError,ValueError,TypeError,KeyError,RecursionError):
-            state="blocked"
+            # A failed or unconfirmed transfer is uncertain, not a blocked approval or input.
+            state="uncertain" if uploading else "blocked"
         write(folder,auth,target,phase,state,count,int(time.time()) if clock is None else clock)
         return auth
     return None
