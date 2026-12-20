@@ -106,7 +106,7 @@ def receipt(folder, auth):
 
 
 def write(folder,auth,target,phase,state,count,now,item=None):
-    if count>=worker.MAX_CHECKS and state not in worker.TERMINAL:
+    if count>=worker.MAX_CHECKS and state not in worker.TERMINAL | {"occupied","upgrade_required","upload_denied"}:
         state="exhausted"
     row=seal({"schema":RECEIPT,"authorization_id":auth["authorization_id"],"target":target,
               "phase":phase,"state":state,"checks":count,"next_at":now+min(worker.MAX_DELAY,worker.INTERVAL*2**min(count-1,5)),

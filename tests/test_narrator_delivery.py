@@ -169,7 +169,8 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(list(self.target.iterdir()), [])
 
     def api_server(self):
-        state = {"files": {}, "uploads": 0, "permission": True, "drop": False, "indexed": False}
+        state = {"files": {}, "uploads": 0, "permission": True, "drop": False, "indexed": False,
+                 "version": "2.36.0"}
         directory = api_delivery.directory_name(self.record)
         item_path = "/private-books/" + directory
 
@@ -220,6 +221,8 @@ class DeliveryTests(unittest.TestCase):
             def do_GET(self):
                 if not self.authorized():
                     return self.send_value({}, 401)
+                if self.path == "/status":
+                    return self.send_value({"app":"audiobookshelf","serverVersion":state["version"],"isInit":True})
                 if self.path == "/api/libraries":
                     return self.send_value({"libraries": [
                         {"id": "books", "name": "Private books", "mediaType": "book",
@@ -307,6 +310,33 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(SynthesisError):
             api_delivery.deliver_api(*args[:-1], {**target, "account": "different-user"})
         self.assertEqual(state["uploads"], 1)
+
+    def test_uncertain_recovery_requires_absence_and_new_server(self):
+        from transcriber.workbench import audiobook_upload_recovery as recovery
+        project, _ = self.project()
+        library, state = self.api_server()
+        target = api_delivery.destinations(library)[0]["target"]
+        args = (self.config, library, self.job, self.record["book_id"], project["project_id"], target)
+        state["drop"] = True
+        with patch.object(api_delivery.time,"time",return_value=100):
+            with self.assertRaises(SynthesisError):
+                api_delivery.deliver_api(*args)
+        recover = lambda now: api_delivery.recover_uncertain(
+            self.config,library,self.job,self.record["book_id"],can_upload=True,now=now,index_state="not_indexed")
+        self.assertEqual(recover(300),"occupied")
+        self.assertEqual(state["uploads"],1)
+        state["files"].clear()
+        self.assertEqual(recover(400),"upgrade_required")
+        state["version"]="2.39.0"
+        self.assertEqual(recover(500),"settling")
+        self.assertEqual(recover(550),"settling")
+        state["drop"]=False
+        self.assertEqual(recover(560),"transferred")
+        self.assertEqual(state["uploads"],2)
+        journal=recovery.read(self.directory,self.record["book_id"],target)
+        self.assertEqual(journal["attempts"],[100,560])
+        self.assertEqual(recover(800),"not_indexed")
+        self.assertEqual(state["uploads"],2)
 
     def release_fixture(self):
         job = seal({"schema": JOB_SCHEMA, "plan_sha256": self.record["plan_sha256"],

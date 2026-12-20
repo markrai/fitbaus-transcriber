@@ -359,8 +359,6 @@ def recover_uncertain(config, library, job, book_id, *, can_upload, now, index_s
         return index_state
     folder = receipt_path(config, job).parent
     target = receipt["target"]
-    if recovery.read(folder, book_id, target) is None:
-        return "legacy_hold" if index_state == "not_indexed" else index_state
     record, _ = record_for(config, job)
     if record["book_id"] != book_id:
         raise SynthesisError("Audiobook changed")

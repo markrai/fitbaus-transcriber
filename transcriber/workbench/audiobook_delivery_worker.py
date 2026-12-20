@@ -43,7 +43,7 @@ def read_monitor(config, job, book_id):
 
 
 def write_monitor(config, job, book_id, key, phase, count, now, state):
-    if count >= MAX_CHECKS and state not in TERMINAL:
+    if count >= MAX_CHECKS and state not in TERMINAL | {"occupied", "upgrade_required", "upload_denied"}:
         state = "exhausted"
     delay = min(MAX_DELAY, INTERVAL * 2 ** min(count-1, 5))
     row = seal({"schema":SCHEMA,"job_id":job,"book_id":book_id,"target_key":key,
@@ -147,10 +147,8 @@ def tick(config, library, *, now=None):
                 result = api.check_api_index(config,library,job,book_id)
             state = result["state"]
             if phase == "uncertain" and state in ("not_indexed", "incomplete", "inconclusive"):
-                from . import audiobook_upload_recovery
-                if audiobook_upload_recovery.path_for(api.receipt_path(config, job).parent).exists():
-                    state = api.recover_uncertain(config, library, job, book_id, can_upload=upload,
-                                                  now=now, index_state=state)
+                state = api.recover_uncertain(config, library, job, book_id, can_upload=upload,
+                                              now=now, index_state=state)
             if state not in RESULTS:
                 state = "inconclusive"
         except SourceError as error:

@@ -1,6 +1,5 @@
 """Bounded, durable retry reservations for no-overwrite ABS uploads."""
 import re
-import time
 
 from transcriber.narrator_synthesis import SynthesisError, atomic_bytes, canonical, is_digest, read_object, seal, sha
 
@@ -78,18 +77,18 @@ def classify(folder,identity,target,record,library,index_state,now,*,can_upload)
         journal=write(folder,identity,target,journal["attempts"],None)
     else:
         first=None
+    if not can_upload:
+        return "upload_denied"
     existing=api.post_json(library,"/api/filesystem/pathexists",
                           {"directory":api.directory_name(record),"folderPath":target["root"]})
     if not isinstance(existing,dict) or type(existing.get("exists")) is not bool:
         return "inconclusive"
     if existing["exists"]:
-        return "occupied" if index_state=="not_indexed" or index_state=="incomplete" else index_state
+        return "occupied"
     if index_state!="not_indexed":
         return "conflict"
     if journal is None:
         return "legacy_hold"
-    if not can_upload:
-        return "upload_denied"
     if len(journal["attempts"])>=MAX_UPLOADS:
         return "retry_exhausted"
     if not supported(library):
