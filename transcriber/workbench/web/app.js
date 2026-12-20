@@ -4,6 +4,7 @@ const endpoint = path => hosted ? "/workbench" + path : path;
 let books = [];
 let localAuth = null;
 let authBusy = false;
+let authDialogMode = "account";
 let authEpoch = 0;
 let catalogLoading = false;
 let catalogRefreshQueued = false;
@@ -149,10 +150,11 @@ function updateActions() {
     $("start").disabled = hosted || !transcriptionReady() || authBusy || running || companionBusy || !selected.size || selected.size > 32;
     $("include-ebook").disabled = running;
     if (!hosted) {
-        for (const button of $("books").querySelectorAll(".select-transcription"))
-            button.disabled = running || authBusy || companionBusy || !transcriptionReady();
-        for (const box of $("books").querySelectorAll('input[type="checkbox"]'))
+        for (const row of $("books").querySelectorAll(".book")) {
+            const box = row.querySelector('input[type="checkbox"]');
             box.disabled = !transcriptionReady() || running || authBusy;
+            row.classList.toggle("book-selected", box.checked);
+        }
     }
 }
 
@@ -217,21 +219,7 @@ function renderBooks() {
             const card = element("article", undefined, "workbench-remote-book");
             card.dataset.bookId = book.id;
             card.dataset.searchText = (book.title + " " + book.author).toLowerCase();
-            const actions = element("div", undefined, "workbench-remote-actions");
-            const transcribe = element("button", "Transcribe", "secondary select-transcription");
-            transcribe.type = "button";
-            transcribe.title = "Select this audiobook for transcription and review the batch settings.";
-            transcribe.addEventListener("click", () => {
-                if (running || authBusy || !transcriptionReady() || companionBusy) return;
-                if (!selected.has(book.id)) {
-                    box.checked = true;
-                    box.dispatchEvent(new Event("change"));
-                }
-                $("execution-actions").scrollIntoView({block: "center"});
-                $("start").focus();
-            });
-            actions.append(transcribe);
-            card.append(row, actions);
+            card.append(row);
             fragment.append(card);
         }
     }
@@ -637,10 +625,27 @@ function authControls() {
     const state = localAuth?.state;
     const connected = state === "connected";
     const ready = localAuth?.can_change && !authBusy;
-    $("local-login").hidden = !["signed_out", "expired", "connecting"].includes(state);
-    $("local-signout").hidden = !connected && state !== "expired" && !localAuth?.remembered;
+    const canSignIn = ["signed_out", "expired", "connecting"].includes(state);
+    const canSignOut = connected || state === "expired" || Boolean(localAuth?.remembered);
+    const signingOut = authDialogMode === "signout";
+    $("local-login").hidden = signingOut || !canSignIn || authDialogMode === "result";
+    $("local-signout").hidden = !signingOut || !canSignOut;
+    $("local-signout-note").hidden = !signingOut || !canSignOut;
     $("local-signout").textContent = localAuth?.remembered ?
-        (connected ? "Sign out and forget" : "Forget saved login") : "Sign out";
+        (state === "signed_out" ? "Forget saved login" : "Sign out and forget") : "Sign out";
+    $("local-auth-open").textContent = connected ? "Account" : state === "unconfigured" ? "Connection settings" : "Sign in";
+    $("local-auth-open").disabled = !state || authBusy || state === "connecting";
+    $("local-signout-open").hidden = !canSignOut;
+    $("local-signout-open").disabled = !ready;
+    $("local-signout-open").textContent = state === "signed_out" && localAuth?.remembered ? "Forget login" : "Sign out";
+    $("local-auth-close").disabled = authBusy;
+    const summary = ({
+        connected: localAuth?.remembered ? "Connected · remembered" : "Connected",
+        signed_out: "Signed out", expired: "Session expired", connecting: "Connecting…",
+        unconfigured: "Not configured"
+    })[state] || "Checking connection…";
+    $("local-auth-summary").textContent = summary + (localAuth?.remember_notice || (connected && !transcriptionReady()) ? " · See account" : "");
+    $("local-auth-summary").title = localAuth?.remember_notice || (connected && !transcriptionReady() ? localAuth.transcription_error || "Transcription unavailable" : "");
     $("local-remember-option").hidden = !localAuth?.remember_available;
     $("local-remember").disabled = !ready || !localAuth?.remember_available;
     $("local-remember-note").textContent = localAuth?.operator_token ?
@@ -695,6 +700,29 @@ function clearSecrets() {
 }
 
 function initLocalAuth() {
+    const dialog = $("local-auth");
+    function openAuth(mode) {
+        authDialogMode = mode;
+        $("local-auth-title").textContent = mode === "signout" ?
+            ($("local-signout-open").textContent === "Forget login" ? "Forget saved login?" : "Sign out of Audiobookshelf?") :
+            localAuth?.state === "connected" ? "Audiobookshelf account" : "Connect Audiobookshelf";
+        $("local-auth-error").textContent = "";
+        authControls();
+        if (!dialog.open) dialog.showModal();
+    }
+    $("local-auth-open").addEventListener("click", () => openAuth("account"));
+    $("local-signout-open").addEventListener("click", () => openAuth("signout"));
+    $("local-auth-close").addEventListener("click", () => {
+        if (!authBusy) dialog.close();
+    });
+    dialog.addEventListener("cancel", event => {
+        if (authBusy) event.preventDefault();
+    });
+    dialog.addEventListener("close", () => {
+        authDialogMode = "account";
+        clearSecrets();
+        authControls();
+    });
     $("local-method").addEventListener("change", () => {
         clearSecrets();
         authControls();
@@ -702,7 +730,7 @@ function initLocalAuth() {
     $("local-http-confirm").addEventListener("change", authControls);
     $("local-login").addEventListener("submit", async event => {
         event.preventDefault();
-        if ($("local-connect").disabled || authBusy) return;
+        if ($("local-login").hidden || $("local-connect").disabled || authBusy) return;
         const method = $("local-method").value;
         const value = {method, allow_insecure: $("local-http-confirm").checked,
             remember: Boolean(localAuth?.remember_available && $("local-remember").checked)};
@@ -719,6 +747,7 @@ function initLocalAuth() {
         clearSecrets();
         try {
             await api("/api/auth/login", {method: "POST", headers: {"Content-Type": "application/json"}, body});
+            dialog.close();
         } catch (error) {
             $("local-auth-error").textContent = error.message;
         } finally {
@@ -727,12 +756,14 @@ function initLocalAuth() {
         }
     });
     $("local-signout").addEventListener("click", async () => {
-        if ($("local-signout").disabled || authBusy) return;
+        if ($("local-signout").hidden || $("local-signout").disabled || authBusy) return;
         authBusy = true;
         $("local-auth-error").textContent = "";
         authControls();
         try {
             const result = await api("/api/auth/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+            authDialogMode = "result";
+            $("local-auth-title").textContent = "Signed out";
             showLocalAuth({...localAuth, state: "signed_out", remembered: false, remember_notice: result.notice || ""});
         } catch (error) {
             $("local-auth-error").textContent = error.message;

@@ -587,3 +587,80 @@ test("saved derived delivery requires the bound API destination", () => {
     assert.equal(vm.runInContext('canDeliverBook({saved_derived:true,can_deliver:true,approved_picker:"b"})',context),false);
     assert.equal(vm.runInContext('canDeliverBook({saved_derived:true,can_deliver:false})',context),false);
 });
+
+
+function localAuthHarness() {
+    const nodes = new Map();
+    const requests = [];
+    const node = id => {
+        if (!nodes.has(id)) {
+            const listeners = new Map();
+            nodes.set(id, {
+                hidden: false, disabled: false, checked: false, open: false,
+                value: id === "local-method" ? "password" : "",
+                textContent: "",
+                addEventListener(name, callback) { listeners.set(name, callback); },
+                async emit(name) { return listeners.get(name)?.({preventDefault() {}}); },
+                showModal() { this.open = true; },
+                close() { this.open = false; return this.emit("close"); },
+                querySelectorAll() { return []; },
+                replaceChildren() {}
+            });
+        }
+        return nodes.get(id);
+    };
+    const document = {getElementById: node, documentElement: {dataset: {}},
+        addEventListener() {}, dispatchEvent() {}};
+    const context = vm.createContext({
+        document, location: {pathname: "/"}, Event: class {},
+        fetch: async (url, options) => {
+            requests.push({url, options});
+            return {ok: true, json: async () => ({ok: true, notice: "Logout could not be confirmed remotely."})};
+        }
+    });
+    const source = readFileSync(new URL("../transcriber/workbench/web/app.js", import.meta.url), "utf8");
+    const start = source.indexOf('\nif (hosted) {\n    document.title');
+    assert.ok(start > 0);
+    vm.runInContext(source.slice(0, start), context);
+    vm.runInContext('initLocalAuth(); localAuth = {state: "signed_out", can_change: true, remember_available: true, insecure_http: true}; authControls()', context);
+    return {node, context, requests};
+}
+
+test("local account dialog retains explicit HTTP consent, clears credentials and confirms logout", async () => {
+    const {node, context, requests} = localAuthHarness();
+    assert.equal(node("local-auth").open, false);
+    await node("local-auth-open").emit("click");
+    assert.equal(node("local-auth").open, true);
+    assert.equal(node("local-login").hidden, false);
+    assert.equal(node("local-connect").disabled, true);
+    node("local-http-confirm").checked = true;
+    await node("local-http-confirm").emit("change");
+    assert.equal(node("local-connect").disabled, false);
+    node("local-password").value = "fixture";
+    await node("local-auth-close").emit("click");
+    assert.equal(node("local-password").value, "");
+    assert.equal(node("local-http-confirm").checked, false);
+    assert.equal(requests.length, 0);
+    vm.runInContext('localAuth = {state: "connected", can_change: true, remembered: true, transcription_ready: true}; authControls()', context);
+    await node("local-signout-open").emit("click");
+    assert.equal(node("local-login").hidden, true);
+    assert.equal(node("local-signout").hidden, false);
+    assert.equal(requests.length, 0);
+    await node("local-signout").emit("click");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, "/api/auth/logout");
+    assert.equal(node("local-auth-title").textContent, "Signed out");
+    assert.equal(node("local-login").hidden, true);
+    assert.equal(node("local-remember-status").textContent, "Logout could not be confirmed remotely.");
+});
+
+test("local transcription batch selection retains the bounded existing admission controls", () => {
+    const {node, context} = localAuthHarness();
+    vm.runInContext('localAuth = {state: "connected", transcription_ready: true}; selected = new Set(["a", "b"]); updateActions()', context);
+    assert.equal(node("count").textContent, "2 selected");
+    assert.equal(node("start").disabled, false);
+    vm.runInContext('selected = new Set(Array.from({length: 33}, (_, i) => String(i))); updateActions()', context);
+    assert.equal(node("start").disabled, true);
+    vm.runInContext('selected = new Set(["a"]); running = true; updateActions()', context);
+    assert.equal(node("start").disabled, true);
+});
