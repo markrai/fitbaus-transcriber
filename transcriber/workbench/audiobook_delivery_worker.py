@@ -13,9 +13,10 @@ SCHEMA = "fitbaus.narrator-delivery-monitor/v1"
 INTERVAL = 15
 MAX_CHECKS = 20
 MAX_DELAY = 300
-TERMINAL = frozenset({"indexed", "conflict", "exhausted"})
+TERMINAL = frozenset({"indexed", "conflict", "exhausted", "retry_exhausted", "legacy_hold"})
 RESULTS = TERMINAL | {"attempting", "pending", "uncertain", "transferred", "not_indexed",
-                      "incomplete", "inconclusive", "unavailable", "sign_in", "blocked"}
+                      "incomplete", "inconclusive", "unavailable", "sign_in", "blocked",
+                      "occupied", "settling", "upgrade_required", "upload_denied"}
 
 
 def monitor_path(config, job):
@@ -145,6 +146,11 @@ def tick(config, library, *, now=None):
             else:
                 result = api.check_api_index(config,library,job,book_id)
             state = result["state"]
+            if phase == "uncertain" and state in ("not_indexed", "incomplete", "inconclusive"):
+                from . import audiobook_upload_recovery
+                if audiobook_upload_recovery.path_for(api.receipt_path(config, job).parent).exists():
+                    state = api.recover_uncertain(config, library, job, book_id, can_upload=upload,
+                                                  now=now, index_state=state)
             if state not in RESULTS:
                 state = "inconclusive"
         except SourceError as error:

@@ -7,6 +7,7 @@ from transcriber.audiobookshelf import SourceError, identifier
 from transcriber.narrator_synthesis import SynthesisError, atomic_bytes, canonical, is_digest, read_object, seal, sha
 from . import audiobook_api_delivery as api, audiobook_lifecycle as lifecycle
 from . import audiobook_delivery_worker as worker, narrator_local_edition as edition
+from . import audiobook_upload_recovery as recovery
 from .audiobook_library import list_books
 from .audiobook_projects import read_project
 
@@ -197,6 +198,7 @@ def tick(config,library,*,now=None):
                         phase="uncertain"
                         count=1
                         write(folder,auth,target,phase,"attempting",count,now)
+                        recovery.reserve(folder,auth["authorization_id"],target,now)
                         api.upload(library,target,record,raw,stream,size)
                     phase="transferred"
                     state="transferred"
@@ -208,6 +210,26 @@ def tick(config,library,*,now=None):
             else:
                 result=api.find_index(library,target,record,project)
                 state=result["state"]
+                if phase=="uncertain" and state!="indexed":
+                    state=recovery.classify(folder,auth["authorization_id"],target,record,library,state,now,
+                                            can_upload=upload)
+                    if state=="retry":
+                        project,raw,directory,record=inputs(config,folder,pointer,auth,pending=True)
+                        if api.resolve_destination(library,auth["destination_key"])!=target:
+                            raise SynthesisError("Approved derived destination changed")
+                        stream,size=edition.open_audio(directory,auth["parent_job_id"],auth["plan_sha256"],
+                                                       auth["completion_id"],audio=pointer["audio"])
+                        with stream:
+                            existing=api.post_json(library,"/api/filesystem/pathexists",
+                                {"directory":api.directory_name(record),"folderPath":target["root"]})
+                            if existing.get("exists") is not False:
+                                state="occupied"
+                            elif not recovery.supported(library):
+                                state="upgrade_required"
+                            else:
+                                recovery.mark_retry(folder,auth["authorization_id"],target,now)
+                                api.upload(library,target,record,raw,stream,size)
+                                phase,state,count="transferred","transferred",1
                 if state=="indexed":
                     phase="indexed"
                     row=write(folder,auth,target,phase,state,count,now,identifier(result["item_id"]))

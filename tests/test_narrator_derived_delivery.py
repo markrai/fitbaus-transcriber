@@ -116,3 +116,44 @@ class DerivedDeliveryTests(unittest.TestCase):
         self.assertEqual(derived.receipt(folder,auth)["state"],"blocked")
         self.mocks[3].assert_not_called()
         self.mocks[4].assert_not_called()
+
+
+    def test_new_server_retries_discarded_upload_once(self):
+        from types import SimpleNamespace
+        from transcriber.workbench import audiobook_upload_recovery as recovery
+        self.build()
+        library=SimpleNamespace(get_json=lambda path: {"serverVersion":"2.39.0"})
+        self.mocks[4].side_effect=KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            derived.tick(self.config,library,now=100)
+        folder,_,auth=derived.pointers(self.config)[0]
+        self.mocks[4].side_effect=None
+        self.mocks[5].return_value={"state":"not_indexed"}
+        derived.tick(self.config,library,now=250)
+        self.assertEqual(derived.receipt(folder,auth)["state"],"settling")
+        self.mocks[2].return_value=([{"key":self.intent["destination_key"],"target":self.target}],True)
+        with patch.object(derived.api,"resolve_destination",return_value=self.target):
+            derived.tick(self.config,library,now=350)
+        self.assertEqual(derived.receipt(folder,auth)["phase"],"transferred")
+        self.assertEqual(recovery.read(folder,auth["authorization_id"],self.target)["attempts"],[100,350])
+        self.assertEqual(self.mocks[4].call_count,2)
+        self.mocks[5].return_value={"state":"indexed","item_id":"item"}
+        derived.tick(self.config,library,now=400)
+        self.assertEqual(derived.receipt(folder,auth)["phase"],"indexed")
+        self.assertIsNone(derived.tick(self.config,library,now=10000))
+        self.assertEqual(self.mocks[4].call_count,2)
+
+    def test_old_server_and_occupied_folder_hold(self):
+        from types import SimpleNamespace
+        self.build()
+        self.mocks[4].side_effect=KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            derived.tick(self.config,object(),now=100)
+        folder,_,auth=derived.pointers(self.config)[0]
+        self.mocks[5].return_value={"state":"not_indexed"}
+        derived.tick(self.config,SimpleNamespace(get_json=lambda path:{"serverVersion":"2.36.0"}),now=250)
+        self.assertEqual(derived.receipt(folder,auth)["state"],"upgrade_required")
+        self.mocks[3].return_value={"exists":True}
+        derived.tick(self.config,object(),now=500)
+        self.assertEqual(derived.receipt(folder,auth)["state"],"occupied")
+        self.mocks[4].assert_called_once()
