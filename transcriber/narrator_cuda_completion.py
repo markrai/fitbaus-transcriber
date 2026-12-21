@@ -23,6 +23,7 @@ REQUEST = "fitbaus.cuda-recovery-request/v1"
 RESULT = "fitbaus.cuda-recovery-result/v1"
 COMPLETION = "fitbaus.cuda-completion/v1"
 LIMIT = research.MAX_STAGE_JSON
+HARD_REASONS = frozenset(("token-limit", "over-cap", "duration-short", "duration-long", "silence"))
 
 
 def seal(row, key):
@@ -147,6 +148,10 @@ def get_candidate(base, segment_dir, job, segment, layout, entry):
     return item
 
 
+def approvable(entry):
+    return not HARD_REASONS.intersection(entry["reasons"])
+
+
 def request_for(job, row, number, action, *, piece=None, audio=None, verification=None):
     body = {"schema": REQUEST, "job_id": job["job_id"], "segment_index": row["segment_index"],
             "original_marker_sha256": sha(canonical(row)), "operation": number, "action": action,
@@ -170,7 +175,7 @@ def run_operation(base, segment_dir, directory, job, plan, segment, row, previou
         piece = request["piece"]
         matches = [entry for entry in pool if entry["piece"] == piece
                    and entry["audio_sha256"] == request["audio_sha256"]
-                   and entry["verification_sha256"] == request["verification_sha256"]]
+                   and entry["verification_sha256"] == request["verification_sha256"] and approvable(entry)]
         if piece in selected or len(matches) != 1:
             raise SynthesisError("Approval does not identify an unresolved verified candidate")
         item = get_candidate(base, segment_dir, job, segment, layout, matches[0])
@@ -237,6 +242,8 @@ def resolve(base, overlay, job, plan, segment, row, previous, *, action=None, pi
         for directory in entries:
             if directory.name != f"{number:06d}" or directory.is_symlink() or not directory.is_dir():
                 raise SynthesisError("Noncontiguous recovery operation history")
+            if directory == entries[-1] and not any(directory.iterdir()):
+                break
             request = read_object(directory / "request.json", LIMIT)
             expected = request_for(job, row, number, request["action"], piece=request.get("piece"),
                                    audio=request.get("audio_sha256"), verification=request.get("verification_sha256"))
@@ -255,6 +262,8 @@ def resolve(base, overlay, job, plan, segment, row, previous, *, action=None, pi
             authorities.update((entry["piece"], entry["authority"]) for entry in result["additions"])
             number += 1
     if action is not None:
+        if (overlay / "completion.json").exists() or (overlay / "completion.json").is_symlink():
+            raise SynthesisError("Sealed CUDA completion cannot be edited")
         if len(selected) == len(row["layout"]["pieces"]):
             raise SynthesisError("This segment is already resolved")
         request = request_for(job, row, number, action, piece=piece, audio=audio, verification=verification)
@@ -266,7 +275,7 @@ def resolve(base, overlay, job, plan, segment, row, previous, *, action=None, pi
                 raise SynthesisError("CUDA regeneration round limit reached")
             if action == "approve" and (piece in selected or not any(
                     entry["piece"] == piece and entry["audio_sha256"] == audio
-                    and entry["verification_sha256"] == verification for entry in pool)):
+                    and entry["verification_sha256"] == verification and approvable(entry) for entry in pool)):
                 raise SynthesisError("Approval does not match an unresolved candidate")
             rounds += action == "regenerate"
         directory = segment_dir / f"{number:06d}"
@@ -285,12 +294,20 @@ def resolve(base, overlay, job, plan, segment, row, previous, *, action=None, pi
     else:
         complete = None
     return {"segment_index": segment["index"], "unresolved": unresolved, "rounds": rounds,
-            "pending": pending, "candidates": [entry for entry in pool if entry["piece"] in unresolved],
+            "pending": pending, "candidates": [{**entry, "manual_approval_allowed": approvable(entry)}
+                                                for entry in pool if entry["piece"] in unresolved],
             "complete": complete}
 
 
 def complete_book(base, overlay, job, plan, quota, *, seal_book=False):
     entries, unresolved = [], []
+    if overlay.exists():
+        for path in overlay.iterdir():
+            if path.name == "completion.json":
+                ensure_regular_destination(path)
+            elif (not path.is_dir() or not path.name.isdecimal() or len(path.name) != 6
+                  or int(path.name) >= plan["segment_count"]):
+                raise SynthesisError("Unexpected CUDA completion evidence")
     for segment, row, previous, original in original_rows(base, job, plan):
         index = segment["index"]
         if row["outcome"] == "accepted":
