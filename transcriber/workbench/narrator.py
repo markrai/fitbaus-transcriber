@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from transcriber.narrator_source import MAX_SOURCE_BYTES, SourcePreparationError, prepare_epub
-from transcriber.narrator_epub_sections import logical_epub, section_labels
+from transcriber.narrator_epub_sections import MODE_V3, logical_epub, section_labels
 from transcriber.narrator_synthesis import (
     JOB_SCHEMA, MAX_JOB_AUDIO_BYTES, MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
     POLICY as PLANNER_V1, PLANNER_V2, PLANNER_NOTES, checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal, sha,
@@ -958,7 +958,7 @@ class NarratorWorkbench:
                 except NarratorUIError:
                     note_route = False
                 if not note_route:
-                    source = logical_epub(raw, source)
+                    source = logical_epub(raw, source, mode=MODE_V3)
                 checked_source(source)
                 if len(canonical(source)) > MAX_JSON_BYTES:
                     raise SynthesisError("Source manifest exceeds preview limit")
@@ -1779,6 +1779,8 @@ class NarratorWorkbench:
                 source = prepare_epub(raw)
                 if source["manifest_sha256"] != record["manifest_sha256"]:
                     logical = logical_epub(raw, source)
+                    if logical["manifest_sha256"] != record["manifest_sha256"]:
+                        logical = logical_epub(raw, source, mode=MODE_V3)
                     source = logical if logical["manifest_sha256"] == record["manifest_sha256"] else prepare_epub(raw, note_references=True)
                 checked_source(source)
                 if (source["manifest_sha256"] != record["manifest_sha256"]

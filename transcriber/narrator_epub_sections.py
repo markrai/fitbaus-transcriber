@@ -1,10 +1,13 @@
 import io
 import re
+import unicodedata
+from xml.parsers import expat
+from xml.etree import ElementTree as ET
 from collections import Counter
 from urllib.parse import unquote
 import zipfile
 
-from .enrichment.epub_inventory import archive_members, read_xml, resolve_href
+from .enrichment.epub_inventory import EpubError, MAX_XML_BYTES, archive_members, read_xml, resolve_href
 from .narrator_source import (
     BLOCK_TAGS, MAX_SECTIONS, XHTML, manifest, prepare_epub, section, visible_xhtml,
 )
@@ -16,6 +19,10 @@ EPUB_TYPE = "{http://www.idpf.org/2007/ops}type"
 XML_ID = "{http://www.w3.org/XML/1998/namespace}id"
 XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 MODE = "logical-sections-v2"
+MODE_V3 = "logical-sections-v3"
+NCX_PUBLIC = "-//NISO//DTD ncx 2005-1//EN"
+NCX_SYSTEM = frozenset(("http://www.daisy.org/z3986/2005/ncx-2005-1.dtd",
+                        "https://www.daisy.org/z3986/2005/ncx-2005-1.dtd"))
 BACK = frozenset(("notes", "endnotes", "footnotes", "bibliography", "references", "index",
                   "works cited", "sources and notes", "notes and references"))
 BACK_TYPES = frozenset(("endnotes", "footnotes", "rearnotes", "bibliography", "index",
@@ -30,6 +37,46 @@ def normalized(value):
 
 def back_title(title):
     return normalized(title).casefold().rstrip(":") in BACK
+
+
+def heading_metadata(value):
+    return normalized("".join(char for char in value if unicodedata.category(char) != "Cf"))
+
+
+def back_title_v3(title):
+    return heading_metadata(title).casefold().rstrip(":") in BACK | {
+        "acknowledgements", "acknowledgments",
+    }
+
+
+def read_ncx(archive, members, name):
+    info = members.get(name)
+    if info is None or info.file_size > MAX_XML_BYTES:
+        raise EpubError("Missing or oversized NCX")
+    try:
+        text = archive.read(info).decode("utf-8-sig")
+        if "\x00" in text:
+            raise EpubError("Invalid NCX encoding")
+        parser = expat.ParserCreate()
+
+        def reject(*args):
+            raise EpubError("NCX entities and arbitrary DTDs are unsupported")
+
+        def doctype(root, system, public, internal):
+            if root != "ncx" or internal or system not in NCX_SYSTEM or public not in (None, NCX_PUBLIC):
+                reject()
+
+        parser.StartDoctypeDeclHandler = doctype
+        parser.EntityDeclHandler = reject
+        parser.ExternalEntityRefHandler = reject
+        parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+        parser.Parse(text, True)
+        tree = ET.fromstring(text)
+        if tree.tag != NCX + "ncx" or sum(1 for _ in tree.iter()) > 50000:
+            raise EpubError("Invalid NCX root or node count")
+        return tree
+    except (UnicodeError, ET.ParseError, expat.ExpatError, LookupError):
+        raise EpubError("Unsupported or invalid NCX XML") from None
 
 
 def link_target(path, href):
@@ -48,7 +95,7 @@ def link_target(path, href):
         return None
 
 
-def navigation(archive, members):
+def navigation(archive, members, *, mode=MODE):
     container = read_xml(archive, members, "META-INF/container.xml")
     package = container.find(CONTAINER + "rootfiles/" + CONTAINER + "rootfile").get("full-path")
     root = read_xml(archive, members, package)
@@ -64,7 +111,8 @@ def navigation(archive, members):
     for priority, item in sorted(sources, key=lambda row: row[0]):
         try:
             path = resolve_href(package, item.get("href"))
-            tree = read_xml(archive, members, path, allow_html_doctype=priority == 0)
+            tree = (read_ncx(archive, members, path) if mode == MODE_V3 and priority != 0
+                    else read_xml(archive, members, path, allow_html_doctype=priority == 0))
             if any(XML_BASE in node.attrib for node in tree.iter()):
                 continue
             if priority == 0:
@@ -83,7 +131,8 @@ def navigation(archive, members):
                 return {}
             for href, label in entries:
                 target = link_target(path, href)
-                title = normalized("".join(label.itertext()))[:300]
+                metadata = heading_metadata if mode == MODE_V3 else normalized
+                title = metadata("".join(label.itertext()))[:300]
                 if target and title:
                     found.setdefault(target[0], {}).setdefault(target[1], title)
         except (ValueError, AttributeError, KeyError):
@@ -91,7 +140,9 @@ def navigation(archive, members):
     return found
 
 
-def document_positions(body):
+def document_positions(body, *, mode=MODE):
+    classify = back_title_v3 if mode == MODE_V3 else back_title
+    metadata = heading_metadata if mode == MODE_V3 else normalized
     paragraphs, pieces = [], []
     has_text = False
     anchors, headings, semantic, candidates = {}, {}, {}, set()
@@ -132,17 +183,17 @@ def document_positions(body):
                     if value and ids[value] == 1:
                         anchors[value] = position
             if local in HEADINGS:
-                title = normalized("".join(node.itertext()))
+                title = metadata("".join(node.itertext()))
                 if title and len(title) <= 300:
                     headings.setdefault(position, title)
-                    if local in ("h1", "h2") and back_title(title):
+                    if local in ("h1", "h2") and classify(title):
                         candidates.add(position)
             if local == "p":
-                title = normalized("".join(node.itertext()))
+                title = metadata("".join(node.itertext()))
                 classes = (node.get("class") or "").casefold()
                 if title and len(title) <= 300 and any(key in classes for key in ("heading", "title", "chapter")):
                     headings.setdefault(position, title)
-                    if back_title(title):
+                    if classify(title):
                         candidates.add(position)
             types = set((node.get(EPUB_TYPE) or "").split()) | set((node.get("role") or "").split())
             if types & BACK_TYPES and local in ("body", "section", "div", "aside"):
@@ -156,23 +207,26 @@ def document_positions(body):
             stack.append(("enter", child))
     flush()
     for index, paragraph in enumerate(paragraphs):
-        if back_title(paragraph) and any(re.match(r"^Chapter\s+1\s*[:.]", later, re.I)
+        if classify(paragraph) and any(re.match(r"^Chapter\s+1\s*[:.]", metadata(later), re.I)
                                          for later in paragraphs[index + 1:index + 9]):
             candidates.add(index)
     return paragraphs, anchors, headings, semantic, candidates
 
 
-def full_title(title, position, headings, paragraphs):
+def full_title(title, position, headings, paragraphs, *, mode=MODE):
+    classify = back_title_v3 if mode == MODE_V3 else back_title
     if re.fullmatch(r"(?:chapter\s+)?\d+[.:]?", title, re.I):
         subtitle = headings.get(position + 1)
-        if subtitle and not back_title(subtitle) and not re.fullmatch(r"\d+[.:]?", subtitle):
+        if subtitle and not classify(subtitle) and not re.fullmatch(r"\d+[.:]?", subtitle):
             return title.rstrip(".:") + ". " + subtitle
     return title or headings.get(position) or (paragraphs[position][:300] if position < len(paragraphs)
-                                               and back_title(paragraphs[position]) else "")
+                                               and classify(paragraphs[position]) else "")
 
 
-def split_document(body, text, navigation_titles):
-    paragraphs, anchors, headings, semantic, candidates = document_positions(body)
+def split_document(body, text, navigation_titles, *, mode=MODE):
+    classify = back_title_v3 if mode == MODE_V3 else back_title
+    metadata = heading_metadata if mode == MODE_V3 else normalized
+    paragraphs, anchors, headings, semantic, candidates = document_positions(body, mode=mode)
     if "\n\n".join(paragraphs) != text:
         return [(0, len(text), "", False)]
     if not paragraphs:
@@ -187,12 +241,12 @@ def split_document(body, text, navigation_titles):
         position = anchors.get(fragment) if fragment else 0
         if position is not None and position < len(paragraphs):
             old = starts.get(position)
-            if old is None or not old[2] or (back_title(title) and not old[1]):
-                starts[position] = (title, back_title(title), True)
+            if old is None or not old[2] or (classify(title) and not old[1]):
+                starts[position] = (title, classify(title), True)
     for position in sorted(semantic):
         if position < len(paragraphs):
             title = headings.get(position, "")
-            if not title and back_title(paragraphs[position]):
+            if not title and classify(paragraphs[position]):
                 title = paragraphs[position]
             starts[position] = (starts.get(position, ("", False, False))[0] or title or "Notes", True, True)
     for position in sorted(candidates):
@@ -215,7 +269,9 @@ def split_document(body, text, navigation_titles):
     result = []
     for position, next_position in zip(ordered, ordered[1:] + [len(paragraphs)]):
         title, back, _ = starts[position]
-        title = full_title(title or headings.get(position, ""), position, headings, paragraphs)
+        title = full_title(title or headings.get(position, ""), position, headings, paragraphs, mode=mode)
+        if mode == MODE_V3:
+            title = metadata(title)
         start = offsets[position]
         end = offsets[next_position] if next_position < len(offsets) else len(text)
         result.append((start, end, title[:300], back))
@@ -224,7 +280,9 @@ def split_document(body, text, navigation_titles):
     return result
 
 
-def logical_epub(raw, legacy=None):
+def logical_epub(raw, legacy=None, *, mode=MODE):
+    if mode not in (MODE, MODE_V3):
+        raise ValueError("Unknown logical EPUB extraction version")
     if legacy is None:
         legacy = prepare_epub(raw)
     if "note_references" in legacy["extraction"]:
@@ -233,7 +291,7 @@ def logical_epub(raw, legacy=None):
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             members = archive_members(archive)
-            toc = navigation(archive, members)
+            toc = navigation(archive, members, mode=mode)
             for row in legacy["sections"]:
                 locator = row["locator"]
                 member = locator["member"]
@@ -243,7 +301,7 @@ def logical_epub(raw, legacy=None):
                     tree = read_xml(archive, members, member, allow_html_doctype=True)
                     body = tree.find(XHTML + "body")
                     if body is not None:
-                        spans = split_document(body, text, toc.get(member, {}))
+                        spans = split_document(body, text, toc.get(member, {}), mode=mode)
                 for start, end, title, back in spans:
                     index = len(sections)
                     sections.append(section(index, {**locator, "start_char": start, "end_char": end},
@@ -253,11 +311,11 @@ def logical_epub(raw, legacy=None):
                         return legacy
     except (zipfile.BadZipFile, ValueError, OSError, AttributeError, KeyError, RecursionError):
         return legacy
-    extraction = {**legacy["extraction"], "reading_order": MODE, "logical_sections": labels}
+    extraction = {**legacy["extraction"], "reading_order": mode, "logical_sections": labels}
     return manifest(raw, "epub", legacy["title"], legacy["author"], sections, extraction=extraction)
 
 
 def section_labels(source):
-    if source["extraction"].get("reading_order") == MODE:
+    if source["extraction"].get("reading_order") in (MODE, MODE_V3):
         return source["extraction"]["logical_sections"]
     return None
