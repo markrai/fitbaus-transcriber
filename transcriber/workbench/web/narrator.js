@@ -844,7 +844,8 @@ async function openReview(job, index) {
             ". Listen to the attempts, then accept one per piece or ask for another round.";
         $("book-review-note").value = "";
         $("book-review-regenerate").textContent = "Regenerate (" + detail.regeneration_rounds_left + " left)";
-        $("book-review-regenerate").disabled = detail.regeneration_rounds_left < 1;
+        $("book-review-regenerate").disabled = detail.regeneration_rounds_left < 1 ||
+            Boolean(detail.pending && detail.pending.action !== "regenerate");
         $("book-review-pieces").replaceChildren(...detail.pieces.map(piece => {
             const box = document.createElement("fieldset");
             const legend = document.createElement("legend");
@@ -852,7 +853,7 @@ async function openReview(job, index) {
             legend.textContent = "Piece " + (piece.piece + 1) + (piece.content_class === "structured" ? " · list" : "");
             text.textContent = piece.text;
             box.append(legend, text);
-            const chosen = piece.attempts.findIndex(a => a.outcome === "passed");
+            const chosen = piece.attempts.findIndex(a => a.outcome === "passed" && a.manual_approval_allowed !== false);
             piece.attempts.forEach((attempt, position) => {
                 const row = document.createElement("div");
                 const label = document.createElement("label");
@@ -863,9 +864,11 @@ async function openReview(job, index) {
                 choice.name = "review-piece-" + piece.piece;
                 choice.value = attempt.attempt;
                 choice.checked = position === chosen;
+                choice.disabled = attempt.manual_approval_allowed === false;
                 label.append(choice, " Attempt " + (attempt.attempt + 1) + " · " + attempt.precision.toUpperCase() +
                     " · " + attempt.audio_s.toFixed(1) + " s · " + (attempt.outcome === "passed" ? "passed" :
-                    attempt.reasons.map(reason => reviewReasons[reason] || reason).join(", ")));
+                    attempt.reasons.map(reason => reviewReasons[reason] || reason).join(", ")) +
+                    (choice.disabled ? " · Cannot approve" : ""));
                 play.type = "button";
                 play.className = "secondary";
                 play.textContent = "Listen";
@@ -909,7 +912,12 @@ $("book-review-accept").addEventListener("click", () => {
     if (choices.some(choice => !choice)) return error("Choose one attempt for every piece of the passage.");
     if (!$("book-review-note").value.trim()) return error("Describe what you checked before accepting.");
     reviewAction("review-accept", {job_id: reviewOpen.job, index: reviewOpen.index,
-        choices: choices.map(choice => Number(choice.value)), note: $("book-review-note").value});
+        choices: reviewOpen.detail.cuda ? choices.map((choice, i) => {
+            const piece = reviewOpen.detail.pieces[i];
+            const attempt = piece.attempts.find(a => a.attempt === Number(choice.value));
+            return {piece: piece.piece, attempt: attempt.attempt, audio_sha256: attempt.audio_sha256,
+                verification_sha256: attempt.verification_sha256};
+        }) : choices.map(choice => Number(choice.value)), note: $("book-review-note").value});
 });
 $("book-review-regenerate").addEventListener("click", () => {
     if (reviewOpen) reviewAction("review-regenerate", {job_id: reviewOpen.job, index: reviewOpen.index});
