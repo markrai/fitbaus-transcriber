@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from transcriber.narrator_source import MAX_SOURCE_BYTES, SourcePreparationError, prepare_epub
+from transcriber.narrator_epub_sections import logical_epub, section_labels
 from transcriber.narrator_synthesis import (
     JOB_SCHEMA, MAX_JOB_AUDIO_BYTES, MAX_JSON_BYTES, SynthesisError, atomic_bytes, bounded_audio, canonical, checkpoint,
     POLICY as PLANNER_V1, PLANNER_V2, PLANNER_NOTES, checked_source, create_plan, is_digest, job_lock, read_object, review_template, seal, sha,
@@ -103,11 +104,14 @@ def read_config():
 def source_summary(source, titles=None, has_cover=False):
     if source is None:
         return None
+    labels = section_labels(source)
     return {"manifest_sha256": source["manifest_sha256"], "title": source["title"],
             "author": source["author"], "word_count": source["word_count"], "has_cover": has_cover,
             "sections": [{"index": r["index"], "word_count": r["word_count"],
                           "title": (titles or {}).get(r["index"], "Section %d" % (r["index"] + 1)),
-                          "eligible": bool(r["text"].strip()) and len(r["text"]) <= MAX_SECTION_CHARS}
+                          "eligible": bool(r["text"].strip()),
+                          "preview_eligible": bool(r["text"].strip()) and len(r["text"]) <= MAX_SECTION_CHARS,
+                          "back_matter": labels[r["index"]]["back_matter"] if labels is not None else False}
                          for r in source["sections"]]}
 
 
@@ -156,8 +160,8 @@ def audiobook_plan(source, request, planner=PLANNER_V1):
         raise NarratorUIError("Source changed; select the EPUB again.", 409)
     for index in ordered:
         row = rows[index]
-        if not row["text"].strip() or len(row["text"]) > MAX_SECTION_CHARS:
-            raise NarratorUIError("Choose nonempty sections within the audiobook size limit.")
+        if not row["text"].strip():
+            raise NarratorUIError("Choose nonempty sections for the audiobook.")
     review = review_template(source)
     for item in review["sections"]:
         if item["index"] in ordered:
@@ -218,6 +222,9 @@ def workbench_plan(config, source, review, legacy, *, restored=None, book=False,
 
 def workbench_selection(config, source, review, legacy, epub_raw, *, restored=None, book=False, chapter_recovery=False):
     enriched = "note_references" in source["extraction"]
+    if section_labels(source) is not None and config.get("planner") == PLANNER_NOTES:
+        raise NarratorUIError("Logical EPUB sections are not yet supported by the optional note-aware route. "
+                              "Use the ordinary spoken-v4 route or reimport with legacy extraction.", 409)
     if not enriched and config.get("planner") != PLANNER_NOTES:
         return source, review, workbench_plan(config, source, review, legacy, restored=restored,
                                              book=book, chapter_recovery=chapter_recovery)
@@ -946,6 +953,12 @@ class NarratorWorkbench:
                 raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
             try:
                 source = prepare_epub(raw)
+                try:
+                    note_route = read_config().get("planner") == PLANNER_NOTES
+                except NarratorUIError:
+                    note_route = False
+                if not note_route:
+                    source = logical_epub(raw, source)
                 checked_source(source)
                 if len(canonical(source)) > MAX_JSON_BYTES:
                     raise SynthesisError("Source manifest exceeds preview limit")
@@ -1765,7 +1778,8 @@ class NarratorWorkbench:
                 record, raw = read_project(config, request["project_id"])
                 source = prepare_epub(raw)
                 if source["manifest_sha256"] != record["manifest_sha256"]:
-                    source = prepare_epub(raw, note_references=True)
+                    logical = logical_epub(raw, source)
+                    source = logical if logical["manifest_sha256"] == record["manifest_sha256"] else prepare_epub(raw, note_references=True)
                 checked_source(source)
                 if (source["manifest_sha256"] != record["manifest_sha256"]
                         or len(canonical(source)) > MAX_JSON_BYTES):
