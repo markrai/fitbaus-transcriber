@@ -932,7 +932,7 @@ class NarratorWorkbench:
 
     def status(self):
         try:
-            config = read_config()
+            config = read_config() or {}
             configuration = None
         except NarratorUIError as error:
             config = {}
@@ -1532,7 +1532,10 @@ class NarratorWorkbench:
         with self.lock:
             if self.book and cuda.enabled(self.book["config"]):
                 book = self.cuda_review_target(request["job_id"], request["index"])
-                detail = cuda.run_bridge(book["config"], book["plan"], book["job_id"], "detail", index=request["index"])
+                try:
+                    detail = cuda.run_bridge(book["config"], book["plan"], book["job_id"], "detail", index=request["index"])
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    raise NarratorUIError(str(error), 409) from None
                 if detail["regeneration_rounds_left"] < 1 or (detail["pending"] and detail["pending"]["action"] != "regenerate"):
                     raise NarratorUIError("CUDA recovery cannot start another regeneration round.", 409)
                 book.setdefault("regenerating", set()).add(request["index"])
