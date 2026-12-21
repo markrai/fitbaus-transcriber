@@ -164,7 +164,7 @@ def validate_manifest(value, reference):
             checked_evidence(value["extraction"]["note_references"], value["sections"])
         except NoteEvidenceError as error:
             raise QualificationError(str(error)) from None
-    logical = value["extraction"].get("reading_order") == "logical-sections-v2"
+    logical = value["extraction"].get("reading_order") in ("logical-sections-v2", "logical-sections-v3")
     if logical:
         labels = value["extraction"].get("logical_sections")
         if (value["source_format"] != "epub" or not isinstance(labels, list)
