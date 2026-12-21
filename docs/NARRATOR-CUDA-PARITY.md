@@ -50,3 +50,43 @@ Verdicts:
 - **CUDA_P1_BASELINE_BLOCKED:** missing or mismatched assets, native BF16 unavailable, unknown essential generation semantics, or missing evidence that prevents a bounded adapter design.
 
 The baseline is not feature parity and is not qualification of CUDA synthesis. Later phases implement a separately identified CUDA adapter and contract, share the existing policy/verification/repair behavior, use a small frozen regression set and one short end-to-end fixture, then enable the Workbench route only after passing. Preserve BOBBY and legacy TITAN jobs byte-for-byte. No production deployment in Phase 1.
+
+
+## CP.2: isolated CUDA generation adapter
+
+The repository-side implementation is `transcriber.narrator_cuda_generation`. It is a research-only, single-passage probe, not a registered Narrator job policy. Neither existing adapter nor MLX policy registry is modified. It accepts already prepared spoken text: the subsequent pipeline integration must call the shared presentation/layout functions, not treat this probe as a source planner.
+
+Source mapping reviewed against [pinned Breeze inference commit](https://github.com/breezeblue-ai/breeze-tts/tree/a43d19e718b322e1cb3b2aa66f6d37d7945f4b21):
+
+| Item | Pinned source evidence and CP.2 behavior |
+| --- | --- |
+| BF16/eager | breeze_infer/runtime.py load_runtime loads BF16 and eager attention. Probe requires native BF16 on the resolved device, disables all fast stages, and checks the streaming runtime dtype/device. |
+| Sampling | update_generation_config_for_breeze sets both configurations; models/fast_streaming.py _sampling_params applies explicit overrides to both backbone and depth. Set 0.9 / 50 / 1.0 and sampling enabled for both classes. |
+| Guidance and repetition | iter_audio_chunks and _build_branch_batch select the CFG branch; repetition penalty applies to the backbone sampling history, not depth. Bind guidance 1.0 and repetition penalty 1.1; cross-backend numerical equivalence is not claimed. |
+| Seeds | set_all_seeds resets Python, NumPy and Torch; iter_audio_chunks resets Torch again after lazy setup. Both receive the existing shared policy's derived attempt seed. |
+| Context | iter_audio_chunks enforces max_new_tokens and prefill_len + step_idx < max_seq_len - 1. Reuse legacy prompt-width budget and reject at its limit in the token observer, even if audio has not yet been emitted. Require a nonempty valid WAV. This is conservative, not a direct EOS attestation. |
+| Codec | FastBreezeStreamingRuntime uses two-frame chunks on the eager path and its own streaming state; _codec creates a single active request and iter_audio_chunks closes it in finally. This is deliberately distinct from the MLX 300-frame/25-frame-left-context decoder. No MLX patch is transplanted; check duration, tail completeness and decoder behavior physically. |
+| Ownership | The CLI uses existing GPU supervisor and worker-token validation, then exits after one passage. No verifier is launched. |
+| Identity | Separate probe schema and content identity bind model, B1 profile, target policy, attempt settings, runtime and adapter/helper source. No MLX or legacy job resume, no checkpoint migration, no Workbench or delivery registration. |
+
+### Physical qualification on TITAN
+
+Complete the Phase 1 inventory first. Use the original operator-bound model digest and the B1 profile digest from retained BOBBY evidence, not a newly chosen reference. Use an isolated checkout of the reviewed CP.2 commit and the existing WSL Breeze Python. Freeze a short previously prepared spoken passage and its content class before inference. The output directory must not exist.
+
+```sh
+/path/to/existing/breeze/python -B -m transcriber.narrator_cuda_generation \
+  --breeze-checkout /private/existing/breeze-checkout \
+  --model /private/existing/model \
+  --model-sha256 EXISTING_OPERATOR_BOUND_SHA256 \
+  --profile /private/existing/B1-profile.json \
+  --reference-audio /private/existing/B1.wav \
+  --reference-text /private/existing/B1.txt \
+  --reference-profile-sha256 RETAINED_BOBBY_PROFILE_SHA256 \
+  --spoken-text /private/evidence/frozen-spoken.txt \
+  --content-class prose --attempt 0 --accept-research-license \
+  --output /private/evidence/cp2-attempt0
+```
+
+Use a new directory for every probe. A successful probe writes passage.wav and then receipt.json; a directory without a complete receipt is not evidence of success. Compare the receipt's hashes, PCM format, duration, token count and runtime settings. For a minimal repeatability check repeat attempt 0 once and run attempt 1 once on the same short passage; record exact byte equality or differences, timing, peak VRAM, and GPU reservation cleanup. Do not expand into a model or parameter sweep. Stop on a genuine mismatch. The probe does not verify the speech content, prove EOS in all upstream paths, qualify the codec equivalence or accept the audio for a book.
+
+CP.2 code review and CI do not replace physical qualification. Remaining gates include B1 asset match, native GPU execution, codec tail/completeness, deterministic behavior, and the independent Turbo verifier identity. CP.3 must integrate the established shared presentation, verification, retry and recovery contracts under a distinct CUDA job identity. No production enablement or deployment.
