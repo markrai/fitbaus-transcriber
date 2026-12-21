@@ -342,12 +342,19 @@ python -m transcriber.narrator_mlx configure \
   --work-dir "$HOME/fitbaus-private/work"
 ```
 
-The command verifies the B1 binding, hashes the local model, and writes a new private configuration at `~/Library/Application Support/FitBaus/narrator.json` (refuses overwrite). It performs no synthesis. An alternative configuration path is supported through `--config` and `FITBAUS_NARRATOR_CONFIG`. Use the same Python interpreter for the Workbench launch:
+The command verifies the B1 binding, hashes the local model, and writes a new private configuration at `~/Library/Application Support/FitBaus/narrator.json` (refuses overwrite). It performs no synthesis. An alternative configuration path is supported through `--config` and `FITBAUS_NARRATOR_CONFIG`. The root launcher discovers the existing configured MLX Python automatically on native Apple Silicon macOS. Launch from the checkout:
 
 ```sh
-export FITBAUS_HEAVY_PYTHON="$HOME/.venvs/breeze/bin/python"
+bash heavy.sh
+```
+
+For a foreground session with sleep prevention and no automatic browser:
+
+```sh
 caffeinate -i bash heavy.sh --no-browser
 ```
+
+The launcher checks that the configured interpreter is native arm64 Python 3.12 with MLX and MLX-Audio available. It does not load a model during discovery. For an explicitly selected Workbench interpreter, set `FITBAUS_HEAVY_PYTHON` as before; this bypasses automatic discovery. Preserve the existing Workbench data directory, ABS URL and optional transport settings to reuse saved work and authentication. The optional native menu-bar app remains unchanged.
 
 For remote access, create an SSH tunnel from the browser machine, e.g. `ssh -N -L 8780:127.0.0.1:8780 bobby@bobby`, and visit `http://127.0.0.1:8780/narrator`. Do not expose the loopback Workbench directly to the network. Upload a rights-cleared EPUB, review the selection and accept the research terms. Choose **This computer only** initially or explicitly configure and approve the existing private Audiobookshelf destination. Create audiobook and monitor the real job.
 
