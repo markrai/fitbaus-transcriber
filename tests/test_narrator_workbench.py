@@ -118,6 +118,63 @@ class NarratorWorkbenchTests(unittest.TestCase):
         with self.assertRaises(NarratorUIError):
             app.start(request(fixture()))
 
+    def test_clear_loaded_epub_resets_only_editor_state(self):
+        app = NarratorWorkbench()
+        with patch("transcriber.workbench.narrator.prepare_epub", return_value=fixture()):
+            source = app.prepare(b"epub")
+        app.titles = {0: "Title"}
+        app.cover = (b"cover", "image/png")
+        app.result = app.book = app.recovery = {"saved": True}
+        app.restored_plan_sha256 = "a" * 64
+        app.restored_sections = [0]
+        app.restored_intent = {"mode": "local"}
+        app.restored_mastered = True
+        app.error = app.recovery_error = "old error"
+        app.state = "ready"
+        with patch("transcriber.workbench.narrator.read_config", side_effect=AssertionError("No disk operations")), \
+                patch("transcriber.workbench.narrator.cleanup") as cleanup:
+            self.assertEqual(app.clear_source({"manifest_sha256": source["manifest_sha256"]}), {"cleared": True})
+            self.assertEqual(cleanup.mock_calls, [])
+        for name in ("source", "epub_raw", "cover", "result", "book", "recovery", "recovery_error",
+                     "restored_plan_sha256", "restored_sections", "restored_intent", "error"):
+            self.assertIsNone(getattr(app, name), name)
+        self.assertEqual(app.titles, {})
+        self.assertFalse(app.restored_mastered)
+        self.assertEqual(app.state, "idle")
+        with patch("transcriber.workbench.narrator.read_config"), \
+                patch("transcriber.workbench.narrator.destination_identity", return_value=None):
+            status = app.status()
+        self.assertIsNone(status["source"])
+        self.assertIsNone(status["preview"])
+        self.assertIsNone(status["audiobook"])
+        with patch("transcriber.workbench.narrator.prepare_epub", return_value=fixture()):
+            self.assertEqual(app.prepare(b"epub")["manifest_sha256"], source["manifest_sha256"])
+
+    def test_clear_loaded_epub_rejects_stale_identity_and_busy_editor(self):
+        app = NarratorWorkbench()
+        with patch("transcriber.workbench.narrator.prepare_epub", return_value=fixture()):
+            source = app.prepare(b"epub")
+        exact = {"manifest_sha256": source["manifest_sha256"]}
+        for body in ({}, {"manifest_sha256": "invalid"}, {**exact, "delete": True},
+                     {"manifest_sha256": "f" * 64}):
+            with self.assertRaises(NarratorUIError):
+                app.clear_source(body)
+            self.assertEqual(app.source["manifest_sha256"], exact["manifest_sha256"])
+        app.running = True
+        with self.assertRaises(NarratorUIError) as busy:
+            app.clear_source(exact)
+        self.assertEqual(busy.exception.status, 409)
+        app.running = False
+        with app.delivery_lock:
+            with self.assertRaises(NarratorUIError) as busy:
+                app.clear_source(exact)
+            self.assertEqual(busy.exception.status, 409)
+        self.assertEqual(app.epub_raw, b"epub")
+        app.clear_source(exact)
+        with self.assertRaises(NarratorUIError) as stale:
+            app.clear_source(exact)
+        self.assertEqual(stale.exception.status, 409)
+
     def test_audio_is_bound_to_plan_and_completion_marker(self):
         source = fixture()
         _, plan = preview_plan(source, request(source))
@@ -322,6 +379,9 @@ class NarratorWorkbenchTests(unittest.TestCase):
                     self.assertEqual(button["aria-describedby"].split(), description_ids)
                     for description_id in description_ids:
                         self.assertIn(description_id, parser.ids)
+                self.assertEqual(parser.ids["clear-ebook"]["type"], "button")
+                self.assertIn("hidden", parser.ids["clear-ebook"])
+                self.assertIn("disabled", parser.ids["clear-ebook"])
                 self.assertEqual(parser.ids["book-create"]["aria-describedby"], "book-create-help")
                 self.assertIn("book-create-help", parser.ids)
                 self.assertIn(b"Skip unfinished chapters", assets[route][1])

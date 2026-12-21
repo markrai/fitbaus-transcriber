@@ -963,6 +963,30 @@ class NarratorWorkbench:
             self.restored_mastered = False
             return source_summary(source, self.titles, self.cover is not None)
 
+    def clear_source(self, request):
+        if (not isinstance(request, dict) or set(request) != {"manifest_sha256"}
+                or not is_digest(request["manifest_sha256"])):
+            raise NarratorUIError("Invalid loaded EPUB identity.")
+        if not self.delivery_lock.acquire(blocking=False):
+            raise NarratorUIError("Wait for audiobook delivery or verification to finish.", 409)
+        try:
+            with self.lock:
+                if self.running:
+                    raise NarratorUIError("Wait for the current Narrator job to finish.", 409)
+                if self.source is None or self.source["manifest_sha256"] != request["manifest_sha256"]:
+                    raise NarratorUIError("The loaded EPUB changed. Refresh and try again.", 409)
+                self.source = self.epub_raw = self.cover = None
+                self.titles = {}
+                self.result = self.book = self.error = None
+                self.recovery = self.recovery_error = None
+                self.restored_plan_sha256 = self.restored_sections = None
+                self.restored_intent = None
+                self.restored_mastered = False
+                self.state = "idle"
+                return {"cleared": True}
+        finally:
+            self.delivery_lock.release()
+
     def cover_image(self, digest):
         with self.lock:
             if self.source is None or digest != self.source["manifest_sha256"] or self.cover is None:

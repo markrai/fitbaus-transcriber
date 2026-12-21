@@ -444,6 +444,8 @@ function controls() {
     $("ebook").disabled = busy;
     if ($("new-ebook")) $("new-ebook").disabled = busy;
     $("prepare").disabled = busy || !$("ebook").files.length;
+    $("clear-ebook").hidden = !current && !$("ebook").files.length;
+    $("clear-ebook").disabled = busy || indexChecking || $("clear-ebook").hidden;
     $("sections").disabled = busy;
     $("budget").disabled = busy;
     $("reviewed").disabled = busy || !sectionReady;
@@ -564,7 +566,13 @@ function showSource(source, force = false) {
     $("sections").replaceChildren();
     $("reviewed").checked = false;
     $("license").checked = false;
-    if (!source) return;
+    $("text").textContent = "";
+    $("findings").textContent = "";
+    if (!source) {
+        $("review").open = false;
+        renderBookSections(true);
+        return;
+    }
     const placeholder = new Option("Select a section", "");
     placeholder.disabled = true;
     placeholder.selected = true;
@@ -574,8 +582,6 @@ function showSource(source, force = false) {
         option.disabled = !row.eligible;
         $("sections").append(option);
     }
-    $("text").textContent = "";
-    $("findings").textContent = "";
     bookSectionsKey = "";
     renderBookSections();
 }
@@ -1737,6 +1743,36 @@ async function uploadEbook() {
     }
 }
 $("prepare").addEventListener("click", uploadEbook);
+async function clearEbook() {
+    if (working || uploading || delivering || indexChecking || cleanupBusy || cleanupPending || cleanupReview ||
+            (!current && !$("ebook").files.length)) return;
+    uploading = true;
+    ++requestVersion;
+    error("");
+    controls();
+    try {
+        if (current) {
+            const result = await api("clear-source", {method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({manifest_sha256: current.manifest_sha256})});
+            if (result.cleared !== true) throw new Error("The loaded EPUB could not be removed.");
+        }
+        showSource(null, true);
+        showPreview(null);
+        showBook(null);
+        $("ebook").value = "";
+        $("prepare").hidden = true;
+        $("book-local").checked = false;
+        $("state").textContent = "Idle";
+        statusError("");
+    } catch (failure) {
+        error(failure.message);
+    } finally {
+        uploading = false;
+        await refresh();
+        controls();
+    }
+}
+$("clear-ebook").addEventListener("click", clearEbook);
 $("book-all").addEventListener("click", () => {
     if (!current || working || uploading) return;
     bookSelection = current.sections.filter(r => r.eligible).map(r => r.index);
