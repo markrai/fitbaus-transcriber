@@ -207,12 +207,23 @@ def master(root, plan_digest, expected_job, raw, *, ffmpeg=None, progress=None):
         return build(root, base, overlay, job, plan, raw, ffmpeg=ffmpeg, progress=progress)
 
 
+def verify_handoff(root, plan_digest, expected_job, raw):
+    with completion.opened(root, plan_digest, expected_job) as (base, overlay, job, plan):
+        source = source_epub(base, raw)
+        ledger = checked_ledger(base, overlay, job, plan)
+        store = Path(root) / STORE
+        if store.is_symlink() or not store.is_dir():
+            raise SynthesisError("Missing private CUDA mastering store")
+        return checked_bundle(store / plan_digest, job, plan, ledger, source, raw)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Master a sealed CUDA narration to a private local bundle")
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--plan-sha256", required=True)
     parser.add_argument("--expected-job", required=True)
     parser.add_argument("--epub", type=Path, required=True)
+    parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args(argv)
     try:
         if sys.platform != "linux" or os.environ.get("FITBAUS_GPU_OWNER_TOKEN") is not None:
@@ -222,7 +233,9 @@ def main(argv=None):
         def progress(row):
             print("FITBAUS_CUDA_MASTERING_PROGRESS " + canonical(row).decode("ascii"), flush=True)
 
-        result = master(args.work_dir, args.plan_sha256, args.expected_job, raw, progress=progress)
+        result = (verify_handoff(args.work_dir, args.plan_sha256, args.expected_job, raw)
+                  if args.verify_only else master(args.work_dir, args.plan_sha256, args.expected_job, raw,
+                                                  progress=progress))
         print(canonical(result).decode("ascii"), flush=True)
         return 0
     except KeyboardInterrupt:
