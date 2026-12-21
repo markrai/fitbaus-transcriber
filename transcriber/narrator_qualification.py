@@ -72,10 +72,17 @@ def valid_locator(kind, index, locator):
         return False
     if kind == "pdf":
         return set(locator) == {"page"} and type(locator["page"]) is int and locator["page"] == index + 1
-    return (set(locator) == {"spine_index", "member", "linear"}
-            and type(locator["spine_index"]) is int and locator["spine_index"] == index
-            and isinstance(locator["member"], str) and 0 < len(locator["member"]) <= 1024
-            and type(locator["linear"]) is bool)
+    base = {"spine_index", "member", "linear"}
+    if (not base <= set(locator) or type(locator["spine_index"]) is not int
+            or not 0 <= locator["spine_index"] <= index
+            or not isinstance(locator["member"], str) or not 0 < len(locator["member"]) <= 1024
+            or type(locator["linear"]) is not bool):
+        return False
+    if set(locator) == base:
+        return locator["spine_index"] == index
+    return (set(locator) == base | {"start_char", "end_char"}
+            and type(locator["start_char"]) is int and type(locator["end_char"]) is int
+            and 0 <= locator["start_char"] <= locator["end_char"] <= MAX_TEXT_BYTES)
 
 
 def valid_text(value):
@@ -157,6 +164,32 @@ def validate_manifest(value, reference):
             checked_evidence(value["extraction"]["note_references"], value["sections"])
         except NoteEvidenceError as error:
             raise QualificationError(str(error)) from None
+    logical = value["extraction"].get("reading_order") == "logical-sections-v2"
+    if logical:
+        labels = value["extraction"].get("logical_sections")
+        if (value["source_format"] != "epub" or not isinstance(labels, list)
+                or len(labels) != len(value["sections"]) or "note_references" in value["extraction"]
+                or any(not isinstance(label, dict) or set(label) != {"title", "back_matter"}
+                       or not isinstance(label["title"], str) or len(label["title"]) > 300
+                       or type(label["back_matter"]) is not bool for label in labels)):
+            raise QualificationError("Invalid logical EPUB section metadata")
+        previous = None
+        for row in value["sections"]:
+            locator = row["locator"]
+            if ("start_char" not in locator or locator["end_char"] - locator["start_char"] != len(row["text"])
+                    or (not locator["linear"] and row["text"])):
+                raise QualificationError("Invalid logical EPUB source range")
+            if previous is not None and locator["spine_index"] == previous["spine_index"]:
+                if (locator["member"] != previous["member"] or locator["linear"] != previous["linear"]
+                        or locator["start_char"] != previous["end_char"] or not row["text"]):
+                    raise QualificationError("Noncontiguous logical EPUB source range")
+            elif (locator["spine_index"] != (previous["spine_index"] + 1 if previous else 0)
+                  or locator["start_char"] != 0):
+                raise QualificationError("Invalid logical EPUB reading order")
+            previous = locator
+    elif ("logical_sections" in value["extraction"]
+          or any("start_char" in row["locator"] for row in value["sections"])):
+        raise QualificationError("Logical EPUB ranges require their extraction identity")
     total_sample = 0
     for row in reference["sections"]:
         index = row["index"]

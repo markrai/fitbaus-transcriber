@@ -529,7 +529,7 @@ function controls() {
     $("book-review-saved").disabled = busy;
     for (const input of $("book-sections").querySelectorAll("input, button")) {
         const row = current?.sections.find(s => s.index === Number(input.closest(".narrator-chapter-row").dataset.index));
-        input.disabled = busy || !row?.eligible;
+        input.disabled = busy || !row?.eligible || (input.tagName === "BUTTON" && row.preview_eligible === false);
     }
     $("book-resume").disabled = !book || book.state !== "paused";
     $("book-cancel").disabled = !book || !["checking", "running", "paused", "pausing"].includes(book.state);
@@ -541,7 +541,7 @@ function showSource(source, force = false) {
     if (source && $("production-editor")) $("production-editor").open = true;
     ++sectionVersion;
     sectionReady = false;
-    bookSelection = source ? source.sections.filter(r => r.eligible).map(r => r.index) : [];
+    bookSelection = source ? source.sections.filter(r => r.eligible && !r.back_matter).map(r => r.index) : [];
     $("book-reviewed").checked = false;
     $("book-license").checked = false;
     $("book-deliver").checked = true;
@@ -578,8 +578,9 @@ function showSource(source, force = false) {
     placeholder.selected = true;
     $("sections").append(placeholder);
     for (const row of source.sections) {
-        const option = new Option(row.title + " · " + row.word_count + " words" + (row.eligible ? "" : " · unavailable"), row.index);
-        option.disabled = !row.eligible;
+        const option = new Option(row.title + " · " + row.word_count + " words" +
+            (row.preview_eligible === false ? " · preview unavailable" : ""), row.index);
+        option.disabled = !row.eligible || row.preview_eligible === false;
         $("sections").append(option);
     }
     bookSectionsKey = "";
@@ -611,7 +612,9 @@ function renderBookSections(force = false) {
         const text = document.createElement("span");
         text.textContent = row.title;
         const meta = document.createElement("small");
-        meta.textContent = row.word_count.toLocaleString() + " words" + (row.eligible ? "" : " · unavailable");
+        meta.textContent = row.word_count.toLocaleString() + " words" +
+            (row.back_matter ? " · Back matter" : "") +
+            (!row.eligible ? " · unavailable" : row.preview_eligible === false ? " · preview exceeds size limit" : "");
         text.append(meta);
         label.append(box, text);
         const line = document.createElement("div");
@@ -622,7 +625,7 @@ function renderBookSections(force = false) {
         preview.type = "button";
         preview.className = "secondary";
         preview.textContent = "Review";
-        preview.disabled = box.disabled;
+        preview.disabled = box.disabled || row.preview_eligible === false;
         preview.addEventListener("click", () => {
             $("review").open = true;
             $("sections").value = String(row.index);

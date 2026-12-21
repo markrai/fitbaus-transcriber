@@ -174,6 +174,12 @@ def assemble_checkpoint_program(segments, load, destination, titles, *, progress
 
 
 def epub_presentation(raw, source):
+    from transcriber.narrator_epub_sections import section_labels
+
+    labels = section_labels(source)
+    if labels is not None:
+        return ({index: label["title"] for index, label in enumerate(labels) if label["title"]},
+                cover_from_epub(raw))
     titles = {}
     cover = None
     try:
