@@ -90,3 +90,30 @@ Complete the Phase 1 inventory first. Use the original operator-bound model dige
 Use a new directory for every probe. A successful probe writes passage.wav and then receipt.json; a directory without a complete receipt is not evidence of success. Compare the receipt's hashes, PCM format, duration, token count and runtime settings. For a minimal repeatability check repeat attempt 0 once and run attempt 1 once on the same short passage; record exact byte equality or differences, timing, peak VRAM, and GPU reservation cleanup. Do not expand into a model or parameter sweep. Stop on a genuine mismatch. The probe does not verify the speech content, prove EOS in all upstream paths, qualify the codec equivalence or accept the audio for a book.
 
 CP.2 code review and CI do not replace physical qualification. Remaining gates include B1 asset match, native GPU execution, codec tail/completeness, deterministic behavior, and the independent Turbo verifier identity. CP.3 must integrate the established shared presentation, verification, retry and recovery contracts under a distinct CUDA job identity. No production enablement or deployment.
+
+
+## CP.3A: independent CUDA Turbo verification
+
+The existing risk-v3 verdict and corroboration implementation is reused without changes. The CUDA probe uses a separate faster-whisper/CTranslate2 runtime, CUDA FP16 and an operator-bound local Whisper Large-v3 Turbo checkpoint. A Large-v3 checkpoint is not a substitute. The operator must establish the actual Turbo model family from the original model/conversion provenance before confirming it; a directory name or digest alone cannot prove the family. The probe does not independently attest it. Missing assets, incompatible packages or absent CUDA FP16 support are blockers; no downloads, CPU fallback or alternate verifier selection are performed.
+
+Decode explicitly uses English, 16 kHz input, temperature zero, greedy beam size one, no preceding-text conditioning and no VAD. This binds the intended greedy decoding configuration, not numerical equivalence with MLX Whisper. Recognition differences can change risk-v3 dispositions even when the shared decision logic is identical.
+
+After the CP.2 physical probe completes and releases its reservation, run in the existing separate verifier environment:
+
+```sh
+/path/to/existing/verifier/python -B -m transcriber.narrator_cuda_verifier \
+  --generation /private/evidence/cp2-attempt0 \
+  --spoken-text /private/evidence/frozen-spoken.txt \
+  --verifier-model /private/existing/turbo-ct2 \
+  --verifier-sha256 EXISTING_OPERATOR_BOUND_TURBO_DIRECTORY_SHA256 \
+  --confirm-turbo-checkpoint \
+  --output /private/evidence/cp3a-attempt0
+```
+
+The model digest uses the existing narrator_verifier.directory_digest algorithm. The CLI checks the CP.2 receipt's target route, audio and spoken-text hashes before loading the verifier and acquires the same exclusive GPU reservation. Primary and padded corroborating recognition run in one process; the reservation remains held until process exit. No Breeze renderer is started. A new verification.json stores the verdict, verifier identity, and source evidence hashes; the input receipt and audio remain unchanged. The private receipt includes transcripts. It is a local evidence artifact, not a signed attestation or a book checkpoint.
+
+Use the same frozen passages as CP.2. Compare the primary and corroborated readings, dispositions, wall time, peak VRAM and reservation cleanup. The isolated passage uses silence rather than a preceding accepted piece; contextual cross-piece verification remains an integration gate.
+
+### Remaining CP.3 integration
+
+The existing MLX job policy and provenance explicitly encode MLX decoder/runtime settings. Passing the CUDA renderer into that job unchanged would mislabel the attempt, and modifying bound MLX symbols could invalidate saved BOBBY jobs. Introduce a distinct CUDA job/contract identity and truthful runtime metadata before wiring in shared presentation, context-aware verification, retry, relayout, checkpoint and recovery orchestration. Do not register CUDA as an MLX policy or write CUDA results to the existing production job store. The CP.3A probe makes no checkpoint, recovery or production acceptance claim.
