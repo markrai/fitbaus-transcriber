@@ -1,6 +1,7 @@
 import io
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 import wave
@@ -12,10 +13,12 @@ from transcriber import narrator_cuda_generation as generation
 from transcriber import narrator_cuda_job as research
 from transcriber import narrator_cuda_mastering as mastering
 from transcriber import narrator_cuda_verifier as verification
+from transcriber import narrator_cuda_workbench as bridge
 from transcriber.narrator_qualification import canonical, sha
 from transcriber.narrator_source import manifest, prepare_epub, section
 from transcriber.workbench import audiobook, audiobook_library, audiobook_projects
 from transcriber.workbench import narrator_cuda_admission as admission
+from transcriber.workbench import narrator, narrator_cuda_routes as native
 from transcriber.narrator_synthesis import (
     PLANNER_V2, SynthesisError, atomic_bytes, audio_info, create_plan, read_object, review_template,
 )
@@ -457,6 +460,98 @@ class CudaAdmissionTests(unittest.TestCase):
                 admission.admit({"work_dir": str(root / "native")}, bundle, handoff,
                                 plan=handoff["plan_sha256"], job=handoff["job_id"], digest="0" * 64)
             self.assertFalse((root / "native").exists())
+
+
+class CudaWorkbenchTests(unittest.TestCase):
+    def test_scan_partial_and_preview_replay_without_worker(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            source, review, plan, job = fixture(2)
+            job = execution.identity(source, review, plan, job["model_sha256"], job["reference_profile_sha256"],
+                                     job["verifier_sha256"], job["worker_runtimes"], execution.implementation_identity())
+            workers = Workers(job)
+            execution.run(root, source, review, plan, job, workers, max_new=1)
+            before = snapshot(root / execution.STORE)
+            state = bridge.scan(root, plan["plan_sha256"], job["job_id"])
+            self.assertEqual(state["accepted"], [0])
+            self.assertEqual(state["processed"], 1)
+            self.assertEqual(bridge.scan(root, plan["plan_sha256"], job["job_id"], preview_index=0),
+                             (job["job_id"], audio()))
+            with self.assertRaises(SynthesisError):
+                bridge.scan(root, plan["plan_sha256"], job["job_id"], preview_index=1)
+            self.assertEqual(snapshot(root / execution.STORE), before)
+            self.assertEqual(workers.generations, 1)
+
+    def test_review_bridge_binds_exact_audio_and_verification(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            plan, job, workers = review_fixture(root)
+            state = bridge.scan(root, plan["plan_sha256"], job["job_id"])
+            self.assertEqual(state["accepted"], [1])
+            self.assertEqual(state["flagged"], [0])
+            with completion.opened(root, plan["plan_sha256"], job["job_id"]) as (base, overlay, job, plan):
+                before = snapshot(base)
+                segment, row, previous = bridge.target(base, job, plan, 0)
+                detail = bridge.detail(base, overlay, job, plan, segment, row, previous)
+                attempt = detail["pieces"][0]["attempts"][0]
+                choice = {"piece": 0, **{k: attempt[k] for k in
+                                         ("attempt", "audio_sha256", "verification_sha256")}}
+                quota = execution.Quota(base)
+                with self.assertRaises(SynthesisError):
+                    bridge.approve(base, overlay, job, plan, segment, row, previous,
+                                   [{**choice, "audio_sha256": "0" * 64}], quota)
+                self.assertFalse(overlay.exists())
+                self.assertEqual(bridge.approve(base, overlay, job, plan, segment, row, previous,
+                                                [choice], quota)["state"], "accepted")
+                self.assertEqual(snapshot(base), before)
+            state = bridge.scan(root, plan["plan_sha256"], job["job_id"])
+            self.assertEqual(state["accepted"], [0, 1])
+            self.assertEqual(state["flagged"], [])
+            self.assertEqual(workers.generations, 2)
+
+    def test_native_planner_selects_modern_only_for_configured_cuda(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, review, modern, _ = fixture(2)
+            legacy = create_plan(source, review)
+            config = {"backend": "cuda", "work_dir": str(Path(temp).resolve())}
+            self.assertEqual(narrator.workbench_plan(config, source, review, legacy), modern)
+            with self.assertRaises(narrator.NarratorUIError):
+                narrator.workbench_plan(config, source, review, legacy, restored=legacy["plan_sha256"])
+            self.assertEqual(narrator.workbench_plan({"work_dir": config["work_dir"]},
+                                                    source, review, legacy), legacy)
+
+    def test_native_book_uses_cuda_review_then_existing_finish_path(self):
+        source, review, plan, job = fixture(2)
+        workbench = narrator.NarratorWorkbench()
+        config = {"backend": "cuda", "work_dir": "/private/work"}
+        book = {"config": config, "source": source, "review": review, "plan": plan,
+                "epub_raw": b"fixture", "job_id": None, "completed": 0, "state": "checking",
+                "paused": False, "cancelled": False, "wake": threading.Event()}
+        workbench.book = book
+        workbench.running = True
+        flagged = {"job_id": job["job_id"], "accepted": [1], "flagged": [0], "pending": [],
+                   "audio_frames": 96000, "processed": 2}
+        accepted = {**flagged, "accepted": [0, 1], "flagged": [], "audio_frames": 192000}
+        record = {"job_id": job["job_id"], "book_id": "a" * 64, "title": "Fixture",
+                  "seconds": 9, "chapters": [], "m4b_bytes": 10}
+        with patch.object(native, "persist_inputs"), patch.object(native, "scan", return_value=flagged), \
+                patch.object(native, "master_and_admit") as master:
+            workbench.run_book()
+            self.assertEqual(book["state"], "needs_review")
+            self.assertEqual(book["review_passages"][0]["index"], 0)
+            self.assertFalse(workbench.running)
+            master.assert_not_called()
+        book["cuda_regenerate"] = [0]
+        workbench.running = True
+        with patch.object(native, "persist_inputs"), patch.object(native, "scan", side_effect=[flagged, accepted]), \
+                patch.object(native, "regenerate") as regen, \
+                patch.object(native, "master_and_admit", return_value=record) as master:
+            workbench.run_book()
+            regen.assert_called_once_with(config, plan, job["job_id"], 0)
+            master.assert_called_once()
+            self.assertEqual(book["state"], "ready")
+            self.assertEqual(book["assembled"]["book_id"], record["book_id"])
+            self.assertFalse(workbench.running)
 
 
 if __name__ == "__main__":
