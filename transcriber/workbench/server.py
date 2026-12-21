@@ -786,6 +786,7 @@ class Handler(BaseHTTPRequestHandler):
         if not upload and self.path not in ("/api/narrator/start", "/api/narrator/create",
                                             "/api/narrator/pause", "/api/narrator/resume",
                                             "/api/narrator/cancel", "/api/narrator/restore-project", "/api/narrator/deliver",
+                                            "/api/narrator/clear-source",
                                             "/api/narrator/check-index", "/api/narrator/storage",
                                             "/api/narrator/review-accept", "/api/narrator/review-regenerate",
                                             "/api/narrator/review-continue", "/api/narrator/experimental-preview",
@@ -833,6 +834,8 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/narrator/check-index":
                 with self.server.workbench.transcriber() as instance:
                     self.json(narrator.check_index(instance.library, json.loads(raw)))
+            elif self.path == "/api/narrator/clear-source":
+                self.json(narrator.clear_source(json.loads(raw)))
             elif self.path == "/api/narrator/restore-project":
                 self.json(narrator.restore_project(json.loads(raw)))
             elif self.path == "/api/narrator/storage":
