@@ -93,6 +93,7 @@ def navigation(archive, members):
 
 def document_positions(body):
     paragraphs, pieces = [], []
+    has_text = False
     anchors, headings, semantic, candidates = {}, {}, {}, set()
     ids = Counter(value for node in body.iter()
                   for value in set((node.get("id"), node.get(XML_ID), node.get("name")))
@@ -100,8 +101,10 @@ def document_positions(body):
     xml_base = any(XML_BASE in node.attrib for node in body.iter())
 
     def flush():
+        nonlocal has_text
         text = normalized("".join(pieces))
         pieces.clear()
+        has_text = False
         if text:
             paragraphs.append(text)
 
@@ -112,6 +115,7 @@ def document_positions(body):
         if action == "tail":
             if node.tail:
                 pieces.append(node.tail)
+                has_text = has_text or bool(node.tail.strip())
             continue
         if action == "leave":
             if local in BLOCK_TAGS:
@@ -121,7 +125,7 @@ def document_positions(body):
             continue
         if local in BLOCK_TAGS:
             flush()
-        if not normalized("".join(pieces)):
+        if not has_text:
             position = len(paragraphs)
             if not xml_base:
                 for value in set((node.get("id"), node.get(XML_ID), node.get("name"))):
@@ -140,13 +144,12 @@ def document_positions(body):
                     headings.setdefault(position, title)
                     if back_title(title):
                         candidates.add(position)
-                if back_title(title):
-                    candidates.add(position) if any(key in classes for key in ("heading", "title")) else None
             types = set((node.get(EPUB_TYPE) or "").split()) | set((node.get("role") or "").split())
             if types & BACK_TYPES and local in ("body", "section", "div", "aside"):
                 semantic[position] = sorted(types & BACK_TYPES)[0]
         if node.text:
             pieces.append(node.text)
+            has_text = has_text or bool(node.text.strip())
         stack.append(("leave", node))
         for child in reversed(node):
             stack.append(("tail", child))
@@ -200,6 +203,12 @@ def split_document(body, text, navigation_titles):
         if any(start < position and flags[1] for start, flags in starts.items()):
             continue
         starts[position] = (headings.get(position, paragraphs[position]), True, False)
+    for position, title in sorted(headings.items()):
+        if (position not in starts and position < len(paragraphs)
+                and re.fullmatch(r"Chapter\s+\d+(?:[.:]\s*.*|\s+.*)?", title, re.I)
+                and not any(start <= position and flags[1] for start, flags in starts.items())
+                and not any(flags[2] for flags in starts.values())):
+            starts[position] = (title, False, False)
     if 0 in candidates and not starts[0][2]:
         starts[0] = (headings.get(0, paragraphs[0]), True, False)
     ordered = sorted(starts)
