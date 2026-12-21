@@ -109,7 +109,7 @@ def source_summary(source, titles=None, has_cover=False):
             "author": source["author"], "word_count": source["word_count"], "has_cover": has_cover,
             "sections": [{"index": r["index"], "word_count": r["word_count"],
                           "title": (titles or {}).get(r["index"], "Section %d" % (r["index"] + 1)),
-                          "eligible": bool(r["text"].strip()),
+                          "eligible": bool(r["text"].strip()) and (labels is not None or len(r["text"]) <= MAX_SECTION_CHARS),
                           "preview_eligible": bool(r["text"].strip()) and len(r["text"]) <= MAX_SECTION_CHARS,
                           "back_matter": labels[r["index"]]["back_matter"] if labels is not None else False}
                          for r in source["sections"]]}
@@ -160,8 +160,8 @@ def audiobook_plan(source, request, planner=PLANNER_V1):
         raise NarratorUIError("Source changed; select the EPUB again.", 409)
     for index in ordered:
         row = rows[index]
-        if not row["text"].strip():
-            raise NarratorUIError("Choose nonempty sections for the audiobook.")
+        if not row["text"].strip() or (section_labels(source) is None and len(row["text"]) > MAX_SECTION_CHARS):
+            raise NarratorUIError("Choose nonempty sections within the applicable audiobook size limit.")
     review = review_template(source)
     for item in review["sections"]:
         if item["index"] in ordered:
@@ -224,7 +224,7 @@ def workbench_selection(config, source, review, legacy, epub_raw, *, restored=No
     enriched = "note_references" in source["extraction"]
     if section_labels(source) is not None and config.get("planner") == PLANNER_NOTES:
         raise NarratorUIError("Logical EPUB sections are not yet supported by the optional note-aware route. "
-                              "Use the ordinary spoken-v4 route or reimport with legacy extraction.", 409)
+                              "Reimport the EPUB under the configured note-aware route to use legacy extraction.", 409)
     if not enriched and config.get("planner") != PLANNER_NOTES:
         return source, review, workbench_plan(config, source, review, legacy, restored=restored,
                                              book=book, chapter_recovery=chapter_recovery)
