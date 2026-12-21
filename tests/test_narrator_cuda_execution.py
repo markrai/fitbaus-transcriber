@@ -463,6 +463,13 @@ class CudaAdmissionTests(unittest.TestCase):
 
 
 class CudaWorkbenchTests(unittest.TestCase):
+    def test_native_wire_constants_match_wsl_protocol(self):
+        self.assertEqual(native.EXECUTION_STORE, execution.STORE)
+        self.assertEqual(native.RUN_SCHEMA, execution.RUN_SCHEMA)
+        self.assertEqual(native.MASTERED_STORE, mastering.STORE)
+        self.assertEqual(admission.SCHEMA, mastering.SCHEMA)
+        self.assertEqual(native.SCHEMA, bridge.SCHEMA)
+
     def test_scan_partial_and_preview_replay_without_worker(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
