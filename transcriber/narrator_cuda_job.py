@@ -195,8 +195,17 @@ def stage_command(python, module, arguments):
     env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
            "PYTHONPATH": str(ROOT)}
     env.pop("FITBAUS_GPU_OWNER_TOKEN", None)
-    result = subprocess.run([str(python), "-B", "-m", module, *map(str, arguments)], cwd=ROOT, env=env)
-    if result.returncode:
+    # Not subprocess.run: on Ctrl-C it kills the stage after 0.25 s, and the stage is the GPU supervisor,
+    # which must outlive its worker to release the reservation. The worker shares the process group and
+    # receives the same interrupt, so waiting for the stage to exit is bounded by the worker's own exit.
+    process = subprocess.Popen([str(python), "-B", "-m", module, *map(str, arguments)], cwd=ROOT, env=env)
+    try:
+        returncode = process.wait()
+    except KeyboardInterrupt:
+        print("Waiting for the CUDA stage to exit and release its GPU reservation.", file=sys.stderr)
+        process.wait()
+        raise
+    if returncode:
         raise SynthesisError("CUDA worker did not complete; retained evidence can be resumed")
 
 

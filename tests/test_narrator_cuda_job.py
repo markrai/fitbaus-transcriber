@@ -151,6 +151,23 @@ class CudaPolicyJobTests(unittest.TestCase):
         with self.assertRaises(SynthesisError):
             cuda.piece_text(segment, {**span, "spoken_sha256": "0" * 64}, policy)
 
+    def test_interrupt_waits_for_stage_to_release_its_gpu_reservation(self):
+        stage = Mock()
+        stage.wait.side_effect = [KeyboardInterrupt, 130]
+        with patch.object(cuda.subprocess, "Popen", return_value=stage), \
+                patch.object(cuda.subprocess, "run", side_effect=AssertionError("run kills on Ctrl-C")):
+            with self.assertRaises(KeyboardInterrupt):
+                cuda.stage_command("/usr/bin/python3", "transcriber.narrator_cuda_job", ["verify-piece"])
+        self.assertEqual(stage.wait.call_count, 2)
+        stage.kill.assert_not_called()
+        stage.terminate.assert_not_called()
+        stage.send_signal.assert_not_called()
+        stage.wait.side_effect = None
+        stage.wait.return_value = 1
+        with patch.object(cuda.subprocess, "Popen", return_value=stage):
+            with self.assertRaises(SynthesisError):
+                cuda.stage_command("/usr/bin/python3", "transcriber.narrator_cuda_job", ["verify-piece"])
+
 
 if __name__ == "__main__":
     unittest.main()
