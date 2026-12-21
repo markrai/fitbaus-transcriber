@@ -1,4 +1,5 @@
 import argparse
+from copy import copy
 import json
 import os
 import socket
@@ -13,6 +14,7 @@ from contextlib import contextmanager
 
 from .abs_auth import authenticate, getpass, LocalLibrary, LocalAuthError, validated_credentials
 from .remembered_auth import RememberedLogin, CredentialStorageError
+from . import connection_settings
 from transcriber.audiobookshelf import Audiobookshelf, SourceConfig, valid_bearer
 from .gpu_batch import BatchGpuEngine as GpuEngine, GpuBatchError
 from transcriber.gpu_ownership import GpuOwnershipError
@@ -270,15 +272,32 @@ class LocalWorkbench:
             self.transcription_configuration_error = "Local CUDA transcription is unavailable on macOS. Narrator uses native MLX."
         elif not args.server_url and (not args.ssh_host or not args.remote_dir):
             self.transcription_configuration_error = "Configure --server-url or --ssh-host and --remote-dir for transcription."
-        if not args.abs_url:
-            self.configuration_error = "Configure --abs-url or FITBAUS_ABS_URL for Audiobookshelf."
-        else:
-            try:
-                self.args.abs_url = SourceConfig("local", args.abs_url).base_url
-            except ValueError:
-                self.configuration_error = "Invalid configured Audiobookshelf URL."
+        self.explicit_abs_url = False
+        self.connection_notice = ""
+        try:
+            if args.abs_url:
+                self.args.abs_url = connection_settings.checked_url(args.abs_url)
+                self.explicit_abs_url = True
+            else:
+                self.args.abs_url = connection_settings.load_url(root)
+        except (OSError, ValueError, TypeError, RecursionError):
+            self.args.abs_url = None
+            self.connection_notice = "The previous Audiobookshelf address is invalid or unreadable. Enter it again to connect."
+        if not self.args.abs_url:
+            self.configuration_error = "Enter your Audiobookshelf server address to connect."
         self.remembered_login = RememberedLogin(self.args)
         self.remember_notice = ""
+
+    def address_locked(self):
+        return bool(self.args.abs_url and (self.explicit_abs_url or self.args.server_url
+                    or self.args.ssh_host or self.args.remote_dir or self.connected is not None
+                    or self.remembered_login.exists()))
+
+    def remember_available(self):
+        if self.args.abs_url:
+            return self.remembered_login.available
+        local = os.environ.get("LOCALAPPDATA")
+        return sys.platform == "darwin" or (os.name == "nt" and bool(local) and Path(local).is_absolute())
 
     def restore_login(self):
         if self.configuration_error:
@@ -303,10 +322,10 @@ class LocalWorkbench:
         return False
 
     def _state(self):
-        if self.configuration_error:
-            return "unconfigured"
         if self.connecting:
             return "connecting"
+        if self.configuration_error:
+            return "unconfigured"
         if self.connected is None:
             return "signed_out"
         return "expired" if self.connected.library.expired.is_set() else "connected"
@@ -327,7 +346,10 @@ class LocalWorkbench:
                              "transcription_error": transcription_error,
                              "insecure_http": bool(self.args.abs_url and self.args.abs_url.startswith("http://")),
                              "operator_token": bool(self.args.server_url), "can_change": not self._busy(),
-                             "remember_available": self.remembered_login.available,
+                             "abs_url": self.args.abs_url or "",
+                             "address_locked": self.address_locked(),
+                             "connection_notice": self.connection_notice,
+                             "remember_available": self.remember_available(),
                              "remembered": self.remembered_login.exists(),
                              "remember_notice": notice}
             return value
@@ -346,16 +368,14 @@ class LocalWorkbench:
                 self.requests -= 1
 
     def login(self, value, *, restoring=False):
-        if self.configuration_error:
-            raise LocalAuthError(self.configuration_error, 409)
         if not isinstance(value, dict):
             raise LocalAuthError("Invalid authentication request.", 400)
         remember = value.get("remember", False)
         if type(remember) is not bool:
             raise LocalAuthError("Invalid remember-login preference.", 400)
-        if remember and not self.remembered_login.available:
-            raise LocalAuthError("Remembering login requires macOS Keychain or Windows user protection.", 400)
-        supplied = {k: v for k, v in value.items() if k != "remember"}
+        supplied = {k: v for k, v in value.items() if k not in ("remember", "abs_url")}
+        if restoring and "abs_url" in value:
+            raise LocalAuthError("Invalid saved authentication request.", 400)
         if self.args.server_url and supplied.get("operator_token") == "":
             supplied.pop("operator_token")
         saved_session = restoring and supplied.get("method") == "session"
@@ -367,22 +387,34 @@ class LocalWorkbench:
             if refresh is not None and not valid_bearer(refresh):
                 raise LocalAuthError("Invalid saved Audiobookshelf session.", 400)
             supplied["method"] = "token"
-        credentials = validated_credentials(supplied,
-                                            bool(self.args.server_url and "operator_token" in supplied),
-                                            self.args.abs_url.startswith("http://"))
         with self.lock:
             if self._busy():
                 raise LocalAuthError("Wait for the current Transcriber operation to finish.", 409)
             if self._state() == "connected":
                 raise LocalAuthError("Sign out before connecting another account.", 409)
+            try:
+                address = connection_settings.checked_url(value.get("abs_url", self.args.abs_url))
+            except ValueError as error:
+                raise LocalAuthError(str(error), 400) from None
+            changed = address != self.args.abs_url
+            if changed and self.address_locked():
+                raise LocalAuthError("This workspace is bound to its current server. Sign out and forget the saved login first; for a configured transcription transport or launch address, use a separate workspace or change the launch configuration.", 409)
+            candidate = copy(self.args)
+            candidate.abs_url = address
+            storage = RememberedLogin(candidate) if changed else self.remembered_login
+            if remember and not storage.available:
+                raise LocalAuthError("Remembering login requires macOS Keychain or Windows user protection.", 400)
+            credentials = validated_credentials(supplied,
+                                                bool(candidate.server_url and "operator_token" in supplied),
+                                                address.startswith("http://"))
             self.connecting = True
         try:
             try:
                 if credentials["method"] == "password":
-                    library = LocalLibrary.login(self.args.abs_url, "local",
+                    library = LocalLibrary.login(address, "local",
                                                  credentials["username"], credentials["password"])
                 else:
-                    library = LocalLibrary(self.args.abs_url, "local", credentials["token"], refresh)
+                    library = LocalLibrary(address, "local", credentials["token"], refresh)
                 library.authorized(library.source.check_access)
             except SourceError as error:
                 rejected = error.code in ("unauthorized", "forbidden", "login_rejected")
@@ -399,13 +431,24 @@ class LocalWorkbench:
                 raise LocalAuthError("Invalid Audiobookshelf credentials or configuration.", 400) from None
             instance = self.initialize_transcription(library, credentials)
             with self.lock:
+                self.args.abs_url = address
+                self.configuration_error = None
+                self.remembered_login = storage
                 self.connected = instance
                 self.remember_notice = ""
-                if remember:
+                address_saved = True
+                if not restoring:
+                    try:
+                        connection_settings.save_url(self.root, address)
+                        self.connection_notice = ""
+                    except (OSError, ValueError):
+                        address_saved = False
+                        self.connection_notice = "Connected, but the server address could not be saved. Automatic sign-in may not work after restart."
+                if remember and (address_saved or self.explicit_abs_url):
                     library.remember(self.remembered_login, credentials)
                     if not library.renewable():
                         self.remember_notice = "Session saved without a refresh token; sign in again if it expires."
-                elif not restoring:
+                elif not restoring and not remember:
                     try:
                         self.remembered_login.forget()
                     except CredentialStorageError:
@@ -431,7 +474,7 @@ class LocalWorkbench:
                 else:
                     destination = TranscriberServer(self.args.ssh_host, self.args.remote_dir)
                 config = destination.configuration()
-                source = SourceConfig(config["source_id"], self.args.abs_url)
+                source = SourceConfig(config["source_id"], library.source.config.base_url)
                 profile = config["profile"]
             except Exception:
                 error = "Transcriber server unavailable. Check transport and operator access, then reconnect."

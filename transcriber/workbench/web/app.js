@@ -625,7 +625,10 @@ function authControls() {
     const state = localAuth?.state;
     const connected = state === "connected";
     const ready = localAuth?.can_change && !authBusy;
-    const canSignIn = ["signed_out", "expired", "connecting"].includes(state);
+    const canSignIn = ["unconfigured", "signed_out", "expired", "connecting"].includes(state);
+    const address = $("local-url").value.trim();
+    const insecure = /^http:\/\//i.test(address);
+    const validAddress = /^https?:\/\/[^\s]+$/i.test(address);
     const canSignOut = connected || state === "expired" || Boolean(localAuth?.remembered);
     const signingOut = authDialogMode === "signout";
     $("local-login").hidden = signingOut || !canSignIn || authDialogMode === "result";
@@ -633,7 +636,7 @@ function authControls() {
     $("local-signout-note").hidden = !signingOut || !canSignOut;
     $("local-signout").textContent = localAuth?.remembered ?
         (state === "signed_out" ? "Forget saved login" : "Sign out and forget") : "Sign out";
-    $("local-auth-open").textContent = connected ? "Account" : state === "unconfigured" ? "Connection settings" : "Sign in";
+    $("local-auth-open").textContent = connected ? "Account" : "Sign in";
     $("local-auth-open").disabled = !state || authBusy || state === "connecting";
     $("local-signout-open").hidden = !canSignOut;
     $("local-signout-open").disabled = !ready;
@@ -642,23 +645,28 @@ function authControls() {
     const summary = ({
         connected: localAuth?.remembered ? "Connected · remembered" : "Connected",
         signed_out: "Signed out", expired: "Session expired", connecting: "Connecting…",
-        unconfigured: "Not configured"
+        unconfigured: "Not connected"
     })[state] || "Checking connection…";
-    $("local-auth-summary").textContent = summary + (localAuth?.remember_notice || (connected && !transcriptionReady()) ? " · See account" : "");
-    $("local-auth-summary").title = localAuth?.remember_notice || (connected && !transcriptionReady() ? localAuth.transcription_error || "Transcription unavailable" : "");
+    $("local-auth-summary").textContent = summary + (localAuth?.remember_notice || localAuth?.connection_notice || (connected && !transcriptionReady()) ? " · See account" : "");
+    $("local-auth-summary").title = localAuth?.remember_notice || localAuth?.connection_notice || (connected && !transcriptionReady() ? localAuth.transcription_error || "Transcription unavailable" : "");
     $("local-remember-option").hidden = !localAuth?.remember_available;
     $("local-remember").disabled = !ready || !localAuth?.remember_available;
     $("local-remember-note").textContent = localAuth?.operator_token ?
         "Save the backend Audiobookshelf session, HTTP consent and any supplied operator credential using system credential protection." :
         "Save the backend session securely for automatic sign-in on restart.";
     $("local-remember-status").textContent = localAuth?.remember_notice || "";
+    $("local-connection-status").textContent = localAuth?.connection_notice || "";
+    $("local-url").disabled = !ready || Boolean(localAuth?.address_locked);
+    $("local-url-note").textContent = localAuth?.address_locked ?
+        "This connection is bound to the current workspace or launch settings." :
+        "The server address is saved on this computer after a successful sign-in.";
     $("local-signout").disabled = !ready;
-    $("local-connect").disabled = !ready || (localAuth?.insecure_http && !$("local-http-confirm").checked);
+    $("local-connect").disabled = !ready || !validAddress || (insecure && !$("local-http-confirm").checked);
     $("local-method").disabled = !ready;
     $("local-password-fields").hidden = $("local-method").value !== "password";
     $("local-token-field").hidden = $("local-method").value !== "token";
     $("local-operator-field").hidden = !localAuth?.operator_token;
-    $("local-http-warning").hidden = !localAuth?.insecure_http;
+    $("local-http-warning").hidden = !insecure;
     $("local-transcriber-content").hidden = !transcriptionReady();
     $("review-link").hidden = !transcriptionReady();
     for (const id of ["local-username", "local-password", "local-token", "local-operator", "local-http-confirm"]) {
@@ -671,6 +679,7 @@ function showLocalAuth(auth) {
     if (!auth) return;
     const previous = localAuth?.state;
     localAuth = auth;
+    if (!$("local-auth").open) $("local-url").value = auth.abs_url || "";
     if (previous !== auth.state) {
         document.documentElement.dataset.absAuth = auth.state;
         document.dispatchEvent(new Event("workbench:abs-auth"));
@@ -683,8 +692,9 @@ function showLocalAuth(auth) {
         signed_out: "Sign in to Audiobookshelf for transcription and automatic audiobook delivery. Local-only narration does not require sign-in.",
         expired: "Audiobookshelf access expired. Sign in again when the current operation finishes.",
         connecting: "Connecting to the configured servers…",
-        unconfigured: auth.configuration_error
+        unconfigured: "Enter your Audiobookshelf server address, username and password."
     })[auth.state] || "Connection unavailable.";
+    if (auth.abs_url && auth.state === "connected") $("local-auth-status").textContent += " Server: " + auth.abs_url;
     if (auth.state === "connected" && !transcriptionReady()) {
         $("local-auth-status").textContent += " Transcription unavailable: " + (auth.transcription_error || "Reconnect to retry.");
     }
@@ -703,6 +713,7 @@ function initLocalAuth() {
     const dialog = $("local-auth");
     function openAuth(mode) {
         authDialogMode = mode;
+        $("local-url").value = localAuth?.abs_url || "";
         $("local-auth-title").textContent = mode === "signout" ?
             ($("local-signout-open").textContent === "Forget login" ? "Forget saved login?" : "Sign out of Audiobookshelf?") :
             localAuth?.state === "connected" ? "Audiobookshelf account" : "Connect Audiobookshelf";
@@ -727,12 +738,16 @@ function initLocalAuth() {
         clearSecrets();
         authControls();
     });
+    $("local-url").addEventListener("input", () => {
+        clearSecrets();
+        authControls();
+    });
     $("local-http-confirm").addEventListener("change", authControls);
     $("local-login").addEventListener("submit", async event => {
         event.preventDefault();
         if ($("local-login").hidden || $("local-connect").disabled || authBusy) return;
         const method = $("local-method").value;
-        const value = {method, allow_insecure: $("local-http-confirm").checked,
+        const value = {method, abs_url: $("local-url").value.trim(), allow_insecure: $("local-http-confirm").checked,
             remember: Boolean(localAuth?.remember_available && $("local-remember").checked)};
         if (method === "password") {
             value.username = $("local-username").value;

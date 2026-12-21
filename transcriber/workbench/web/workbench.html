@@ -36,6 +36,8 @@
 <p id="local-signout-note" hidden>Signing out stops automatic audiobook delivery until you reconnect. Any saved login on this device will be forgotten, and Workbench will request logout of this renewable session only.</p>
 <button id="local-signout" type="button" class="secondary" hidden disabled>Sign out</button>
 <form id="local-login" hidden autocomplete="off">
+<label class="search" for="local-url">Audiobookshelf server<input id="local-url" type="url" placeholder="http://192.168.1.100:13378" maxlength="2048" required></label>
+<p id="local-url-note" class="muted"></p>
 <label class="search" for="local-method">Authentication method</label>
 <select id="local-method"><option value="password">Username and password</option><option value="token">API key or access token</option></select>
 <div id="local-password-fields">
@@ -52,6 +54,7 @@
 <button id="local-connect" type="submit" disabled>Connect</button>
 </form>
 <p id="local-auth-error" role="alert"></p>
+<p id="local-connection-status" role="status"></p>
 <p id="local-remember-status" role="status"></p>
 </dialog>
 <details id="production-editor" class="workbench-operation">

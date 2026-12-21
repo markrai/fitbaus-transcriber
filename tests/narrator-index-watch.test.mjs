@@ -622,7 +622,7 @@ function localAuthHarness() {
     const start = source.indexOf('\nif (hosted) {\n    document.title');
     assert.ok(start > 0);
     vm.runInContext(source.slice(0, start), context);
-    vm.runInContext('initLocalAuth(); localAuth = {state: "signed_out", can_change: true, remember_available: true, insecure_http: true}; authControls()', context);
+    vm.runInContext('initLocalAuth(); localAuth = {state: "signed_out", can_change: true, remember_available: true, insecure_http: true, abs_url: "http://example.test"}; authControls()', context);
     return {node, context, requests};
 }
 
@@ -663,4 +663,25 @@ test("local transcription batch selection retains the bounded existing admission
     assert.equal(node("start").disabled, true);
     vm.runInContext('selected = new Set(["a"]); running = true; updateActions()', context);
     assert.equal(node("start").disabled, true);
+});
+
+test("unconfigured account opens a URL and credential form with fresh HTTP consent", async () => {
+    const {node, context, requests} = localAuthHarness();
+    vm.runInContext('localAuth = {state: "unconfigured", can_change: true, remember_available: true, abs_url: ""}; authControls()', context);
+    await node("local-auth-open").emit("click");
+    assert.equal(node("local-login").hidden, false);
+    assert.equal(node("local-connect").disabled, true);
+    node("local-url").value = "http://example.test:13378";
+    await node("local-url").emit("input");
+    assert.equal(node("local-http-warning").hidden, false);
+    assert.equal(node("local-connect").disabled, true);
+    node("local-http-confirm").checked = true;
+    await node("local-http-confirm").emit("change");
+    node("local-username").value = "reader";
+    node("local-password").value = "fixture";
+    node("local-remember").checked = true;
+    await node("local-login").emit("submit");
+    assert.equal(requests.length, 1);
+    assert.deepEqual(JSON.parse(requests[0].options.body), {method: "password", abs_url: "http://example.test:13378", allow_insecure: true, remember: true, username: "reader", password: "fixture"});
+    assert.equal(node("local-password").value, "");
 });

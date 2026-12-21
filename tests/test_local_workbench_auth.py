@@ -121,6 +121,49 @@ class LocalAuthTests(unittest.TestCase):
                 self.assertEqual("Local Network" in notice, no_route)
                 storage.forget.assert_not_called()
 
+    def test_first_connection_saves_only_address_and_restores_scope(self):
+        from transcriber.workbench import connection_settings
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("transcriber.workbench.server.LocalLibrary.login") as login, \
+                patch("transcriber.audiobookshelf.Audiobookshelf.check_access"), \
+                patch("transcriber.workbench.server.RememberedLogin") as storage_type:
+            root = Path(directory)
+            storage = Mock(available=True)
+            storage.exists.return_value = False
+            storage_type.return_value = storage
+            local = LocalWorkbench(args(abs_url=None, ssh_host=None, remote_dir=None), root)
+            self.assertEqual(local.status()["auth"]["state"], "unconfigured")
+            url = "http://example.test:13378"
+            library = LocalLibrary(url, "local", "access", "refresh")
+            login.return_value = library
+            with self.assertRaises(LocalAuthError):
+                local.login(credentials(abs_url=url, allow_insecure=False))
+            login.assert_not_called()
+            self.assertFalse((root / connection_settings.NAME).exists())
+            local.login(credentials(abs_url=url, remember=True))
+            self.assertEqual(local.status()["auth"]["abs_url"], url)
+            self.assertEqual(json.loads((root / connection_settings.NAME).read_text()), {"abs_url": url})
+            storage.save.assert_called_once_with({"method": "session", "token": "access", "refresh": "refresh", "allow_insecure": True})
+            restored = LocalWorkbench(args(abs_url=None, ssh_host=None, remote_dir=None), root)
+            self.assertEqual(restored.args.abs_url, url)
+            self.assertEqual(storage_type.call_args.args[0].abs_url, url)
+            pinned = LocalWorkbench(args(abs_url="https://explicit.test"), root)
+            self.assertEqual(pinned.args.abs_url, "https://explicit.test")
+            with self.assertRaises(LocalAuthError):
+                pinned.login(credentials(abs_url="https://other.test"))
+
+    def test_failed_connection_does_not_bind_new_url(self):
+        from transcriber.workbench import connection_settings
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("transcriber.workbench.server.LocalLibrary.login", side_effect=SourceError("login_rejected")):
+            root = Path(directory)
+            local = LocalWorkbench(args(abs_url=None), root)
+            for url in ("http://user:secret@example.test", "file:///etc/passwd", "http://example.test:13378"):
+                with self.assertRaises(LocalAuthError):
+                    local.login(credentials(abs_url=url))
+                self.assertIsNone(local.args.abs_url)
+                self.assertFalse((root / connection_settings.NAME).exists())
+
     def test_terminal_authentication_failure_marks_local_session_expired(self):
         library = LocalLibrary("https://example.test", "home", "fixture-token")
 
