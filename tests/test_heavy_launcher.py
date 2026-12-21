@@ -169,7 +169,7 @@ exit 17
         legacy = self.runtime(self.root / "legacy-heavy" / ".venv" / "bin" / "python")
         self.assert_launch(legacy)
         sibling = self.runtime(self.root.parent / "fitbaus-heavy-transcriber" / ".venv" / "bin" / "python")
-        self.assert_launch(sibling)
+        self.assert_launch(self.root / ".." / "fitbaus-heavy-transcriber" / ".venv" / "bin" / "python")
 
 
 if __name__ == "__main__":
