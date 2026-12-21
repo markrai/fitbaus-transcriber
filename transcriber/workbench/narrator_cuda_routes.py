@@ -88,6 +88,8 @@ def run_bridge(config, plan, job, action, *, index=None, piece=None, attempt=Non
         for name, value in (("index", index), ("piece", piece), ("attempt", attempt)):
             if value is not None:
                 args.extend(("--" + name, str(value)))
+        if action == "regenerate":
+            args.extend(worker_args(config))
         if choices is not None:
             path = Path(temp) / "choices.json"
             narrator.persist(path, canonical(choices))
@@ -95,9 +97,9 @@ def run_bridge(config, plan, job, action, *, index=None, piece=None, attempt=Non
         receipt = narrator.run_command(command(config, "transcriber.narrator_cuda_workbench", args))
         value = read_object(report, MAX_JSON_BYTES)
         if (receipt != {"job_id": value.get("job_id"), "report_sha256": sha(canonical(value))}
-                or not is_digest(value.get("job_id")) or job not in (None, value["job_id"])):
+                or not is_digest(value.get("job_id")) or job not in (None, value["job_id"]) or not is_digest(value["job_id"])):
             raise SynthesisError("CUDA bridge report identity changed")
-        if action == "audio":
+        if action in ("audio", "preview"):
             path = report.with_suffix(".wav")
             size = admission.regular(path).st_size
             if type(value.get("audio_bytes")) is not int or not 0 < size == value["audio_bytes"] <= MAX_AUDIO_BYTES:
@@ -162,9 +164,7 @@ def execute(config, plan, job, max_new, progress):
 
 
 def regenerate(config, plan, job, index):
-    from . import narrator
-    args = ["regenerate", *common(config, plan, job), "--segment", str(index), *worker_args(config)]
-    value = narrator.run_command(command(config, "transcriber.narrator_cuda_completion", args))
+    value = run_bridge(config, plan, job, "regenerate", index=index)
     if value["job_id"] != job or value["segment_index"] != index:
         raise SynthesisError("CUDA recovery result changed")
 
