@@ -16,10 +16,10 @@ from .narrator_synthesis import (
 SCHEMA = "fitbaus.cuda-workbench-report/v1"
 
 
-def scan(root, plan_digest, expected_job=None):
-    base = execution.private_root(root) / plan_digest
+def scan(root, plan_digest, expected_job=None, *, preview_index=None):
     if not is_digest(plan_digest) or (expected_job is not None and not is_digest(expected_job)):
         raise SynthesisError("Invalid CUDA scan identity")
+    base = execution.private_root(root) / plan_digest
     if base.is_symlink() or not base.is_dir():
         raise SynthesisError("Missing CUDA execution directory")
     with job_lock(base):
@@ -47,7 +47,7 @@ def scan(root, plan_digest, expected_job=None):
                 read_object(base / (name + ".json"), execution.STAGE_LIMIT)
         accepted, flagged, pending = [], [], []
         frames = 0
-        previous = None
+        previous = preview = None
         for segment in plan["segments"][:prefix]:
             index = segment["index"]
             before = previous
@@ -62,6 +62,8 @@ def scan(root, plan_digest, expected_job=None):
                     raise SynthesisError("Recovery targets an accepted segment")
                 accepted.append(index)
                 frames += row["frames"]
+                if index == preview_index:
+                    preview = previous[0]
             else:
                 resolved = completion.resolve(base, overlay, job, plan, segment, row, before) if prefix == plan["segment_count"] else None
                 if resolved and resolved["complete"]:
@@ -71,6 +73,10 @@ def scan(root, plan_digest, expected_job=None):
                     flagged.append(index)
                     if resolved and resolved["pending"]:
                         pending.append({"index": index, "action": resolved["pending"]["action"]})
+        if preview_index is not None:
+            if preview is None:
+                raise SynthesisError("CUDA preview audio is not an original accepted checkpoint")
+            return job["job_id"], preview
         return {"schema": SCHEMA, "job_id": job["job_id"], "plan_sha256": plan_digest,
                 "model_sha256": job["model_sha256"], "reference_profile_sha256": job["reference_profile_sha256"],
                 "verifier_sha256": job["verifier_sha256"], "accepted": accepted, "flagged": flagged,
@@ -146,7 +152,7 @@ def approve(base, overlay, job, plan, segment, row, previous, choices, quota):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Private WSL CUDA Workbench bridge")
-    parser.add_argument("action", choices=("scan", "detail", "audio", "approve"))
+    parser.add_argument("action", choices=("scan", "preview", "detail", "audio", "approve", "regenerate"))
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--plan-sha256", required=True)
     parser.add_argument("--expected-job")
@@ -155,6 +161,11 @@ def main(argv=None):
     parser.add_argument("--piece", type=int)
     parser.add_argument("--attempt", type=int)
     parser.add_argument("--choices", type=Path)
+    for name in ("breeze-python", "verifier-python", "breeze-checkout", "model", "profile",
+                 "reference-audio", "reference-text", "verifier-model"):
+        parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--accept-research-license", action="store_true")
+    parser.add_argument("--confirm-turbo-checkpoint", action="store_true")
     args = parser.parse_args(argv)
     try:
         if sys.platform != "linux" or os.environ.get("FITBAUS_GPU_OWNER_TOKEN") is not None:
@@ -163,6 +174,15 @@ def main(argv=None):
             raise SynthesisError("CUDA bridge report must be a new private file")
         if args.action == "scan":
             result = scan(args.work_dir, args.plan_sha256, args.expected_job)
+        elif args.action == "preview":
+            if type(args.index) is not int or args.index < 0:
+                raise SynthesisError("Invalid CUDA preview index")
+            job_id, raw = scan(args.work_dir, args.plan_sha256, args.expected_job, preview_index=args.index)
+            wav = args.output.with_suffix(".wav")
+            if wav.exists() or wav.is_symlink():
+                raise SynthesisError("CUDA bridge WAV must be new")
+            atomic_bytes(wav, raw)
+            result = {"job_id": job_id, "audio_sha256": sha(raw), "audio_bytes": len(raw)}
         else:
             with completion.opened(args.work_dir, args.plan_sha256, args.expected_job) as (base, overlay, job, plan):
                 segment, row, previous = target(base, job, plan, args.index)
@@ -186,8 +206,27 @@ def main(argv=None):
                     quota = execution.Quota(base)
                     if overlay.exists():
                         quota.used += execution.retained_bytes(overlay)
-                    choices = read_object(args.choices, completion.LIMIT)
-                    result = approve(base, overlay, job, plan, segment, row, previous, choices, quota)
+                    if args.action == "approve":
+                        choices = read_object(args.choices, completion.LIMIT)
+                        result = approve(base, overlay, job, plan, segment, row, previous, choices, quota)
+                    else:
+                        names = ("breeze_python", "verifier_python", "breeze_checkout", "model", "profile",
+                                 "reference_audio", "reference_text", "verifier_model")
+                        if (not all(getattr(args, name) is not None for name in names)
+                                or not args.accept_research_license or not args.confirm_turbo_checkpoint):
+                            raise SynthesisError("CUDA regeneration requires original pinned workers")
+                        runtimes = {"generation": research.interpreter_identity(args.breeze_python),
+                                    "verification": research.interpreter_identity(args.verifier_python)}
+                        if runtimes != job["worker_runtimes"]:
+                            raise SynthesisError("CUDA recovery worker environments changed")
+                        for name in ("model_sha256", "reference_profile_sha256", "verifier_sha256"):
+                            setattr(args, name, job[name])
+                        state = completion.resolve(base, overlay, job, plan, segment, row, previous,
+                                                   action="regenerate",
+                                                   workers=execution.BudgetWorkers(research.Workers(args), quota),
+                                                   quota=quota)
+                        result = {"job_id": job["job_id"], "segment_index": segment["index"],
+                                  "unresolved": state["unresolved"]}
         raw = canonical(result)
         if len(raw) > MAX_JSON_BYTES:
             raise SynthesisError("CUDA bridge report exceeds limit")
