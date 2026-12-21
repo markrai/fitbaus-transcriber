@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 import wave
 
+from transcriber import narrator_cuda_completion as completion
 from transcriber import narrator_cuda_execution as execution
 from transcriber import narrator_cuda_generation as generation
 from transcriber import narrator_cuda_job as research
@@ -166,6 +167,127 @@ class CudaExecutionTests(unittest.TestCase):
         self.assertEqual(result["accepted"], 1)
         self.assertEqual(result["remaining"], 0)
         self.assertFalse(result["workbench_admitted"])
+
+
+class ReviewWorkers(Workers):
+    def __init__(self, job):
+        super().__init__(job)
+        self.review_first = True
+        self.routes = []
+
+    def generate(self, output, spoken, route):
+        self.routes.append(route)
+        super().generate(output, spoken, route)
+
+    def verify(self, directory, spoken, context, context_audio):
+        result = super().verify(directory, spoken, context, context_audio)
+        if self.review_first:
+            self.review_first = False
+            verdict = {**result["verdict"], "passed": False, "disposition": "review",
+                       "reasons": ["uncertain"]}
+            return completion.seal({**{k: v for k, v in result.items() if k != "record_sha256"},
+                                    "verdict": verdict}, "record_sha256")
+        return result
+
+
+def review_fixture(root):
+    source, review, plan, job = fixture(2)
+    job = execution.identity(source, review, plan, job["model_sha256"], job["reference_profile_sha256"],
+                             job["verifier_sha256"], job["worker_runtimes"], execution.implementation_identity())
+    workers = ReviewWorkers(job)
+    result = execution.run(root, source, review, plan, job, workers)
+    if result["needs_review"] != 1 or result["accepted"] != 1:
+        raise AssertionError(result)
+    return plan, job, workers
+
+
+def snapshot(directory):
+    return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+
+
+def resolve_first(base, overlay, job, plan, **options):
+    rows = list(completion.original_rows(base, job, plan))
+    segment, row, previous, _ = rows[0]
+    return completion.resolve(base, overlay, job, plan, segment, row, previous, **options)
+
+
+class CudaCompletionTests(unittest.TestCase):
+    def test_targeted_regeneration_and_completion_preserve_original(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            plan, job, workers = review_fixture(root)
+            with completion.opened(root, plan["plan_sha256"], job["job_id"]) as (base, overlay, job, plan):
+                before = snapshot(base)
+                state = completion.complete_book(base, overlay, job, plan, None)
+                self.assertEqual(state["unresolved_segments"], [0])
+                quota = execution.Quota(base)
+                result = resolve_first(base, overlay, job, plan, action="regenerate",
+                                       workers=execution.BudgetWorkers(workers, quota), quota=quota)
+                self.assertEqual(result["unresolved"], [])
+                self.assertEqual(workers.generations, 3)
+                self.assertEqual(workers.routes[-1]["seed"], 3007)
+                self.assertEqual(workers.routes[-1]["rounds"], 1)
+                self.assertEqual(result["complete"]["pieces"][0]["authority"], "risk-v3")
+                sealed = completion.complete_book(base, overlay, job, plan, quota, seal_book=True)
+                self.assertEqual(sealed["state"], "resolved")
+                self.assertTrue(sealed["sealed"])
+                retained = snapshot(overlay)
+                self.assertEqual(completion.complete_book(base, overlay, job, plan, quota), sealed)
+                self.assertEqual(snapshot(overlay), retained)
+                self.assertEqual(snapshot(base), before)
+                self.assertEqual(workers.generations, 3)
+                self.assertEqual(workers.verifications, 3)
+
+    def test_interrupted_recovery_reuses_saved_wav(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            plan, job, workers = review_fixture(root)
+            with completion.opened(root, plan["plan_sha256"], job["job_id"]) as (base, overlay, job, plan):
+                before = snapshot(base)
+                quota = execution.Quota(base)
+                bounded = execution.BudgetWorkers(workers, quota)
+                workers.interrupt = True
+                with self.assertRaises(KeyboardInterrupt):
+                    resolve_first(base, overlay, job, plan, action="regenerate", workers=bounded, quota=quota)
+                state = resolve_first(base, overlay, job, plan)
+                self.assertIsNotNone(state["pending"])
+                entry = state["candidates"][0]
+                with self.assertRaises(SynthesisError):
+                    resolve_first(base, overlay, job, plan, action="approve", piece=entry["piece"],
+                                  audio=entry["audio_sha256"], verification=entry["verification_sha256"],
+                                  workers=bounded, quota=quota)
+                self.assertEqual(workers.generations, 3)
+                workers.interrupt = False
+                result = resolve_first(base, overlay, job, plan, action="regenerate", workers=bounded, quota=quota)
+                self.assertEqual(result["unresolved"], [])
+                self.assertIsNone(result["pending"])
+                self.assertEqual(workers.generations, 3)
+                self.assertEqual(snapshot(base), before)
+
+    def test_manual_approval_exact_candidate_without_gpu_and_tamper_refusal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            plan, job, workers = review_fixture(root)
+            with completion.opened(root, plan["plan_sha256"], job["job_id"]) as (base, overlay, job, plan):
+                before = snapshot(base)
+                quota = execution.Quota(base)
+                state = resolve_first(base, overlay, job, plan)
+                entry = state["candidates"][0]
+                with self.assertRaises(SynthesisError):
+                    resolve_first(base, overlay, job, plan, action="approve", piece=entry["piece"],
+                                  audio="0" * 64, verification=entry["verification_sha256"], quota=quota)
+                result = resolve_first(base, overlay, job, plan, action="approve", piece=entry["piece"],
+                                       audio=entry["audio_sha256"], verification=entry["verification_sha256"],
+                                       quota=quota)
+                self.assertEqual(result["complete"]["pieces"][0]["authority"], "operator-listened")
+                self.assertEqual(workers.generations, 2)
+                self.assertEqual(workers.verifications, 2)
+                self.assertEqual(snapshot(base), before)
+                completion.complete_book(base, overlay, job, plan, quota, seal_book=True)
+                marker = overlay / "000000" / "000000" / "result.json"
+                marker.unlink()
+                with self.assertRaises(SynthesisError):
+                    completion.complete_book(base, overlay, job, plan, quota)
 
 
 if __name__ == "__main__":
