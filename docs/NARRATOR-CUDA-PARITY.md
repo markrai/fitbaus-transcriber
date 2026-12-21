@@ -217,3 +217,27 @@ The native adapter copies the source EPUB, ordinary project record, book metadat
 After restarting Workbench, the book is visible through the normal Library. Its existing Audiobookshelf delivery action still requires explicit approval and a valid authenticated destination, and respects any existing saved destination intent. Admission does not create a delivery receipt, send network requests, or change an existing intent. There is no automatic backend selection or CUDA live-job UI in this increment. CP.5D.2 will connect native execution/review controls, progress and mastering to the Workbench lifecycle; the existing Windows legacy and macOS MLX routes remain unchanged.
 
 Portable tests exercise verification-only, native record admission, immutable private source bundle, exact repeat admission, wrong digest and audio corruption refusal. Actual Windows/WSL shared-filesystem admission and Audiobookshelf delivery remain to be physically qualified. No full audiobook, model changes or new dependencies are required.
+
+
+## CP.5D.2: native Workbench CUDA routing
+
+On Windows, add the following four fields to the existing private Narrator JSON (retain all existing Breeze settings, paths and model digest):
+
+```json
+{
+  "verifier_python": "<absolute WSL verifier Python>",
+  "verifier_model": "<absolute WSL CTranslate2 Turbo directory>",
+  "verifier_sha256": "<full retained Turbo directory digest>",
+  "reference_profile_sha256": "<full retained B1 profile digest>"
+}
+```
+
+These are additional fields, not a replacement configuration. Use the actual full pinned values and paths from CP.4 evidence. All four are required together; partial or malformed settings refuse configuration. No model download, installation or guessed checkpoint identity occurs. Windows configurations without these fields retain the existing legacy route, and native macOS continues to use its existing MLX configuration. There is no cross-host remote scheduling. Once configured, ordinary section preview and Create Audiobook select CUDA and sentence-chunks-v2 automatically. Note-aware plans and legacy completed-chapter recovery are not ported. Saved legacy plans/checkpoints are not automatically migrated or replaced.
+
+The Windows UI launches the existing WSL runner using the configured distribution and interpreter. The separate CUDA workspace is `fitbaus-cuda-workbench` alongside the native `fitbaus-narrator-preview` directory. It must be private, Windows/WSL-accessible and have adequate storage; native and WSL paths refer to the same files. The native inputs and stop request remain under the normal Workbench workspace. Progress uses bounded batches and the existing pause/cancel controls, with interruption handled at segment boundaries; a running recovery round may finish before cancellation. Every batch replays the retained prefix and a WSL status scan validates exact checkpoint evidence. This is intentionally conservative; replay overhead on long books and shared-filesystem behavior need physical measurement. Live counts advance on checkpoint events, while accepted audio duration is refreshed after each validated batch. CUDA-specific ETA estimation is not implemented yet.
+
+The existing passage review panel shows unresolved CUDA pieces and retained takes. Listen through the same audio controls; the selected attempt is bound to its exact WAV and verification digests. Hard audio failures cannot be approved. Manual choices apply piece by piece; if an operation is interrupted, reopen review to see the remaining choices and complete the pending operation. The existing review note is required as UI confirmation but is not persisted by the CUDA completion contract. Regeneration is queued and runs on Continue; interrupted regeneration can resume. No already accepted pieces are regenerated. Recovery still uses the original layout and preceding-segment evidence. Experimental MLX local editions and preview snapshots are not exposed on CUDA.
+
+Once every piece is resolved, Workbench seals the completion, masters or verifies the private M4B, and admits the exact bundle while the native job is active. It uses the same native completion/delivery code as the existing routes: local output by default or the previously explicitly approved destination. No new upload implementation or credential path. The standalone CP.5D.1 operator bridge still requires Workbench closed; the integrated route runs inside Workbench's own lifecycle. Existing audiobook deletion operates on the native library, not the separate CUDA evidence store; deleting a native book or project does not erase its private CUDA evidence. A subsequent matching creation may recover the retained CUDA job. Dedicated CUDA storage cleanup is not implemented.
+
+CP.5D.2 repository tests use fake workers and native orchestration mocks, not actual WSL GPU launches. CP.5E must physically qualify the exact Windows configuration, Windows/WSL shared paths and stop markers, preview playback, a short ordinary book across batches/restart, review approval or regeneration if a natural review occurs, sealed mastering and native Library visibility, and explicit Audiobookshelf delivery/indexing. Keep the original CP.4 evidence pinned and unchanged; no full-length run or alternative model is required for the first integrated gate. Do not claim numerical waveform equivalence or production qualification from CI alone.
