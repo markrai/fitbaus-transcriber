@@ -117,3 +117,40 @@ Use the same frozen passages as CP.2. Compare the primary and corroborated readi
 ### Remaining CP.3 integration
 
 The existing MLX job policy and provenance explicitly encode MLX decoder/runtime settings. Passing the CUDA renderer into that job unchanged would mislabel the attempt, and modifying bound MLX symbols could invalidate saved BOBBY jobs. Introduce a distinct CUDA job/contract identity and truthful runtime metadata before wiring in shared presentation, context-aware verification, retry, relayout, checkpoint and recovery orchestration. Do not register CUDA as an MLX policy or write CUDA results to the existing production job store. The CP.3A probe makes no checkpoint, recovery or production acceptance claim.
+
+
+## CP.3B: bounded CUDA policy job
+
+The new `transcriber.narrator_cuda_job` runner connects the CP.2 generation worker to the CP.3A Turbo verifier. It accepts an exact reviewed source, review and sentence-chunks-v2 plan, with at most eight segments. It is not a Workbench route or a production audiobook job.
+
+The runner reuses the existing layout, spoken-v4 presentation, content classification, retry seed/budget, edge-context, risk-v3 and WAV-join functions. The CUDA-specific orchestration follows the existing serial retry/relayout decisions: accept a passing take, stop a piece on a review disposition, retry rejected takes within the policy budget, relayout on over-cap when permitted, and continue to later segments even when one requires review. A renderer failure, including a CP.2 hard context/token-limit refusal, stops the research run rather than creating an unverified attempt or relaxing a limit. There are no human approvals, manual regeneration rounds, targeted repairs, mastering or publication in this bounded runner.
+
+CUDA uses a distinct `fitbaus.narrator-cuda-policy-job/v1` identity in `cuda-parity-research/<job_id>`, not the MLX or legacy CUDA job store. The contract binds the exact reviewed plan, model, B1 profile, Turbo checkpoint, target policy digest, CUDA codec and verifier engine, both worker interpreter/package inventories and a conservative whole-source digest of Narrator modules and linguistic resources. This deliberately means even unrelated Narrator code edits may require a new research job. The MLX policy is the source of shared decision parameters only; no MLX runtime/decode claims are written into the CUDA job. Observed generation runtime and verifier identities must remain stable across attempts.
+
+Each generation and contextual verification uses a separate supervised process in its configured existing Python environment. The parent orchestrator waits for each process to exit before launching the next; GPU ownership is released between them, so another workload may win the reservation and cause the next stage to refuse. No simultaneous renderer and verifier residency, no forced reservation takeover, no persistent model loading. Repeated model loading is intentionally conservative and not a throughput benchmark.
+
+A generated passage is validated and moved from a temporary directory into its attempt directory before verification. An interrupted verifier can reuse the saved generation. A verification record binds the generation receipt, exact audio, preceding accepted context (or silence) and actual verifier identity. Segment markers bind the chosen attempts and joined audio digest; on restart completed markers are reconstructed from retained evidence and must match. Missing or changed completed evidence is refused rather than regenerated. Partial scratch directories from an abrupt interruption are not committed attempts. The store is local research evidence, not tamper-proof attestation. No accepted or reviewed result is promoted as production verified.
+
+### Bounded qualification command
+
+Use a small frozen reviewed fixture, not a full book. Finish the CP.1/2/3A physical gates, then run using the existing isolated environments and previously established digests:
+
+```sh
+/path/to/existing/breeze/python -B -m transcriber.narrator_cuda_job run \
+  --source /private/evidence/source.json --review /private/evidence/review.json \
+  --plan /private/evidence/plan.json --work-dir /private/evidence/cuda-job \
+  --breeze-python /path/to/existing/breeze/python \
+  --verifier-python /path/to/existing/verifier/python \
+  --breeze-checkout /private/existing/breeze-checkout \
+  --model /private/existing/model --model-sha256 EXISTING_OPERATOR_BOUND_SHA256 \
+  --profile /private/existing/B1-profile.json \
+  --reference-audio /private/existing/B1.wav --reference-text /private/existing/B1.txt \
+  --reference-profile-sha256 RETAINED_BOBBY_PROFILE_SHA256 \
+  --verifier-model /private/existing/turbo-ct2 \
+  --verifier-sha256 EXISTING_OPERATOR_BOUND_TURBO_DIRECTORY_SHA256 \
+  --accept-research-license --confirm-turbo-checkpoint
+```
+
+The first JSON line contains the job ID before execution. On an interrupted run, repeat with `--expected-job <original-job-id>` and the same inputs, runtime and source revision. Intermediate worker output is diagnostic; the final run summary is not a production acceptance record. Changing code, assets or environments requires a separate explicitly identified research job.
+
+CP.4 must physically qualify the small fixture, both accepted/review outcomes, real retry and context behavior, interruption/replay and GPU reservation cleanup, and establish the remaining completion/recovery and performance requirements before any Workbench admission. No deployment or changes to BOBBY's contract.
