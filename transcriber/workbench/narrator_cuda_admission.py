@@ -9,9 +9,10 @@ import tempfile
 from transcriber.narrator_qualification import MAX_JSON_BYTES, canonical, is_digest, sha
 from transcriber.narrator_synthesis import SynthesisError, atomic_bytes, read_object, seal
 from transcriber.narrator_source import MAX_SOURCE_BYTES
-from transcriber.narrator_cuda_mastering import SCHEMA, STORE
 from . import audiobook, audiobook_cleanup, audiobook_library, audiobook_lifecycle, audiobook_projects, narrator_timeline
 
+SCHEMA = "fitbaus.cuda-mastering-handoff/v1"
+STORE = "cuda-narrator-mastered"
 ADMISSION = "fitbaus.cuda-library-admission/v1"
 HANDOFF_KEYS = {"schema", "job_id", "plan_sha256", "completion_sha256", "source_sha256",
                 "project_id", "book_id", "m4b_sha256", "m4b_bytes", "timeline_sha256",
