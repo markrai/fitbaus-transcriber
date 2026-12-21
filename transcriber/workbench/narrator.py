@@ -187,6 +187,13 @@ def workbench_plan(config, source, review, legacy, *, restored=None, book=False,
             raise NarratorUIError("This saved project uses a different planner. Restore the original backend configuration.", 409)
         if narrator_routes.saved_job(config, legacy) is not None or narrator_routes.saved_job(config, modern) is not None:
             raise NarratorUIError("Existing narration checkpoints belong to another backend; original audio retained.", 409)
+        if book:
+            inventory = list_projects(config)
+            if inventory["skipped"] or inventory["truncated"]:
+                raise NarratorUIError("Saved project inventory is incomplete.", 409)
+            if legacy["plan_sha256"] != modern["plan_sha256"] and any(
+                    p["plan_sha256"] == legacy["plan_sha256"] for p in inventory["projects"]):
+                raise NarratorUIError("A saved legacy project owns this selection; use its original backend configuration.", 409)
         return modern
     if chapter_recovery and restored is None:
         return legacy
@@ -925,9 +932,10 @@ class NarratorWorkbench:
 
     def status(self):
         try:
-            read_config()
+            config = read_config()
             configuration = None
         except NarratorUIError as error:
+            config = {}
             configuration = str(error)
         with self.lock:
             output = None
@@ -956,9 +964,11 @@ class NarratorWorkbench:
                 if (audiobook.get("local_edition") or {}).get("state") in ("preparing", "building"):
                     state = "Preparing local edition" if audiobook["local_edition"]["state"] == "preparing" else "Mastering local edition"
                 error = audiobook["error"]
+                if self.book and cuda.enabled(self.book["config"]) and audiobook["state"] == "running":
+                    state = "Creating audiobook · CUDA"
             return {"source": source_summary(self.source, self.titles, self.cover is not None), "running": self.running,
                     "state": state, "error": error,
-                    "configuration_error": configuration, "preview": output,
+                    "configuration_error": configuration, "backend": config.get("backend", "legacy"), "preview": output,
                     "automatic_delivery_configured": destination_identity() is not None,
                     "audiobook": audiobook, "recovery": self.recovery,
                     "recovery_error": self.recovery_error,
@@ -1040,8 +1050,6 @@ class NarratorWorkbench:
                 raise NarratorUIError("The selected source could not form a valid preview plan.") from None
             config = read_config()
             self.require_clean_storage(config)
-            if cuda.enabled(config):
-                raise NarratorUIError("CUDA passage preview is not yet enabled; use Create Audiobook for the verified CUDA route.", 409)
             source, review, plan = workbench_selection(config, self.source, review, plan, self.epub_raw)
             self.running = True
             self.state = "running"
@@ -1061,8 +1069,19 @@ class NarratorWorkbench:
         result = None
         error = None
         try:
-            original = {"epub_raw": self.epub_raw} if plan["policy"] == PLANNER_NOTES else {}
-            root, report = render_preview(config, source, review, plan, max_new, **original)
+            if cuda.enabled(config):
+                root = Path(config["work_dir"])
+                cuda.persist_inputs(config, source, review, plan, self.epub_raw)
+                state = cuda.scan(config, plan)
+                if state is None or state["processed"] < plan["segment_count"]:
+                    stop_request_path(config, plan).unlink(missing_ok=True)
+                    state = cuda.execute(config, plan, state["job_id"] if state else None, max_new, None)
+                report = {"job_id": state["job_id"], "completed_segments": len(state["accepted"]),
+                          "accepted_segments": state["accepted"], "needs_review_segments": state["flagged"],
+                          "segment_count": plan["segment_count"], "cuda_preview": True}
+            else:
+                original = {"epub_raw": self.epub_raw} if plan["policy"] == PLANNER_NOTES else {}
+                root, report = render_preview(config, source, review, plan, max_new, **original)
             accepted = report.get("accepted_segments")
             if accepted is not None and (report["needs_review_segments"] or not accepted
                                          or accepted != list(range(len(accepted)))):
@@ -1089,6 +1108,11 @@ class NarratorWorkbench:
                     or not 0 <= index < result["completed_segments"]):
                 raise NarratorUIError("Preview audio unavailable.", 404)
             try:
+                if result.get("cuda_preview"):
+                    config = read_config()
+                    if not cuda.enabled(config) or Path(config["work_dir"]) != root:
+                        raise SynthesisError("CUDA preview configuration changed")
+                    return cuda.run_bridge(config, plan, job, "preview", index=index)
                 return verified_audio(root, plan, result, index)
             except (OSError, SynthesisError, ValueError):
                 raise NarratorUIError("Preview audio failed integrity verification.", 404) from None
