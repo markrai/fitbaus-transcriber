@@ -3,7 +3,8 @@ import io
 import unittest
 import zipfile
 
-from transcriber.narrator_epub_sections import MODE, logical_epub
+from transcriber.enrichment.epub_inventory import EpubError, archive_members
+from transcriber.narrator_epub_sections import MODE, MODE_V3, logical_epub, read_ncx
 from transcriber.narrator_source import prepare_epub
 from transcriber.narrator_synthesis import SynthesisError, checked_source, seal
 from transcriber.workbench.audiobook import epub_presentation
@@ -12,7 +13,7 @@ from transcriber.workbench.narrator import (
 )
 
 
-def fixture(body, *, nav=None, ncx=None, second=None):
+def fixture(body, *, nav=None, ncx=None, second=None, ncx_doctype=""):
     raw = io.BytesIO()
     entries = '<item id="main" href="main.xhtml" media-type="application/xhtml+xml"/>'
     order = '<itemref idref="main"/>'
@@ -44,7 +45,7 @@ def fixture(body, *, nav=None, ncx=None, second=None):
         if nav is not None:
             archive.writestr("OEBPS/nav.xhtml", html('<nav epub:type="toc"><ol>' + nav + '</ol></nav>'))
         if ncx is not None:
-            archive.writestr("OEBPS/toc.ncx", '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">'
+            archive.writestr("OEBPS/toc.ncx", ncx_doctype + '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">'
                              '<navMap>' + ncx + '</navMap></ncx>')
     return raw.getvalue()
 
@@ -119,6 +120,58 @@ class LogicalEpubTests(unittest.TestCase):
         self.assertEqual(len(logical["sections"]), 2)
         self.assertFalse(any(row["back_matter"] for row in logical["extraction"]["logical_sections"]))
         self.assertIn("More text.", logical["sections"][0]["text"])
+
+    def test_standard_ncx_doctype_and_format_characters_preserve_v2_identity(self):
+        entries = "".join(f'<navPoint id="{key}"><navLabel><text>{title}</text></navLabel>'
+                          f'<content src="main.xhtml#{key}"/></navPoint>'
+                          for key, title in (("c", "27. Last chapter"), ("e", "Epilogue"),
+                                             ("n", "Notes"), ("a", "Acknowledgements")))
+        doctype = ('<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" '
+                   '"http://www.daisy.org/z3986/2005/ncx-2005-1.dtd">\n')
+        raw = fixture('<h2 id="c"><a id="c2">\u200c</a>27</h2><p>Chapter text.</p>'
+                      '<div>\u200c</div><h2 id="e">\u200cEpilogue</h2><p>Closing text.</p>'
+                      '<div>\u200c</div><h2 id="n">\u200cNotes</h2><p>Note body.</p>'
+                      '<h2 id="a">\u200cAcknowledgements</h2><p>Thanks.</p>',
+                      ncx=entries, ncx_doctype=doctype)
+        legacy = prepare_epub(raw)
+        old = logical_epub(raw)
+        self.assertEqual(len(old["sections"]), 1)
+        new = logical_epub(raw, mode=MODE_V3)
+        checked_source(new)
+        self.assertEqual(new["extraction"]["reading_order"], MODE_V3)
+        self.assertEqual([r["title"] for r in new["extraction"]["logical_sections"]],
+                         ["27. Last chapter", "Epilogue", "Notes", "Acknowledgements"])
+        self.assertEqual([r["back_matter"] for r in new["extraction"]["logical_sections"]],
+                         [False, False, True, True])
+        self.assertEqual("".join(r["text"] for r in new["sections"]), legacy["sections"][0]["text"])
+        self.assertIn("\u200cNotes", new["sections"][2]["text"])
+        self.assertEqual(new["word_count"], legacy["word_count"])
+        self.assertEqual(new, logical_epub(raw, mode=MODE_V3))
+        self.assertEqual(old, logical_epub(raw, mode=MODE))
+        self.assertNotEqual(old["manifest_sha256"], new["manifest_sha256"])
+
+    def test_v3_heading_fallback_normalizes_only_metadata(self):
+        raw = fixture('<h1>Last chapter</h1><p>Text.</p><h2>\u200cNotes</h2><p>Reference.</p>')
+        legacy = prepare_epub(raw)
+        new = logical_epub(raw, mode=MODE_V3)
+        self.assertEqual(len(new["sections"]), 2)
+        self.assertEqual(new["extraction"]["logical_sections"][1],
+                         {"title": "Notes", "back_matter": True})
+        self.assertEqual("".join(r["text"] for r in new["sections"]), legacy["sections"][0]["text"])
+
+    def test_ncx_rejects_arbitrary_external_and_internal_dtds(self):
+        for declaration, contents in (
+            ('<!DOCTYPE ncx SYSTEM "https://invalid.test/arbitrary.dtd">', ""),
+            ('<!DOCTYPE ncx SYSTEM "file:///private/local.dtd">', ""),
+            ('<!DOCTYPE ncx [<!ENTITY e SYSTEM "file:///private/local.txt">]>', "&e;"),
+            ('<!DOCTYPE ncx SYSTEM "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd" '
+             '[<!ENTITY e "replacement">]>', "&e;"),
+            ('<!DOCTYPE ncx SYSTEM "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd">', "&unknown;"),
+        ):
+            with self.subTest(declaration=declaration), zipfile.ZipFile(io.BytesIO(
+                    fixture("<p>Text.</p>", ncx=contents, ncx_doctype=declaration))) as archive:
+                with self.assertRaises(EpubError):
+                    read_ncx(archive, archive_members(archive), "OEBPS/toc.ncx")
 
     def test_resealed_invalid_ranges_refused(self):
         raw = fixture('<h1 id="a">First</h1><p>Text.</p><h1>Notes</h1><p>References.</p>',
