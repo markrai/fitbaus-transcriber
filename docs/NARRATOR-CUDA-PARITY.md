@@ -200,3 +200,20 @@ The handoff has `workbench_admitted=false` and `publication_authorized=false`. C
 
 Portable regression tests exercise a two-chapter program, exact EPUB and sealed completion admission, standard local book/project records, immutable input stores, replay, corrupted output refusal and failed-encode cleanup. The test encoder is mocked; physical FFmpeg/M4B and Audiobookshelf qualification remain outstanding. Use a short reviewed fixture on TITAN for the subsequent integrated gate, not a full audiobook.
 
+
+
+## CP.5D.1: native Windows library admission
+
+The private CP.5C bundle is now eligible for explicit local admission into the native Windows Workbench library. Close Workbench and ensure no other process is operating on either workspace. From the Windows Python environment used for Workbench, run:
+
+```powershell
+python -B -m transcriber.workbench.narrator_cuda_admission --cuda-work-dir <shared-private-root> --plan-sha256 <plan-digest> --expected-job <job-id> --handoff-sha256 <handoff-digest> --confirm-workbench-closed
+```
+
+The root must be accessible to Windows and the configured WSL distribution, outside the native Workbench workspace and the repository. The existing Narrator configuration supplies WSL distribution and Python. The source, execution, completion and mastering identities must still verify against the original implementation. WSL replays the sealed ledger and checks the existing M4B, project and timeline with `--verify-only`; this cannot encode or synthesize a missing output. Native admission compares the exact returned handoff, validates the existing library inventory and refuses legacy/MLX checkpoint ownership or a different mastered output for the same plan.
+
+The native adapter copies the source EPUB, ordinary project record, book metadata, timeline and hash-checked M4B, retaining an explicit local-only admission record. The book directory appears only after its files are staged and verified. If interrupted between project and book installation, the matching project may remain; repeat the same admission to finish. A completed identical admission is idempotent, and changed evidence is refused. Original private CUDA evidence is retained. Workbench must be closed for this operator-only command; the flag is an explicit operator assertion, not automatic enforcement of exclusive process ownership.
+
+After restarting Workbench, the book is visible through the normal Library. Its existing Audiobookshelf delivery action still requires explicit approval and a valid authenticated destination, and respects any existing saved destination intent. Admission does not create a delivery receipt, send network requests, or change an existing intent. There is no automatic backend selection or CUDA live-job UI in this increment. CP.5D.2 will connect native execution/review controls, progress and mastering to the Workbench lifecycle; the existing Windows legacy and macOS MLX routes remain unchanged.
+
+Portable tests exercise verification-only, native record admission, immutable private source bundle, exact repeat admission, wrong digest and audio corruption refusal. Actual Windows/WSL shared-filesystem admission and Audiobookshelf delivery remain to be physically qualified. No full audiobook, model changes or new dependencies are required.
