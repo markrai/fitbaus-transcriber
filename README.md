@@ -16,7 +16,7 @@ On the GPU workstation, from this repository's root:
 .\heavy.bat
 ```
 
-On Linux with a supported NVIDIA CUDA environment:
+On Linux with a supported NVIDIA CUDA environment, or on Apple Silicon macOS with an existing configured MLX Narrator:
 
 ```sh
 bash heavy.sh
@@ -24,7 +24,7 @@ bash heavy.sh
 
 The launchers use the canonical local Workbench and open the browser at http://127.0.0.1:8780 after the existing server and Audiobookshelf authentication prompts. No new service is installed. Set up Python 3.12, FFmpeg, CUDA and SSH as described in [GPU workstation setup](legacy-heavy/README.md#setup). For a new Windows GPU environment, run `powershell -File legacy-heavy/setup.ps1` once.
 
-The launcher selects an existing GPU Python executable in this order: `FITBAUS_HEAVY_PYTHON` (explicit executable path), the sibling `fitbaus-heavy-transcriber/.venv`, `legacy-heavy/.venv`, then the root `.venv`. It does not install dependencies or silently fall back to system Python. The existing sibling work directory is preferred, then `legacy-heavy/work`, then root `work`; a fresh setup defaults to root `work`. The selected default is printed at startup. Nothing is moved or deleted. Use `FITBAUS_HEAVY_WORK_DIR` or `--work-dir` to select a different directory; the explicit argument takes precedence.
+The launcher honors `FITBAUS_HEAVY_PYTHON` first (explicit executable path). On Windows and Linux it then searches the sibling `fitbaus-heavy-transcriber/.venv`, `legacy-heavy/.venv`, then the root `.venv`. On native Apple Silicon macOS, `heavy.sh` instead reads the `python` executable from the existing MLX Narrator configuration (`~/Library/Application Support/FitBaus/narrator.json` or `FITBAUS_NARRATOR_CONFIG`), checks native arm64 Python 3.12 and MLX/MLX-Audio package availability, and launches the same Workbench. If that configuration or runtime is missing, it fails with setup guidance rather than selecting a CUDA environment. See [native Apple Silicon Narrator setup](docs/NARRATOR.md#experimental-native-apple-silicon-narrator). It does not install dependencies, rewrite configuration or silently fall back to system Python. The existing sibling work directory is preferred, then `legacy-heavy/work`, then root `work`; a fresh setup defaults to root `work`. The selected default is printed at startup. Nothing is moved or deleted. Use `FITBAUS_HEAVY_WORK_DIR` or `--work-dir` to select a different directory; the explicit argument takes precedence.
 
 The existing `FITBAUS_ABS_URL`, `FITBAUS_SSH_HOST` and `FITBAUS_REMOTE_DIR` settings are reused, or supply their equivalent options directly. For example:
 
@@ -32,7 +32,7 @@ The existing `FITBAUS_ABS_URL`, `FITBAUS_SSH_HOST` and `FITBAUS_REMOTE_DIR` sett
 .\heavy.bat --port 8781 --work-dir "D:\Private work"
 ```
 
-Run `heavy.bat --help` (Windows) or `bash heavy.sh --help` (Linux) for the Workbench options. Direct HTTPS publication remains available via `--server-url`. Avoid running multiple workbenches against the same work directory.
+Run `heavy.bat --help` (Windows) or `bash heavy.sh --help` (Linux or configured Apple Silicon macOS) for the Workbench options. Direct HTTPS publication remains available via `--server-url`. Avoid running multiple workbenches against the same work directory.
 
 ## Narrator (local research foundation)
 
