@@ -99,7 +99,11 @@ assert set(assets) == {'/', '/app.js', '/style.css', '/review', '/review.js',
 assert all(raw for _, raw in assets.values())
 assert not any(name in sys.modules for name in
                ('numpy', 'ctranslate2', 'faster_whisper', 'huggingface_hub',
-                'PIL', 'heavy', 'stem', 'shared_checkout', 'torch', 'transcriber.narrator_breeze'))
+                'PIL', 'heavy', 'stem', 'shared_checkout', 'torch', 'transcriber.narrator_breeze',
+                'transcriber.narrator_cuda_job', 'transcriber.narrator_cuda_generation',
+                'transcriber.narrator_cuda_verifier', 'transcriber.narrator_cuda_execution',
+                'transcriber.narrator_cuda_completion', 'transcriber.narrator_cuda_mastering',
+                'transcriber.narrator_cuda_workbench'))
 """
         subprocess.run([sys.executable, "-S", "-c", script], cwd=root,
                        capture_output=True, text=True, check=True, timeout=20)
