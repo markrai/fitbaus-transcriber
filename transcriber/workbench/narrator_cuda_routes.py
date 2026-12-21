@@ -1,12 +1,14 @@
 from pathlib import Path
 import tempfile
 
-from transcriber.narrator_cuda_execution import STORE as EXECUTION_STORE, RUN_SCHEMA
-from transcriber.narrator_cuda_mastering import STORE as MASTERED_STORE
-from transcriber.narrator_cuda_workbench import SCHEMA
 from transcriber.narrator_qualification import MAX_JSON_BYTES, canonical, is_digest, sha
 from transcriber.narrator_synthesis import MAX_AUDIO_BYTES, SynthesisError, read_object
 from . import narrator_cuda_admission as admission
+
+EXECUTION_STORE = "cuda-narrator-execution"
+RUN_SCHEMA = "fitbaus.narrator-cuda-execution-status/v1"
+MASTERED_STORE = admission.STORE
+SCHEMA = "fitbaus.cuda-workbench-report/v1"
 
 KEYS = frozenset(("verifier_python", "verifier_model", "verifier_sha256", "reference_profile_sha256"))
 PATHS = frozenset(("verifier_python", "verifier_model"))
