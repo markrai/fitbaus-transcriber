@@ -27,6 +27,21 @@ STAGE_LIMIT = research.MAX_STAGE_JSON
 GENERATION_BUDGET = MAX_AUDIO_BYTES + 65536 + STAGE_LIMIT
 VERIFICATION_BUDGET = STAGE_LIMIT * 2
 INPUTS = ("source", "review", "plan")
+IMPLEMENTATION_MODULES = (
+    "gpu_ownership", "narrator_breeze", "narrator_content", "narrator_cuda_baseline",
+    "narrator_cuda_execution", "narrator_cuda_generation", "narrator_cuda_job",
+    "narrator_cuda_verifier", "narrator_edges", "narrator_equivalence", "narrator_fidelity",
+    "narrator_lab_text", "narrator_lexicon", "narrator_notes", "narrator_planner",
+    "narrator_policy", "narrator_presentation", "narrator_qualification",
+    "narrator_reference", "narrator_segmentation", "narrator_source", "narrator_synthesis",
+    "narrator_verifier",
+)
+
+
+def implementation_identity():
+    package = Path(__file__).resolve().parent
+    files = [package / (name + ".py") for name in IMPLEMENTATION_MODULES]
+    return sha(canonical({p.name: sha(p.read_bytes()) for p in files}))
 
 
 def identity(source, review, plan, model, reference, verifier, runtimes, implementation):
@@ -68,7 +83,10 @@ def private_root(root):
 
 def retained_bytes(directory):
     total = 0
-    for parent, dirs, files in os.walk(directory, followlinks=False):
+    def fail(error):
+        raise error
+
+    for parent, dirs, files in os.walk(directory, followlinks=False, onerror=fail):
         for name in dirs + files:
             path = Path(parent) / name
             info = path.lstat()
@@ -128,8 +146,10 @@ def commit_inputs(directory, job, inputs, quota):
         path = directory / (key + ".json")
         ensure_regular_destination(path)
         raw = canonical(value)
+        limit = MAX_REVIEW_BYTES if key == "review" else MAX_JSON_BYTES
+        if len(raw) > limit:
+            raise SynthesisError("Canonical CUDA execution input exceeds retained limit")
         if path.exists():
-            limit = MAX_REVIEW_BYTES if key == "review" else MAX_JSON_BYTES
             if canonical(read_object(path, limit)) != raw:
                 raise SynthesisError("Interrupted input sealing found different reviewed input")
         else:
@@ -236,7 +256,7 @@ def main(argv=None):
         runtimes = {"generation": research.interpreter_identity(args.breeze_python),
                     "verification": research.interpreter_identity(args.verifier_python)}
         job = identity(source, review, plan, args.model_sha256, args.reference_profile_sha256,
-                       args.verifier_sha256, runtimes, research.digest_code())
+                       args.verifier_sha256, runtimes, implementation_identity())
         if args.expected_job is not None and args.expected_job != job["job_id"]:
             raise SynthesisError("CUDA execution job identity changed; resume refused")
         print(canonical(job).decode("ascii"), flush=True)
