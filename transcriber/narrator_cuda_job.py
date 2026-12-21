@@ -48,12 +48,16 @@ def interpreter_identity(python):
     script = ("import importlib.metadata as m,json,platform,sys;"
               "print(json.dumps({'python':sys.version,'platform':platform.platform(),"
               "'packages':sorted((d.metadata.get('Name',''),d.version) for d in m.distributions())}))")
-    result = subprocess.run([str(python), "-I", "-B", "-c", script], check=True,
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    env.pop("FITBAUS_GPU_OWNER_TOKEN", None)
+    result = subprocess.run([str(python), "-B", "-c", script], check=True, cwd=ROOT, env=env,
                             capture_output=True, timeout=30)
     return sha(canonical(json.loads(result.stdout)))
 
 
 def job_identity(plan, model, reference, verifier, runtimes, implementation):
+    if not isinstance(runtimes, dict) or set(runtimes) != {"generation", "verification"}:
+        raise SynthesisError("CUDA job requires both worker identities")
     if not all(is_digest(value) for value in (plan.get("plan_sha256"), model, reference,
                                              verifier, implementation, *runtimes.values())):
         raise SynthesisError("CUDA job requires bound plan, assets, implementation and runtimes")
@@ -89,7 +93,7 @@ def context_for(plan, segment, layout, piece, chosen, previous, policy):
     boundary = segment.get("start_boundary") if piece == 0 else None
     if piece:
         before = segment["text"][:span["start"]]
-        if chosen:
+        if len(chosen) == piece:
             previous_span = layout["pieces"][piece - 1]
             context_text = piece_text(segment, previous_span, policy)[0]
             raw, kind = chosen[-1][0], "previous-piece"
@@ -230,18 +234,25 @@ class Workers:
             return read_object(result, MAX_STAGE_JSON)
 
 
-def attempt(directory, job, segment, layout, piece, route, spoken, context, context_audio, workers):
+def attempt(directory, job, segment, layout, piece, route, spoken, context, context_audio, workers, replay_only=False):
     name = f'{segment["index"]:06d}.l{layout["level"]}.p{piece:02d}.a{route["attempt"]:02d}'
     path = directory / name
     if path.is_symlink() or (path.exists() and not path.is_dir()):
         raise SynthesisError("Invalid CUDA attempt destination")
     if not path.exists():
+        if replay_only:
+            raise SynthesisError("Completed CUDA segment is missing generation evidence")
         with tempfile.TemporaryDirectory(prefix=".stage-", dir=directory) as temp:
             output = Path(temp) / "generation"
             workers.generate(output, spoken, route)
             receipt, _ = checked_generation(output, job, spoken, route)
             bind_observed(directory, "generation-runtime", receipt["runtime"])
             os.replace(output, path)
+            fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     receipt, raw = checked_generation(path, job, spoken, route)
     bind_observed(directory, "generation-runtime", receipt["runtime"])
     marker = path / "verification.json"
@@ -249,6 +260,8 @@ def attempt(directory, job, segment, layout, piece, route, spoken, context, cont
     if marker.exists():
         record = read_object(marker, MAX_STAGE_JSON)
     else:
+        if replay_only:
+            raise SynthesisError("Completed CUDA segment is missing verification evidence")
         record = workers.verify(path, spoken, context, context_audio)
         checked_verdict(record, receipt, context, job)
         bind_observed(directory, "verifier-runtime", record["verifier"])
@@ -258,7 +271,7 @@ def attempt(directory, job, segment, layout, piece, route, spoken, context, cont
     return raw, record["record_sha256"], verdict
 
 
-def run_segment(directory, job, plan, segment, previous, workers):
+def run_segment(directory, job, plan, segment, previous, workers, replay_only=False):
     policy = target()
     for level in range(narrator_presentation.MAX_LEVEL + 1):
         layout = narrator_presentation.layout_segment(segment, policy, level)
@@ -271,7 +284,7 @@ def run_segment(directory, job, plan, segment, previous, workers):
             for index in range(narrator_policy.round_size(policy, span["content_class"])):
                 route = generation.attempt_settings(span["content_class"], index)
                 raw, digest, verdict = attempt(directory, job, segment, layout, piece, route,
-                                               spoken, context, context_audio, workers)
+                                               spoken, context, context_audio, workers, replay_only)
                 if verdict["passed"]:
                     accepted = (raw, spoken, digest)
                     break
@@ -317,11 +330,11 @@ def run(root, job, plan, workers):
                 raise SynthesisError("Unexpected uninitialized CUDA job files")
             atomic_bytes(marker, canonical(job))
         for segment in plan["segments"]:
-            evidence, previous = run_segment(directory, job, plan, segment, previous, workers)
-            row = {"job_id": job["job_id"], "segment_index": segment["index"],
-                   "text_sha256": segment["text_sha256"], **evidence}
             path = directory / f'{segment["index"]:06d}.json'
             ensure_regular_destination(path)
+            evidence, previous = run_segment(directory, job, plan, segment, previous, workers, replay_only=path.exists())
+            row = {"job_id": job["job_id"], "segment_index": segment["index"],
+                   "text_sha256": segment["text_sha256"], **evidence}
             if path.exists():
                 if read_object(path, MAX_STAGE_JSON) != row:
                     raise SynthesisError("Retained CUDA segment marker changed")
