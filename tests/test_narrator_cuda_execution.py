@@ -4,14 +4,17 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import wave
+import zipfile
 
 from transcriber import narrator_cuda_completion as completion
 from transcriber import narrator_cuda_execution as execution
 from transcriber import narrator_cuda_generation as generation
 from transcriber import narrator_cuda_job as research
+from transcriber import narrator_cuda_mastering as mastering
 from transcriber import narrator_cuda_verifier as verification
 from transcriber.narrator_qualification import canonical, sha
-from transcriber.narrator_source import manifest, section
+from transcriber.narrator_source import manifest, prepare_epub, section
+from transcriber.workbench import audiobook, audiobook_library, audiobook_projects
 from transcriber.narrator_synthesis import (
     PLANNER_V2, SynthesisError, atomic_bytes, audio_info, create_plan, read_object, review_template,
 )
@@ -288,6 +291,115 @@ class CudaCompletionTests(unittest.TestCase):
                 marker.unlink()
                 with self.assertRaises(SynthesisError):
                     completion.complete_book(base, overlay, job, plan, quota)
+
+
+def mastering_fixture(root):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml",
+                   '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+                   '<rootfile full-path="book.opf" media-type="application/oebps-package+xml"/>'
+                   '</rootfiles></container>')
+        z.writestr("book.opf", '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+                   '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>CUDA fixture</dc:title>'
+                   '<dc:creator>Fixture author</dc:creator></metadata><manifest>'
+                   '<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>'
+                   '<item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>'
+                   '</manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>')
+        for name in ("a", "b"):
+            z.writestr(name + ".xhtml", '<html xmlns="http://www.w3.org/1999/xhtml">'
+                       '<body><p>The quick brown fox jumps over the lazy dog.</p></body></html>')
+    raw = archive.getvalue()
+    source = prepare_epub(raw)
+    review = review_template(source)
+    for row in review["sections"]:
+        row.update(decision="include", reason="Reviewed fixture.")
+    plan = create_plan(source, review, PLANNER_V2)
+    job = execution.identity(source, review, plan, "b" * 64, "c" * 64, "d" * 64,
+                             {"generation": "e" * 64, "verification": "f" * 64},
+                             execution.implementation_identity())
+    workers = Workers(job)
+    state = execution.run(root, source, review, plan, job, workers)
+    if state["state"] != "all_accepted":
+        raise AssertionError(state)
+    return raw, plan, job, workers
+
+
+def fake_master(ffmpeg, program, meta, cover, title, author, output, *, progress, seconds):
+    with wave.open(str(program), "rb") as stream:
+        if stream.getnframes() != 24000 * seconds:
+            raise AssertionError("Program duration changed")
+    output.write_bytes(b"test M4B output")
+    return {"policy": audiobook.LIMITED_MASTERING_POLICY, "target_lufs": audiobook.LOUDNESS_TARGET,
+            "true_peak_limit_dbtp": audiobook.TRUE_PEAK_LIMIT, "input_lufs": -23.0,
+            "input_true_peak_dbtp": -6.0, "gain_db": 4.0, "output_lufs": -19.0,
+            "output_true_peak_dbtp": -3.5, "limiter_ceiling_dbfs": -4.0,
+            "target_met": True, "attempt": 1}
+
+
+class CudaMasteringTests(unittest.TestCase):
+    def test_sealed_completion_mastering_and_delivery_compatible_handoff(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            raw, plan, job, workers = mastering_fixture(root)
+            with completion.opened(root, plan["plan_sha256"], job["job_id"]) as (base, overlay, job, plan):
+                completion.complete_book(base, overlay, job, plan, execution.Quota(base), seal_book=True)
+                before, recovery = snapshot(base), snapshot(overlay)
+            with patch.object(audiobook, "master_default_m4b", side_effect=fake_master) as encode:
+                result = mastering.master(root, plan["plan_sha256"], job["job_id"], raw, ffmpeg="fixture")
+                self.assertEqual(mastering.master(root, plan["plan_sha256"], job["job_id"], raw), result)
+                self.assertEqual(encode.call_count, 1)
+            directory = root / mastering.STORE / plan["plan_sha256"]
+            config = {"work_dir": str(directory)}
+            record, path = audiobook_library.record_for(config, job["job_id"])
+            self.assertEqual(record["book_id"], result["book_id"])
+            self.assertEqual(record["seconds"], 9.0)
+            self.assertEqual(len(record["chapters"]), 2)
+            self.assertEqual(record["chapters"][1]["start_s"], 5.0)
+            self.assertEqual(audiobook_projects.read_project(config, result["project_id"])[1], raw)
+            self.assertFalse(result["publication_authorized"])
+            self.assertFalse(result["workbench_admitted"])
+            self.assertFalse((root / "audiobooks").exists())
+            self.assertFalse((path.parent / "api-delivery.json").exists())
+            self.assertEqual(snapshot(base), before)
+            self.assertEqual(snapshot(overlay), recovery)
+            self.assertEqual(workers.generations, 2)
+            self.assertEqual(workers.verifications, 2)
+            path.write_bytes(b"TEST M4B output")
+            with self.assertRaises(SynthesisError):
+                mastering.master(root, plan["plan_sha256"], job["job_id"], raw)
+
+    def test_requires_sealed_completion_and_exact_epub(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            raw, plan, job, workers = mastering_fixture(root)
+            with patch.object(audiobook, "master_default_m4b") as encode:
+                with self.assertRaisesRegex(SynthesisError, "Seal the fully resolved"):
+                    mastering.master(root, plan["plan_sha256"], job["job_id"], raw)
+                with completion.opened(root, plan["plan_sha256"], job["job_id"]) as (base, overlay, job, plan):
+                    completion.complete_book(base, overlay, job, plan, execution.Quota(base), seal_book=True)
+                with self.assertRaisesRegex(SynthesisError, "exact original EPUB"):
+                    mastering.master(root, plan["plan_sha256"], job["job_id"], raw + b"changed")
+                encode.assert_not_called()
+            self.assertFalse((root / mastering.STORE).exists())
+
+    def test_failed_mastering_does_not_commit_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            raw, plan, job, workers = mastering_fixture(root)
+            with completion.opened(root, plan["plan_sha256"], job["job_id"]) as (base, overlay, job, plan):
+                completion.complete_book(base, overlay, job, plan, execution.Quota(base), seal_book=True)
+                before, recovery = snapshot(base), snapshot(overlay)
+            with patch.object(audiobook, "master_default_m4b", side_effect=SynthesisError("fixture failure")):
+                with self.assertRaisesRegex(SynthesisError, "fixture failure"):
+                    mastering.master(root, plan["plan_sha256"], job["job_id"], raw, ffmpeg="fixture")
+            self.assertFalse((root / mastering.STORE / plan["plan_sha256"]).exists())
+            self.assertEqual(snapshot(base), before)
+            self.assertEqual(snapshot(overlay), recovery)
+            with patch.object(audiobook, "master_default_m4b", side_effect=fake_master):
+                result = mastering.master(root, plan["plan_sha256"], job["job_id"], raw, ffmpeg="fixture")
+            self.assertTrue(result["handoff_sha256"])
 
 
 if __name__ == "__main__":
