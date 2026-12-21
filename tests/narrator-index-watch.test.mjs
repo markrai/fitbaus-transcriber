@@ -244,6 +244,68 @@ test("production controls follow exact active project and terminal state", () =>
     assert.equal(node("book-review-saved").hidden, true);
 });
 
+test("remove EPUB clears the exact server selection and editor without deleting saved projects", async () => {
+    const {context, node, requests} = narratorHarness();
+    vm.runInContext(`
+        current = {manifest_sha256: "a".repeat(64), title: "Alice", sections: [{index: 1, eligible: true}]};
+        bookSelection = [1];
+        restoredSelection = [1];
+        restoredMastered = true;
+        destinationPreference = "saved-library";
+        $("book-reviewed").checked = true;
+        $("book-license").checked = true;
+        $("text").textContent = "Old chapter";
+        $("findings").textContent = "Old findings";
+        $("book-sections").children = [{}];
+        controls();
+        api = async (path, options) => {
+            if (path !== "clear-source") throw new Error("Unexpected request");
+            if (JSON.parse(options.body).manifest_sha256 !== "a".repeat(64)) throw new Error("Wrong EPUB");
+            return {cleared: true};
+        };
+        refresh = async () => {};
+    `, context);
+    assert.equal(node("clear-ebook").hidden, false);
+    assert.equal(node("clear-ebook").disabled, false);
+    await vm.runInContext("clearEbook()", context);
+    assert.equal(vm.runInContext("current", context), null);
+    assert.equal(vm.runInContext("restoredSelection", context), null);
+    assert.equal(vm.runInContext("bookSelection.length", context), 0);
+    assert.equal(vm.runInContext("destinationPreference", context), "saved-library");
+    assert.equal(node("book-title").textContent, "Choose an ebook");
+    assert.equal(node("text").textContent, "");
+    assert.equal(node("findings").textContent, "");
+    assert.equal(node("book-sections").children.length, 0);
+    assert.equal(node("book-reviewed").checked, false);
+    assert.equal(node("book-license").checked, false);
+    assert.equal(node("audiobook").hidden, true);
+    assert.equal(node("book-output").hidden, true);
+    assert.equal(node("output").hidden, true);
+    assert.equal(node("clear-ebook").hidden, true);
+    assert.equal(requests.length, 0);
+});
+
+test("remove EPUB preserves selection on server refusal and cannot run during production", async () => {
+    const {context, node} = narratorHarness();
+    vm.runInContext(`
+        current = {manifest_sha256: "a".repeat(64), sections: []};
+        let clearCalls = 0;
+        api = async () => { clearCalls++; throw new Error("The loaded EPUB changed."); };
+        refresh = async () => {};
+        working = true;
+        controls();
+    `, context);
+    assert.equal(node("clear-ebook").disabled, true);
+    await vm.runInContext("clearEbook()", context);
+    assert.equal(vm.runInContext("clearCalls", context), 0);
+    vm.runInContext("working = false; controls()", context);
+    await vm.runInContext("clearEbook()", context);
+    assert.equal(vm.runInContext("clearCalls", context), 1);
+    assert.equal(vm.runInContext("current.manifest_sha256", context), "a".repeat(64));
+    assert.equal(node("narrator-error").textContent, "The loaded EPUB changed.");
+    assert.equal(node("clear-ebook").disabled, false);
+});
+
 test("storage review cannot delete until explicitly confirmed", async () => {
     const {context, node, requests} = narratorHarness();
     vm.runInContext(`
