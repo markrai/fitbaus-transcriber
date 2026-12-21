@@ -15,6 +15,7 @@ from transcriber import narrator_cuda_verifier as verification
 from transcriber.narrator_qualification import canonical, sha
 from transcriber.narrator_source import manifest, prepare_epub, section
 from transcriber.workbench import audiobook, audiobook_library, audiobook_projects
+from transcriber.workbench import narrator_cuda_admission as admission
 from transcriber.narrator_synthesis import (
     PLANNER_V2, SynthesisError, atomic_bytes, audio_info, create_plan, read_object, review_template,
 )
@@ -400,6 +401,62 @@ class CudaMasteringTests(unittest.TestCase):
             with patch.object(audiobook, "master_default_m4b", side_effect=fake_master):
                 result = mastering.master(root, plan["plan_sha256"], job["job_id"], raw, ffmpeg="fixture")
             self.assertTrue(result["handoff_sha256"])
+
+
+class CudaAdmissionTests(unittest.TestCase):
+    def make_bundle(self, root):
+        raw, plan, job, _ = mastering_fixture(root)
+        with completion.opened(root, plan["plan_sha256"], job["job_id"]) as (base, overlay, job, plan):
+            completion.complete_book(base, overlay, job, plan, execution.Quota(base), seal_book=True)
+        with patch.object(audiobook, "master_default_m4b", side_effect=fake_master):
+            handoff = mastering.master(root, plan["plan_sha256"], job["job_id"], raw, ffmpeg="fixture")
+        verified = mastering.verify_handoff(root, plan["plan_sha256"], job["job_id"], raw)
+        self.assertEqual(verified, handoff)
+        return root / mastering.STORE / plan["plan_sha256"], verified
+
+    def test_admit_and_replay_without_publication(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            bundle, handoff = self.make_bundle(root / "private")
+            before = snapshot(bundle)
+            config = {"work_dir": str(root / "native")}
+            opts = {"plan": handoff["plan_sha256"], "job": handoff["job_id"],
+                    "digest": handoff["handoff_sha256"]}
+            receipt = admission.admit(config, bundle, handoff, **opts)
+            self.assertTrue(receipt["workbench_admitted"])
+            self.assertFalse(receipt["publication_authorized"])
+            book, path = audiobook_library.record_for(config, handoff["job_id"])
+            self.assertEqual(book["book_id"], handoff["book_id"])
+            self.assertEqual(audiobook_projects.list_projects(config)["projects"][0]["project_id"],
+                             handoff["project_id"])
+            self.assertFalse((path.parent / "api-delivery.json").exists())
+            self.assertFalse((path.parent / "delivery.json").exists())
+            native_before = snapshot(root / "native")
+            self.assertEqual(admission.admit(config, bundle, handoff, **opts), receipt)
+            self.assertEqual(snapshot(root / "native"), native_before)
+            self.assertEqual(snapshot(bundle), before)
+
+    def test_changed_audio_refused_before_native_commit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            bundle, handoff = self.make_bundle(root / "private")
+            audio_path = bundle / "audiobooks" / handoff["job_id"] / "book.m4b"
+            audio_path.write_bytes(b"TEST M4B output")
+            config = {"work_dir": str(root / "native")}
+            with self.assertRaisesRegex(SynthesisError, "audio changed"):
+                admission.admit(config, bundle, handoff, plan=handoff["plan_sha256"],
+                                job=handoff["job_id"], digest=handoff["handoff_sha256"])
+            self.assertEqual(audiobook_library.list_books(config)["books"], [])
+            self.assertEqual(audiobook_projects.list_projects(config)["projects"], [])
+
+    def test_wrong_handoff_identity_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            bundle, handoff = self.make_bundle(root / "private")
+            with self.assertRaises(SynthesisError):
+                admission.admit({"work_dir": str(root / "native")}, bundle, handoff,
+                                plan=handoff["plan_sha256"], job=handoff["job_id"], digest="0" * 64)
+            self.assertFalse((root / "native").exists())
 
 
 if __name__ == "__main__":
