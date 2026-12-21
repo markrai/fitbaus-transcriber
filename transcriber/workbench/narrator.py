@@ -32,6 +32,7 @@ from . import audiobook_api_delivery as api_delivery, audiobook_delivery_worker
 from . import audiobook_cleanup as cleanup
 from . import audiobook_lifecycle as lifecycle
 from . import narrator_routes, narrator_experimental, narrator_timeline, narrator_local_edition
+from . import narrator_cuda_routes as cuda
 from transcriber import narrator_jobs, narrator_review
 from transcriber.audiobookshelf import SourceError
 from transcriber import gpu_ownership
@@ -75,7 +76,7 @@ def read_config():
         if len(raw) > MAX_CONFIG_BYTES:
             raise ValueError()
         value = json.loads(raw)
-        optional = (narrator_routes.POLICY_KEYS | narrator_routes.PLANNER_KEYS) if native_mlx else frozenset()
+        optional = (narrator_routes.POLICY_KEYS | narrator_routes.PLANNER_KEYS) if native_mlx else cuda.KEYS
         if (not isinstance(value, dict)
                 or set(value) - optional != (MLX_CONFIG_KEYS if native_mlx else CONFIG_KEYS)):
             raise ValueError()
@@ -88,6 +89,12 @@ def read_config():
             narrator_routes.checked_policy_settings(value)
         elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value["distribution"]):
             raise ValueError()
+        if not native_mlx and set(value) & cuda.KEYS:
+            if not cuda.KEYS <= set(value) or any(not is_digest(value[k]) for k in cuda.KEYS - cuda.PATHS):
+                raise ValueError()
+            if any(not PurePosixPath(value[k]).is_absolute() for k in cuda.PATHS):
+                raise ValueError()
+            value["backend"] = "cuda"
         if not is_digest(value["model_sha256"]):
             raise ValueError()
         if any(not PurePosixPath(value[k]).is_absolute() for k in (MLX_PATHS if native_mlx else LINUX_PATHS)):
@@ -172,6 +179,22 @@ def audiobook_plan(source, request, planner=PLANNER_V1):
 
 
 def workbench_plan(config, source, review, legacy, *, restored=None, book=False, chapter_recovery=False):
+    if cuda.enabled(config):
+        if chapter_recovery:
+            raise NarratorUIError("Legacy completed-chapter recovery cannot run on the CUDA route.", 409)
+        modern = create_plan(source, review, PLANNER_V2)
+        if restored is not None and restored != modern["plan_sha256"]:
+            raise NarratorUIError("This saved project uses a different planner. Restore the original backend configuration.", 409)
+        if narrator_routes.saved_job(config, legacy) is not None or narrator_routes.saved_job(config, modern) is not None:
+            raise NarratorUIError("Existing narration checkpoints belong to another backend; original audio retained.", 409)
+        if book:
+            inventory = list_projects(config)
+            if inventory["skipped"] or inventory["truncated"]:
+                raise NarratorUIError("Saved project inventory is incomplete.", 409)
+            if legacy["plan_sha256"] != modern["plan_sha256"] and any(
+                    p["plan_sha256"] == legacy["plan_sha256"] for p in inventory["projects"]):
+                raise NarratorUIError("A saved legacy project owns this selection; use its original backend configuration.", 409)
+        return modern
     if chapter_recovery and restored is None:
         return legacy
     if restored == legacy["plan_sha256"]:
@@ -222,6 +245,8 @@ def workbench_plan(config, source, review, legacy, *, restored=None, book=False,
 
 def workbench_selection(config, source, review, legacy, epub_raw, *, restored=None, book=False, chapter_recovery=False):
     enriched = "note_references" in source["extraction"]
+    if cuda.enabled(config) and enriched:
+        raise NarratorUIError("Note-aware narration remains on the MLX route.", 409)
     if section_labels(source) is not None and config.get("planner") == PLANNER_NOTES:
         raise NarratorUIError("Logical EPUB sections are not yet supported by the optional note-aware route. "
                               "Reimport the EPUB under the configured note-aware route to use legacy extraction.", 409)
@@ -473,7 +498,7 @@ def breeze_failure(tail, returncode):
     return NarratorUIError(f"Breeze exited with code {returncode}. Existing checkpoints were not removed. Check the private runtime diagnostic.")
 
 
-def run_command(command, progress=None, *, failure_log=None):
+def run_command(command, progress=None, *, failure_log=None, progress_prefix=PROGRESS_PREFIX):
     tail = b""
     line = b""
     overflow = False
@@ -496,9 +521,9 @@ def run_command(command, progress=None, *, failure_log=None):
                         line += part
                 if index == len(parts) - 1:
                     continue
-                if not overflow and line.startswith(PROGRESS_PREFIX) and observer_error is None:
+                if not overflow and line.startswith(progress_prefix) and observer_error is None:
                     try:
-                        progress(json.loads(line[len(PROGRESS_PREFIX):]))
+                        progress(json.loads(line[len(progress_prefix):]))
                     except Exception as error:
                         observer_error = error
                 line = b""
@@ -725,6 +750,8 @@ def recover_completed_chapters(config, source, review, plan, original_job_id):
 
 
 def restored_progress(config, plan, source, titles):
+    if cuda.enabled(config) and plan["policy"] == PLANNER_V2:
+        return cuda.restored(config, plan, source, titles)
     root = Path(config["work_dir"])
     directory = root / "narrator-research"
     if root.is_symlink() or directory.is_symlink():
@@ -905,9 +932,10 @@ class NarratorWorkbench:
 
     def status(self):
         try:
-            read_config()
+            config = read_config() or {}
             configuration = None
         except NarratorUIError as error:
+            config = {}
             configuration = str(error)
         with self.lock:
             output = None
@@ -936,9 +964,11 @@ class NarratorWorkbench:
                 if (audiobook.get("local_edition") or {}).get("state") in ("preparing", "building"):
                     state = "Preparing local edition" if audiobook["local_edition"]["state"] == "preparing" else "Mastering local edition"
                 error = audiobook["error"]
+                if self.book and cuda.enabled(self.book["config"]) and audiobook["state"] == "running":
+                    state = "Creating audiobook · CUDA"
             return {"source": source_summary(self.source, self.titles, self.cover is not None), "running": self.running,
                     "state": state, "error": error,
-                    "configuration_error": configuration, "preview": output,
+                    "configuration_error": configuration, "backend": config.get("backend", "legacy"), "preview": output,
                     "automatic_delivery_configured": destination_identity() is not None,
                     "audiobook": audiobook, "recovery": self.recovery,
                     "recovery_error": self.recovery_error,
@@ -1039,8 +1069,19 @@ class NarratorWorkbench:
         result = None
         error = None
         try:
-            original = {"epub_raw": self.epub_raw} if plan["policy"] == PLANNER_NOTES else {}
-            root, report = render_preview(config, source, review, plan, max_new, **original)
+            if cuda.enabled(config):
+                root = Path(config["work_dir"])
+                cuda.persist_inputs(config, source, review, plan, self.epub_raw)
+                state = cuda.scan(config, plan)
+                if state is None or state["processed"] < plan["segment_count"]:
+                    stop_request_path(config, plan).unlink(missing_ok=True)
+                    state = cuda.execute(config, plan, state["job_id"] if state else None, max_new, None)
+                report = {"job_id": state["job_id"], "completed_segments": len(state["accepted"]),
+                          "accepted_segments": state["accepted"], "needs_review_segments": state["flagged"],
+                          "segment_count": plan["segment_count"], "cuda_preview": True}
+            else:
+                original = {"epub_raw": self.epub_raw} if plan["policy"] == PLANNER_NOTES else {}
+                root, report = render_preview(config, source, review, plan, max_new, **original)
             accepted = report.get("accepted_segments")
             if accepted is not None and (report["needs_review_segments"] or not accepted
                                          or accepted != list(range(len(accepted)))):
@@ -1067,6 +1108,11 @@ class NarratorWorkbench:
                     or not 0 <= index < result["completed_segments"]):
                 raise NarratorUIError("Preview audio unavailable.", 404)
             try:
+                if result.get("cuda_preview"):
+                    config = read_config()
+                    if not cuda.enabled(config) or Path(config["work_dir"]) != root:
+                        raise SynthesisError("CUDA preview configuration changed")
+                    return cuda.run_bridge(config, plan, job, "preview", index=index)
                 return verified_audio(root, plan, result, index)
             except (OSError, SynthesisError, ValueError):
                 raise NarratorUIError("Preview audio failed integrity verification.", 404) from None
@@ -1417,6 +1463,14 @@ class NarratorWorkbench:
 
     def review_detail(self, job_id, index):
         with self.lock:
+            if self.book and cuda.enabled(self.book["config"]):
+                book = self.cuda_review_target(job_id, index)
+                try:
+                    detail = cuda.run_bridge(book["config"], book["plan"], job_id, "detail", index=index)
+                    detail["section_title"] = self.titles.get(detail["section_index"], "Section %d" % (detail["section_index"] + 1))
+                    return detail
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    raise NarratorUIError(str(error), 409) from None
             book, directory, job, policy, segment = self.review_target(job_id, index)
             try:
                 return {**narrator_review.detail(directory, job, policy, segment), "text": segment["text"],
@@ -1428,6 +1482,13 @@ class NarratorWorkbench:
 
     def attempt_audio(self, job_id, index, piece, attempt):
         with self.lock:
+            if self.book and cuda.enabled(self.book["config"]):
+                book = self.cuda_review_target(job_id, index)
+                try:
+                    return cuda.run_bridge(book["config"], book["plan"], job_id, "audio",
+                                           index=index, piece=piece, attempt=attempt)
+                except (OSError, ValueError, TypeError, KeyError):
+                    raise NarratorUIError("CUDA attempt audio is unavailable or failed verification.", 404) from None
             _, directory, job, policy, segment = self.review_target(job_id, index)
             try:
                 return narrator_review.attempt_audio(directory, job, policy, segment, piece, attempt)
@@ -1437,6 +1498,20 @@ class NarratorWorkbench:
     def accept_passage(self, request):
         request = self.review_request_fields(request, {"job_id", "index", "choices", "note"})
         with self.lock:
+            if self.book and cuda.enabled(self.book["config"]):
+                book = self.cuda_review_target(request["job_id"], request["index"])
+                if not isinstance(request["note"], str) or not request["note"].strip() or len(request["note"]) > 4096:
+                    raise NarratorUIError("Describe what you checked before accepting.")
+                try:
+                    result = cuda.run_bridge(book["config"], book["plan"], book["job_id"], "approve",
+                                             index=request["index"], choices=request["choices"])
+                    state = cuda.scan(book["config"], book["plan"], book["job_id"])
+                    self.apply_cuda_state(book, state)
+                    book.setdefault("reviewed", set()).add(request["index"])
+                    self.cuda_review_summary(book)
+                    return result
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    raise NarratorUIError(str(error), 409) from None
             book, directory, job, policy, segment = self.review_target(request["job_id"], request["index"])
             try:
                 marker = narrator_review.accept(directory, job, policy, segment, request["choices"], request["note"])
@@ -1455,6 +1530,17 @@ class NarratorWorkbench:
     def regenerate_passage(self, request):
         request = self.review_request_fields(request, {"job_id", "index"})
         with self.lock:
+            if self.book and cuda.enabled(self.book["config"]):
+                book = self.cuda_review_target(request["job_id"], request["index"])
+                try:
+                    detail = cuda.run_bridge(book["config"], book["plan"], book["job_id"], "detail", index=request["index"])
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    raise NarratorUIError(str(error), 409) from None
+                if detail["regeneration_rounds_left"] < 1 or (detail["pending"] and detail["pending"]["action"] != "regenerate"):
+                    raise NarratorUIError("CUDA recovery cannot start another regeneration round.", 409)
+                book.setdefault("regenerating", set()).add(request["index"])
+                self.cuda_review_summary(book)
+                return {"index": request["index"], "state": "pending"}
             book, directory, job, policy, segment = self.review_target(request["job_id"], request["index"])
             refusal = narrator_routes.regeneration_refusal(book["config"], job)
             if refusal:
@@ -1477,6 +1563,8 @@ class NarratorWorkbench:
                 raise NarratorUIError("No audiobook is waiting for passage review.", 409)
             if book["flagged"] and not book.get("regenerating") and not book.get("reviewed"):
                 raise NarratorUIError("Accept or regenerate at least one passage before continuing.", 409)
+            if cuda.enabled(book["config"]):
+                book["cuda_regenerate"] = sorted(book.get("regenerating", ()))
             book.update(state="checking", error=None, review_passages=None, regenerating=set(), reviewed=set(),
                         cancelled=False, paused=False)
             self.running = True
@@ -1526,10 +1614,187 @@ class NarratorWorkbench:
             book["generated"] = generated_before + event["generated_segments"]
             book["audio_frames"] = event["audio_frames"]
 
+    def cuda_review_target(self, job_id, index):
+        book = self.book
+        if (book is None or not cuda.enabled(book["config"]) or self.running or book["state"] != "needs_review"
+                or not is_digest(job_id) or book["job_id"] != job_id or type(index) is not int
+                or index not in book.get("flagged", ()) or index in book.get("regenerating", ())):
+            raise NarratorUIError("CUDA passage review is unavailable.", 409)
+        return book
+
+    def apply_cuda_state(self, book, state):
+        if state is None or book.get("job_id") not in (None, state["job_id"]):
+            raise SynthesisError("CUDA job identity changed")
+        if not set(state["accepted"]) >= book.get("accepted", set()):
+            raise SynthesisError("CUDA accepted checkpoint progress regressed")
+        book.update(job_id=state["job_id"], accepted=set(state["accepted"]), flagged=set(state["flagged"]),
+                    completed=len(state["accepted"]), audio_frames=state["audio_frames"])
+
+    def cuda_review_summary(self, book):
+        segments = book["plan"]["segments"]
+        book["review_passages"] = [{"index": i, "section_index": segments[i]["section_index"],
+                                    "section_title": self.titles.get(segments[i]["section_index"],
+                                                                    "Section %d" % (segments[i]["section_index"] + 1)),
+                                    "text": segments[i]["text"], "reasons": ["needs-review"]}
+                                   for i in sorted(book["flagged"] - book.get("regenerating", set()))]
+
+    def run_cuda_book(self, book):
+        config, source, review, plan = book["config"], book["source"], book["review"], book["plan"]
+
+        def mastering_progress(event):
+            with self.lock:
+                book["mastering_progress"] = event
+
+        try:
+            cuda.persist_inputs(config, source, review, plan, book["epub_raw"])
+            saved = cuda.scan(config, plan, config.get("expected_job_id"))
+            with self.lock:
+                book["policy"] = cuda.POLICY
+                book.setdefault("accepted", set())
+                book.setdefault("flagged", set())
+                if saved:
+                    self.apply_cuda_state(book, saved)
+                queued = set(book.pop("cuda_regenerate", ()))
+                if saved:
+                    queued.update(row["index"] for row in saved["pending"] if row["action"] == "regenerate")
+            for index in sorted(queued):
+                with self.lock:
+                    if book["cancelled"]:
+                        book["state"] = "cancelled"
+                        return
+                    if index not in book["flagged"]:
+                        continue
+                    book["state"] = "checking"
+                cuda.regenerate(config, plan, book["job_id"], index)
+                state = cuda.scan(config, plan, book["job_id"])
+                with self.lock:
+                    self.apply_cuda_state(book, state)
+            while True:
+                with self.lock:
+                    if book["cancelled"]:
+                        book["state"] = "cancelled"
+                        return
+                    if book["paused"]:
+                        book["state"] = "paused"
+                        book["wake"].clear()
+                        wait = True
+                    elif book["completed"] == plan["segment_count"]:
+                        book["state"] = "assembling"
+                        break
+                    elif book["completed"] + len(book["flagged"]) == plan["segment_count"]:
+                        book["state"] = "needs_review"
+                        self.cuda_review_summary(book)
+                        return
+                    else:
+                        wait = False
+                        book["state"] = "running"
+                        stop_request_path(config, plan).unlink(missing_ok=True)
+                        before = book["completed"] + len(book["flagged"])
+                        book["batch_started"] = time.monotonic()
+                if wait:
+                    book["wake"].wait()
+                    continue
+
+                def progress(event):
+                    if event.get("replaying"):
+                        return
+                    with self.lock:
+                        if (event.get("plan_sha256") != plan["plan_sha256"]
+                                or not is_digest(event.get("job_id"))
+                                or book["job_id"] not in (None, event["job_id"])):
+                            raise SynthesisError("CUDA live progress identity changed")
+                        index = event["processed"] - 1
+                        accepted, flagged = book["accepted"], book["flagged"]
+                        if (index != len(accepted) + len(flagged) or not 0 <= index < plan["segment_count"]
+                                or event["new_segments"] != index + 1 - before):
+                            raise SynthesisError("CUDA live progress is not contiguous")
+                        if event["accepted"] == len(accepted) + 1 and event["needs_review"] == len(flagged):
+                            accepted.add(index)
+                        elif event["accepted"] == len(accepted) and event["needs_review"] == len(flagged) + 1:
+                            flagged.add(index)
+                        else:
+                            raise SynthesisError("CUDA live outcome counts disagree")
+                        book["job_id"] = event["job_id"]
+                        book["completed"] = len(accepted)
+
+                try:
+                    state = cuda.execute(config, plan, book["job_id"], AUDIOBOOK_BUDGET, progress)
+                finally:
+                    with self.lock:
+                        book["active_seconds"] = book.get("active_seconds", 0) + time.monotonic() - book.pop("batch_started")
+                with self.lock:
+                    self.apply_cuda_state(book, state)
+                    if state["processed"] <= before and not (book["paused"] or book["cancelled"]):
+                        raise SynthesisError("CUDA execution did not advance")
+            assembled = cuda.master_and_admit(config, plan, book["job_id"], mastering_progress)
+            self.finish_book(book, config, assembled)
+        except NarratorUIError as failure:
+            with self.lock:
+                book.update(error=str(failure), state="failed")
+        except Exception:
+            with self.lock:
+                book.update(error="CUDA audiobook failed; check the pinned WSL runtime, retained evidence and FFmpeg.",
+                            state="failed")
+        finally:
+            with self.lock:
+                if self.book is book:
+                    if plan["plan_sha256"] == self.restored_plan_sha256:
+                        self.recovery = self.recovery_error = None
+                        self.restored_mastered = book["state"] == "ready"
+                    book["ended"] = time.monotonic()
+                    self.running = False
+
+    def finish_book(self, book, config, assembled):
+        with self.lock:
+            book["assembled"] = {
+                "book_id": assembled["book_id"], "title": assembled["title"],
+                "seconds": assembled["seconds"],
+                "chapters": len(assembled["chapters"]),
+                "m4b_bytes": assembled["m4b_bytes"], "mastering": assembled.get("mastering")}
+            book["record"] = assembled
+            automatic = book.get("delivery_destination")
+            api_target = book.get("api_target")
+            if automatic or api_target:
+                book["delivery"] = "transferring"
+        if api_target:
+            def upload_progress(sent, total):
+                with self.lock:
+                    book["delivery_progress"] = {"sent": sent, "total": total}
+
+            try:
+                with self.delivery_lock:
+                    api_delivery.prepare_delivery(config, assembled["job_id"], assembled["book_id"],
+                                                  book["delivery_project"], api_target)
+                    book["api_sender"](config, assembled["job_id"], assembled["book_id"],
+                                       book["delivery_project"], api_target, upload_progress)
+            except Exception:
+                pass
+            finally:
+                summary = api_delivery.api_summary(config, assembled["job_id"], assembled["book_id"])
+                with self.lock:
+                    book["delivery"] = (summary or {}).get("state", "failed")
+                    if book["delivery"] == "indexed":
+                        book["delivery"] = "transferred"
+        elif automatic:
+            try:
+                with self.delivery_lock:
+                    result = deliver_project(config, assembled["job_id"], assembled["book_id"],
+                                             book["delivery_project"], automatic)
+                delivery = "transferred" if result["bundle"] else "audio_only"
+            except Exception:
+                delivery = "failed"
+            with self.lock:
+                book["delivery"] = delivery
+        with self.lock:
+            book["state"] = "ready"
+
+
     def run_book(self):
         with self.lock:
             book = self.book
         config, source, review, plan = book["config"], book["source"], book["review"], book["plan"]
+        if cuda.enabled(config):
+            return self.run_cuda_book(book)
         def mastering_progress(event):
             with self.lock:
                 if self.book is book:
@@ -1685,48 +1950,7 @@ class NarratorWorkbench:
                 report_progress(mastering_progress, "verify_checkpoints", 0, plan["segment_count"])
                 _, assembled = assemble_audiobook(config, source, plan, report, book["epub_raw"],
                                                   progress=mastering_progress)
-                with self.lock:
-                    book["assembled"] = {
-                        "book_id": assembled["book_id"], "title": assembled["title"],
-                        "seconds": assembled["seconds"],
-                        "chapters": len(assembled["chapters"]),
-                        "m4b_bytes": assembled["m4b_bytes"], "mastering": assembled.get("mastering")}
-                    book["record"] = assembled
-                    automatic = book.get("delivery_destination")
-                    api_target = book.get("api_target")
-                    if automatic or api_target:
-                        book["delivery"] = "transferring"
-                if api_target:
-                    def upload_progress(sent, total):
-                        with self.lock:
-                            book["delivery_progress"] = {"sent": sent, "total": total}
-
-                    try:
-                        with self.delivery_lock:
-                            api_delivery.prepare_delivery(config, assembled["job_id"], assembled["book_id"],
-                                                          book["delivery_project"], api_target)
-                            book["api_sender"](config, assembled["job_id"], assembled["book_id"],
-                                               book["delivery_project"], api_target, upload_progress)
-                    except Exception:
-                        pass
-                    finally:
-                        summary = api_delivery.api_summary(config, assembled["job_id"], assembled["book_id"])
-                        with self.lock:
-                            book["delivery"] = (summary or {}).get("state", "failed")
-                            if book["delivery"] == "indexed":
-                                book["delivery"] = "transferred"
-                elif automatic:
-                    try:
-                        with self.delivery_lock:
-                            result = deliver_project(config, assembled["job_id"], assembled["book_id"],
-                                                     book["delivery_project"], automatic)
-                        delivery = "transferred" if result["bundle"] else "audio_only"
-                    except Exception:
-                        delivery = "failed"
-                    with self.lock:
-                        book["delivery"] = delivery
-                with self.lock:
-                    book["state"] = "ready"
+                self.finish_book(book, config, assembled)
         except NarratorUIError as failure:
             with self.lock:
                 book["error"] = str(failure)
