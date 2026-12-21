@@ -166,3 +166,7 @@ ABS.6D: authorize mastered local Workbench derived editions from the collection 
 ABS.6E: scoped server logout of the current renewable session on explicit sign-out/forget, local removal first, clear acknowledgment versus unconfirmed/offline/token-only status, no all-device revocation or automatic logout on shutdown. Physical verification pending.
 
 ABS.6F: Apple Silicon native menu-bar Workbench launcher with explicit existing runtime/configuration, Local Network purpose string, local code signing, opt-in SMAppService login item and graceful quit. No root service, permission bypass or production deployment; actual login/reboot/Keychain/network qualification pending.
+
+### CUDA Narrator parity (CP)
+
+CP.1: read-only TITAN baseline and explicit generation/verification mapping; [qualification procedure](NARRATOR-CUDA-PARITY.md). No runtime or MLX contract changes; physical inventory and mapping review pending. CP.2: distinct CUDA inference adapter and contract with shared policy runner. CP.3: verification, recovery and repair parity under exclusive GPU ownership. CP.4: bounded regression passages and one short end-to-end lifecycle fixture. CP.5: opt-in Workbench promotion after qualification. No new models, voice selection or full-book research cycle.
