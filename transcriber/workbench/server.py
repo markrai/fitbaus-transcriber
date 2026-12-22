@@ -7,6 +7,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from subprocess import TimeoutExpired
 import threading
 import time
 import webbrowser
@@ -431,7 +432,7 @@ class LocalWorkbench:
             except ValueError:
                 raise LocalAuthError("Invalid Audiobookshelf credentials or configuration.", 400) from None
             instance = self.initialize_transcription(library, credentials)
-            instance.source_transport = self.source_transport(credentials)
+            instance.source_transport = instance.server if instance.server is not None else self.source_transport(credentials)
             instance.source_connect_after = 0
             with self.lock:
                 self.args.abs_url = address
@@ -484,7 +485,7 @@ class LocalWorkbench:
             library = SimpleNamespace(source=source, authorized=instance.library.authorized,
                                       get_json=instance.library.get_json)
             return library, transport
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, TimeoutExpired):
             return None
 
     def initialize_transcription(self, library, credentials):
