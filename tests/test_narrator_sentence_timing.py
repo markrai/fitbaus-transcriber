@@ -99,14 +99,18 @@ class SentenceTimingTests(unittest.TestCase):
             piece_audio(raw, {**segment, "checkpoint_audio_sha256": "0" * 64}, row)
 
     def test_piece_timing_cli_flag_and_default(self):
-        for args, enabled in (([], False), (["--piece-timing"], True)):
+        for args, piece, screen in (
+                ([], False, False),
+                (["--piece-timing"], True, False),
+                (["--screen-chunks"], True, True),
+                (["--piece-timing", "--screen-chunks"], True, True)):
             with patch("transcriber.workbench.narrator.read_config", return_value={}), \
                     patch.object(narrator_timing.shutil, "which", return_value="ffprobe"), \
                     patch.object(narrator_timing, "build_candidate", return_value={}) as build, \
                     patch.object(narrator_timing.sys, "stdout", new=io.StringIO()):
                 self.assertEqual(narrator_timing.main(["--job-id", "a" * 64, *args]), 0)
                 build.assert_called_once_with({}, "a" * 64, "ffprobe",
-                                              reconstruct=False, piece_timing=enabled)
+                                              reconstruct=False, piece_timing=piece, screen_chunks=screen)
 
 
 if __name__ == "__main__":
