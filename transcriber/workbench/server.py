@@ -6,6 +6,7 @@ import socket
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 import threading
 import time
 import webbrowser
@@ -430,6 +431,8 @@ class LocalWorkbench:
             except ValueError:
                 raise LocalAuthError("Invalid Audiobookshelf credentials or configuration.", 400) from None
             instance = self.initialize_transcription(library, credentials)
+            instance.source_transport = self.source_transport(credentials)
+            instance.source_connect_after = 0
             with self.lock:
                 self.args.abs_url = address
                 self.configuration_error = None
@@ -456,6 +459,33 @@ class LocalWorkbench:
         finally:
             with self.lock:
                 self.connecting = False
+
+    def source_transport(self, credentials):
+        try:
+            if self.args.server_url and credentials.get("operator_token"):
+                from .direct import DirectTranscriberServer
+                return DirectTranscriberServer(self.args.server_url, credentials["operator_token"])
+            if not self.args.server_url and self.args.ssh_host and self.args.remote_dir:
+                return TranscriberServer(self.args.ssh_host, self.args.remote_dir)
+        except (ValueError, TypeError):
+            pass
+        return None
+
+    def source_connection(self, instance, now):
+        if instance.server is not None:
+            return instance.library, instance.server
+        transport = getattr(instance, "source_transport", None)
+        if transport is None or now < getattr(instance, "source_connect_after", 0):
+            return None
+        instance.source_connect_after = now + 60
+        try:
+            configuration = transport.configuration()
+            source = Audiobookshelf(SourceConfig(configuration["source_id"], instance.library.source.config.base_url))
+            library = SimpleNamespace(source=source, authorized=instance.library.authorized,
+                                      get_json=instance.library.get_json)
+            return library, transport
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            return None
 
     def initialize_transcription(self, library, credentials):
         error = self.transcription_configuration_error
@@ -504,7 +534,7 @@ class LocalWorkbench:
                         now = int(time.time())
                         ordinary = audiobook_delivery_worker.candidates(config, now)
                         derived = audiobook_derived_delivery.due(config, now)
-                        source_due = instance.server is not None and narrator_auto_source.due(config, now)
+                        source_due = narrator_auto_source.due(config, now)
                         if not ordinary and not derived and not source_due:
                             return
                         narrator.running = started = True
@@ -519,7 +549,9 @@ class LocalWorkbench:
                                 if book and book.get("job_id") == completed["parent_job_id"]:
                                     book["local_edition"] = narrator_local_edition.saved(book)
                     if not result and not completed and source_due:
-                        narrator_auto_source.tick(config, instance.library, instance.server)
+                        connection = self.source_connection(instance, now)
+                        if connection is not None:
+                            narrator_auto_source.tick(config, *connection)
                     if result:
                         with narrator.lock:
                             book = narrator.book
@@ -791,7 +823,7 @@ class Handler(BaseHTTPRequestHandler):
                                             "/api/narrator/pause", "/api/narrator/resume",
                                             "/api/narrator/cancel", "/api/narrator/restore-project", "/api/narrator/deliver",
                                             "/api/narrator/clear-source",
-                                            "/api/narrator/check-index", "/api/narrator/storage",
+                                            "/api/narrator/check-index", "/api/narrator/storage", "/api/narrator/source-publication",
                                             "/api/narrator/review-accept", "/api/narrator/review-regenerate",
                                             "/api/narrator/review-continue", "/api/narrator/experimental-preview",
                                             "/api/narrator/local-edition-prepare", "/api/narrator/local-edition-build",
@@ -842,6 +874,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(narrator.clear_source(json.loads(raw)))
             elif self.path == "/api/narrator/restore-project":
                 self.json(narrator.restore_project(json.loads(raw)))
+            elif self.path == "/api/narrator/source-publication":
+                self.json(narrator.resolve_source_publication(json.loads(raw)))
             elif self.path == "/api/narrator/storage":
                 value = json.loads(raw)
                 if isinstance(value, dict) and value.get("action") == "delete" and value.get("kind") == "release":
