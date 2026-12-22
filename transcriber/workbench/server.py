@@ -509,6 +509,7 @@ class LocalWorkbench:
                             return
                         narrator.running = started = True
                     result = audiobook_delivery_worker.tick(config, instance.library) if ordinary else None
+                    completed = None
                     if not result and derived:
                         completed = audiobook_derived_delivery.tick(config, instance.library)
                         if completed:
@@ -517,7 +518,7 @@ class LocalWorkbench:
                                 book = narrator.book
                                 if book and book.get("job_id") == completed["parent_job_id"]:
                                     book["local_edition"] = narrator_local_edition.saved(book)
-                    if not result and not derived and source_due:
+                    if not result and not completed and source_due:
                         narrator_auto_source.tick(config, instance.library, instance.server)
                     if result:
                         with narrator.lock:
