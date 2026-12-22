@@ -13,6 +13,7 @@ from transcriber import narrator_cuda_execution as execution
 from transcriber import narrator_cuda_generation as generation
 from transcriber import narrator_cuda_job as research
 from transcriber import narrator_cuda_mastering as mastering
+from transcriber import narrator_cuda_source_candidate as source_candidate
 from transcriber import narrator_cuda_verifier as verification
 from transcriber import narrator_cuda_workbench as bridge
 from transcriber.narrator_qualification import canonical, sha
@@ -21,6 +22,7 @@ from transcriber.workbench import audiobook, audiobook_library, audiobook_projec
 from transcriber.workbench import audiobook_cleanup as cleanup, audiobook_api_delivery as api_delivery
 from transcriber.workbench import narrator_cuda_admission as admission
 from transcriber.workbench import narrator, narrator_cuda_routes as native
+from transcriber.workbench import narrator_source_binding as source_binding
 from transcriber.narrator_synthesis import (
     PLANNER_V2, SynthesisError, atomic_bytes, audio_info, create_plan, job_lock, read_object, review_template,
 )
@@ -693,6 +695,75 @@ class CudaCleanupTests(unittest.TestCase):
             self.assertEqual(audiobook_projects.list_projects(config)["projects"][0]["project_id"], project)
             self.assertTrue(all(not cleanup.target_path(Path(config["work_dir"]), k, ident).exists()
                                 for k, ident in plan["targets"]))
+
+
+class CudaSourceCandidateTests(unittest.TestCase):
+    def test_candidate_replays_original_source_and_piece_timing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            private = root / "fitbaus-cuda-workbench"
+            bundle, handoff = CudaAdmissionTests.make_bundle(self, private)
+            config = {"work_dir": str(root / "fitbaus-narrator-preview"), "backend": "cuda"}
+            admission.admit(config, bundle, handoff, plan=handoff["plan_sha256"],
+                            job=handoff["job_id"], digest=handoff["handoff_sha256"])
+            before = snapshot(private)
+            frames = 9 * 24000
+            streams = {"streams": [{"codec_name": "aac", "profile": "LC", "sample_rate": "24000",
+                                    "channels": 1, "time_base": "1/24000", "start_pts": 0,
+                                    "duration_ts": frames}]}
+            first = {"packets": [{"pts": -1024, "duration": 1024, "side_data_list": [
+                {"side_data_type": "Skip Samples", "skip_samples": 1024, "discard_padding": 0}]}]}
+
+            def compare(executable, path, plan, timeline, load):
+                self.assertEqual(timeline["program_frames"], frames)
+                for segment in plan["segments"]:
+                    self.assertEqual(load(segment), audio())
+                return {"basis": "fixture-alignment"}
+
+            args = (private, handoff["plan_sha256"], handoff["job_id"], handoff["project_id"],
+                    handoff["book_id"], handoff["handoff_sha256"])
+            with patch.object(source_candidate, "probe_audio", return_value=(streams, first)), \
+                    patch.object(source_candidate, "verify_decoded", side_effect=compare):
+                candidate = source_candidate.build(*args, ffprobe="fixture", ffmpeg="fixture")
+            self.assertEqual(candidate["timing_granularity"], "accepted-piece")
+            self.assertFalse(candidate["publication_authorized"])
+            self.assertEqual([(row["start_frame"], row["end_frame"]) for row in candidate["piece_ranges"]],
+                             [(0, 96000), (120000, 216000)])
+            self.assertEqual([row["text"] for row in candidate["windows"][0]["cues"]],
+                             ["The quick brown fox jumps over the lazy dog."] * 2)
+            self.assertEqual(snapshot(private), before)
+            record, path = audiobook_library.record_for(config, handoff["job_id"])
+
+            def run(command):
+                output = Path(command[command.index("--output") + 1])
+                raw = canonical(candidate)
+                atomic_bytes(output, raw)
+                return {"job_id": record["job_id"], "report_sha256": sha(raw)}
+
+            with patch.object(native, "command", side_effect=lambda config, module, args: [module, *args]), \
+                    patch.object(narrator, "wsl_path", side_effect=lambda config, path: str(path)), \
+                    patch.object(narrator, "run_command", side_effect=run):
+                self.assertEqual(source_binding.cuda_candidate(config, record, path, handoff["project_id"]),
+                                 candidate)
+                timeline_path = path.parent / "source-timeline.json"
+                timeline = read_object(timeline_path, 64 * 1024 * 1024)
+                timeline["program_frames"] += 1
+                atomic_bytes(timeline_path, canonical(timeline))
+                with self.assertRaises(SynthesisError):
+                    source_binding.cuda_candidate(config, record, path, handoff["project_id"])
+
+    def test_candidate_refuses_wrong_handoff_before_decode(self):
+        with tempfile.TemporaryDirectory() as temp:
+            private = Path(temp).resolve()
+            _, handoff = CudaAdmissionTests.make_bundle(self, private)
+            with patch.object(source_candidate, "probe_audio") as probe, \
+                    patch.object(source_candidate, "verify_decoded") as decode:
+                with self.assertRaises(SynthesisError):
+                    source_candidate.build(private, handoff["plan_sha256"], handoff["job_id"],
+                                           handoff["project_id"], handoff["book_id"], "0" * 64,
+                                           ffprobe="fixture", ffmpeg="fixture")
+                probe.assert_not_called()
+                decode.assert_not_called()
 
 
 if __name__ == "__main__":
