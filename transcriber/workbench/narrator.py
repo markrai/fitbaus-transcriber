@@ -2182,6 +2182,10 @@ class NarratorWorkbench:
             for item in result["books"]:
                 api = api_delivery.api_summary(config, item["job_id"], item["book_id"])
                 item["api_delivery"] = api
+                from . import narrator_auto_source
+                source_status = narrator_auto_source.summary(config, item["job_id"], item["book_id"])
+                if source_status is not None:
+                    item["source_publication"] = source_status
                 monitor = audiobook_delivery_worker.summary(config, item["job_id"], item["book_id"])
                 if monitor is not None:
                     item["delivery_monitor"] = monitor

@@ -29,7 +29,8 @@ class DirectTranscriberServer(TranscriberServer):
     def request(self, route, payload=None, token=None, timeout=300):
         headers = {"Authorization": "Bearer " + self.operator_token, "Host": self.url.netloc}
         if payload is not None:
-            if not valid_bearer(token) or not 0 < len(payload) <= MAX_BUNDLE:
+            limit = 64 * 1024 * 1024 if route == "narrator-source" else MAX_BUNDLE
+            if not valid_bearer(token) or not 0 < len(payload) <= limit:
                 raise ValueError("Invalid publication input")
             headers.update({"Content-Type": "application/octet-stream",
                             "X-Audiobookshelf-Token": token,
@@ -67,6 +68,9 @@ class DirectTranscriberServer(TranscriberServer):
         if not re.fullmatch(re.escape(PROFILE_PREFIX) + r"(auto|[a-z]{2})", value["profile"]):
             raise ValueError("Incompatible transcriber server heavy profile")
         return value
+
+    def register_narrator_source(self, token, raw, binding):
+        return self.request("narrator-source", raw, token, timeout=7200)
 
     def transfer(self, kind, token, payload, candidate_id=None, timeout=180):
         if kind not in ("transcript", "visuals", "notation"):
