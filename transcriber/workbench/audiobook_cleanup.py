@@ -137,6 +137,7 @@ def cuda_targets(root, project, *, book=None):
     overlay = paths.get(CUDA_KINDS[1])
     completion = None
     if overlay is not None:
+        operations = 0
         for segment in overlay.iterdir():
             if segment.name == "completion.json":
                 completion = sealed_metadata(segment, "completion_sha256", "fitbaus.cuda-completion/v1")
@@ -148,6 +149,9 @@ def cuda_targets(root, project, *, book=None):
                 raise SynthesisError("Unexpected CUDA recovery directory.")
             safe_directory(segment)
             for operation in segment.iterdir():
+                operations += 1
+                if operations > MAX_FILES:
+                    raise SynthesisError("CUDA recovery inventory limit reached.")
                 if len(operation.name) != 6 or not operation.name.isascii() or not operation.name.isdecimal():
                     raise SynthesisError("Unexpected CUDA recovery operation.")
                 safe_directory(operation)
@@ -294,19 +298,23 @@ def deletion_plan(config, kind, ident):
                         or seal({k: v for k, v in row.items() if k != "plan_sha256"}, "plan_sha256") != row):
                     raise SynthesisError("Narration input ownership cannot be verified.")
                 targets.append(("inputs", plan))
-    cuda_jobs = 0
+    cuda_jobs = {}
     if kind != "output":
         for project in selected:
             owned = cuda_targets(root, project)
             if owned:
-                cuda_jobs += 1
+                job = sealed_metadata(target_path(root, CUDA_KINDS[0], project["plan_sha256"]) / "job.json",
+                                      "job_id", "fitbaus.narrator-cuda-execution-job/v1")
+                if any(row["plan_sha256"] == project["plan_sha256"] for row in jobs.values()):
+                    raise SynthesisError("CUDA and legacy checkpoint ownership conflict.")
+                cuda_jobs[job["job_id"]] = project
                 targets.extend(owned)
-    if jobs:
+    if jobs or cuda_jobs:
         mastered = {book["plan_sha256"] for book in list_books(config)["books"]}
         for project in rows:
             if project["project_id"] not in chosen:
                 intent = read_intent(config, project)
-                if intent and intent["recovery_job"] in jobs and project["plan_sha256"] not in mastered:
+                if intent and intent["recovery_job"] in (jobs.keys() | cuda_jobs.keys()) and project["plan_sha256"] not in mastered:
                     raise SynthesisError("Another unfinished version needs these recovery checkpoints.")
     output_count = 0
     for path in inventory(root, "audiobooks"):
@@ -320,9 +328,13 @@ def deletion_plan(config, kind, ident):
                 if any(row["plan_sha256"] == book["plan_sha256"] for row in rows):
                     raise SynthesisError("Delete the owning narration version instead.")
             elif book["plan_sha256"] not in plans:
-                if path.name in jobs:
+                if path.name in jobs or path.name in cuda_jobs:
                     raise SynthesisError("Mastered output ownership conflicts.")
                 continue
+            if kind != "output" and any(p["plan_sha256"] == book["plan_sha256"] for p in cuda_jobs.values()):
+                if path.name not in cuda_jobs:
+                    raise SynthesisError("Native output and CUDA checkpoint ownership conflict.")
+                cuda_targets(root, cuda_jobs[path.name], book=book)
             output_count += 1
         elif kind == "output" or path.name not in jobs:
             if kind == "output":
@@ -336,7 +348,7 @@ def deletion_plan(config, kind, ident):
     targets.sort()
     total, fingerprint = snapshot(root, targets)
     return {"kind": kind, "identity": ident, "targets": targets, "bytes": total,
-            "project_count": len(selected), "job_count": len(jobs) + cuda_jobs,
+            "project_count": len(selected), "job_count": len(jobs) + len(cuda_jobs),
             "output_count": output_count, "token": fingerprint}
 
 
@@ -460,6 +472,18 @@ def finish_transaction(root, folder):
     allowed = {"transaction.json"} | {staged_name(*t) for t in row["targets"]}
     if any(entry.name not in allowed for entry in folder.iterdir()):
         raise SynthesisError("Unexpected cleanup files; manual recovery required.")
+    if row["schema"] == "fitbaus.narrator-cleanup/v3":
+        releases = [ident for kind, ident in row["targets"] if kind == "local-audio"]
+        if releases:
+            config = {"work_dir": str(root)}
+            record, _ = metadata_for(config, releases[0])
+            if (release_proof(config, record) is None
+                    or any(ident != record["plan_sha256"] for kind, ident in row["targets"] if kind in CUDA_KINDS)
+                    or any(ident != releases[0] for kind, ident in row["targets"] if kind == "narrator-research")):
+                raise SynthesisError("CUDA release journal ownership conflicts.")
+        for kind, ident in row["targets"]:
+            if kind in CUDA_KINDS and row["state"] == "committed" and exists(target_path(root, kind, ident)):
+                raise SynthesisError("Committed CUDA cleanup conflicts with new execution storage.")
     for kind, ident in row["targets"]:
         staged = folder / staged_name(kind, ident)
         if kind == "local-audio":
@@ -481,8 +505,6 @@ def finish_transaction(root, folder):
             elif exists(original):
                 raise SynthesisError("Committed local release conflicts with existing audio.")
             continue
-        if kind in CUDA_KINDS and row["state"] == "committed" and exists(target_path(root, kind, ident)):
-            raise SynthesisError("Committed CUDA cleanup conflicts with new execution storage.")
         if not exists(staged):
             if row["state"] == "staging":
                 original = target_path(root, kind, ident)
