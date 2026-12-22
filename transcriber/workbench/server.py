@@ -26,7 +26,7 @@ from transcriber.enrichment.epub_delivery import DeliveryError, prepare_delivery
 from transcriber.enrichment.companions import CompanionError, choose_epub
 from .visual_review import VisualReview, ReviewError, stage_retained_delivery
 from .narrator import NarratorWorkbench, NarratorUIError, MAX_UPLOAD_BYTES, read_config
-from . import audiobook_delivery_worker, audiobook_derived_delivery
+from . import audiobook_delivery_worker, audiobook_derived_delivery, narrator_auto_source
 from . import audiobook_api_delivery as api_delivery
 from .web_assets import render_local_workbench
 
@@ -504,7 +504,8 @@ class LocalWorkbench:
                         now = int(time.time())
                         ordinary = audiobook_delivery_worker.candidates(config, now)
                         derived = audiobook_derived_delivery.due(config, now)
-                        if not ordinary and not derived:
+                        source_due = instance.server is not None and narrator_auto_source.due(config, now)
+                        if not ordinary and not derived and not source_due:
                             return
                         narrator.running = started = True
                     result = audiobook_delivery_worker.tick(config, instance.library) if ordinary else None
@@ -516,6 +517,8 @@ class LocalWorkbench:
                                 book = narrator.book
                                 if book and book.get("job_id") == completed["parent_job_id"]:
                                     book["local_edition"] = narrator_local_edition.saved(book)
+                    if not result and not derived and source_due:
+                        narrator_auto_source.tick(config, instance.library, instance.server)
                     if result:
                         with narrator.lock:
                             book = narrator.book
