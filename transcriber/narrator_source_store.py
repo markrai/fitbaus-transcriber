@@ -201,6 +201,15 @@ def database_path(data_dir):
     return Path(data_dir) / "narrator-source-staged.sqlite3"
 
 
+def retained_usage(db):
+    count, total = db.execute("SELECT count(*),coalesce(sum(bytes),0) FROM books").fetchone()
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_history'").fetchone():
+        archived, size = db.execute("SELECT count(*),coalesce(sum(bytes),0) FROM source_history").fetchone()
+        count += archived
+        total += size
+    return count, total
+
+
 def stage(data_dir, source, token, raw, expected):
     binding, identity, rows = validate_bundle(raw, expected, source.config)
     snapshot = verify_remote(source, token, binding, identity)
@@ -229,7 +238,7 @@ def stage(data_dir, source, token, raw, expected):
             if existing != (expected, provenance, snapshot, size) or retained != rows:
                 raise ValueError("Narration staging conflict; existing source preserved")
         else:
-            count, total = db.execute("SELECT count(*),coalesce(sum(bytes),0) FROM books").fetchone()
+            count, total = retained_usage(db)
             if count >= MAX_BOOKS or total + size > MAX_STORE_BYTES:
                 raise ValueError("Narration staging quota exceeded")
             db.execute("INSERT INTO books VALUES(?,?,?,?,?)", (key, expected, provenance, snapshot, size))
