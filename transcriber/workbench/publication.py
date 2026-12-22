@@ -1,4 +1,6 @@
 import hashlib
+import json
+import sqlite3
 import re
 import threading
 import time
@@ -12,7 +14,7 @@ from transcriber.visual_delivery import DeliveryError, import_delivery, MAX_CAND
 
 
 ROOT = "/workbench/api/publish/"
-ROUTES = {"configuration", "transcript", "visuals", "notation"}
+ROUTES = {"configuration", "transcript", "visuals", "notation", "narrator-source"}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 QUEUE_ERRORS = {
     "publication_conflict": 409, "background_full": 429, "background_storage_full": 409,
@@ -74,6 +76,13 @@ class Publication:
         if not self.slot.acquire(blocking=False):
             return hosted._error(handler, 429, "publication_busy")
         try:
+            if route == "narrator-source":
+                from transcriber.narrator_source_store import MAX_BUNDLE_BYTES as MAX_SOURCE_BUNDLE
+                from transcriber.narrator_source_publication import register
+                raw, _ = self.read_payload(handler, MAX_SOURCE_BUNDLE)
+                binding_id = json.loads(raw)["binding"]["binding_sha256"]
+                result = register(service.config.data_dir, service.source, tokens[0], raw, binding_id)
+                return hosted._json(handler, 200, result)
             raw, candidate_id = self.read_payload(handler, MAX_BUNDLE_BYTES if route == "transcript"
                                                    else MAX_CANDIDATE_BYTES)
             store = service.background.store
@@ -99,7 +108,7 @@ class Publication:
                                  code if code in QUEUE_ERRORS else "publication_unavailable")
         except (DeliveryError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
             return hosted._error(handler, 400, "invalid_publication")
-        except OSError:
+        except (OSError, sqlite3.Error):
             return hosted._error(handler, 503, "publication_unavailable")
         finally:
             self.slot.release()

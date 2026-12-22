@@ -477,5 +477,94 @@ class NarratorSourceStoreTests(unittest.TestCase):
         handler._json.assert_called_with(404, {"error": UNAVAILABLE})
 
 
+
+class CachedSpeechAnchorTests(unittest.TestCase):
+    def setUp(self):
+        from transcriber.contract import Cue, TranscriptWindow
+        from transcriber.jobs import JobSpec, JobStore
+        from transcriber import narrator_cached_anchor_candidate as anchored
+        self.anchored = anchored
+        self.remote = Remote()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        for key in ("tracks", "audioFiles"):
+            self.remote.item["media"][key][0]["duration"] = 8
+        value = bundle(self.remote)
+        base = value["candidate"]
+        row = base["piece_ranges"][0]
+        text = "The morning sun rose. The evening stars shone."
+        row.update(source_text=text, source_text_sha256=sha(text.encode()),
+                   source_end_char=len(text), end_frame=192000, untrimmed_end_frame=192000)
+        base["timing"]["duration_frames"] = 192000
+        base["windows"] = candidate_windows({}, base["timing"], ranges=[row])
+        base = seal({k: v for k, v in base.items() if k != "candidate_sha256"}, "candidate_sha256")
+        pauses = [[86400, 96000], [124800, 129600]]
+        evidence = [{"segment_index": 0, "piece_index": 0, "source_text_sha256": row["source_text_sha256"],
+                     "audio_sha256": row["audio_sha256"], "pauses": pauses, "cuts": cuts_for(row, pauses)}]
+        self.acoustic = screen.make_candidate(base, evidence)
+        self.binding = seal({**{k: v for k, v in value["binding"].items() if k != "binding_sha256"},
+                             "candidate_sha256": self.acoustic["candidate_sha256"],
+                             "candidate_duration_ms": 8000, "timing_granularity": screen.GRANULARITY,
+                             "refinement_provenance": screen.provenance(self.acoustic)}, "binding_sha256")
+        self.manifest = self.binding["manifest"]
+        identity = self.remote.manifest("book", "token").identity
+        self.profile = "retained-tiny"
+        self.jobs = JobStore(self.root / "queue")
+        self.spec = JobSpec(identity, 0, 8000, self.profile)
+        self.jobs.submit(self.spec)
+        self.jobs.claim(self.spec.id)
+        self.window = TranscriptWindow(identity, 0, 8000, (
+            Cue(0, 5200, "The morning sun rose."),
+            Cue(5400, 8000, "The evening stars shone.")))
+        self.jobs.complete(self.spec.id, self.window)
+
+    def evidence(self, profile=None):
+        from transcriber.narrator_cached_anchors import cached_evidence
+        return cached_evidence(self.jobs.path, self.manifest, profile or self.profile)
+
+    def test_cached_anchors_select_nearby_measured_pause_and_preserve_source(self):
+        evidence = self.evidence()
+        self.assertEqual(len(evidence["windows"]), 1)
+        self.assertEqual(self.acoustic["windows"][0]["cues"][0]["end_ms"], 3800)
+        candidate = self.anchored.make_candidate(self.acoustic, evidence, self.manifest)
+        self.assertEqual(candidate["windows"][0]["cues"][0]["end_ms"], 5300)
+        ranges = self.anchored.validate(candidate, self.manifest)
+        self.assertEqual("".join(r["source_text"] for r in ranges),
+                         self.acoustic["piece_ranges"][0]["source_text"])
+
+    def test_adapter_does_not_mutate_jobs_and_no_matching_profile_preserves_candidate(self):
+        from transcriber.narrator_cached_anchors import refine
+        before = self.jobs.path.read_bytes()
+        raw = canonical({"binding": self.binding, "candidate": self.acoustic})
+        result = refine(self.root, self.remote, "token", raw, self.binding["binding_sha256"], self.profile)
+        self.assertEqual(result["candidate"]["schema"], self.anchored.SCHEMA)
+        self.assertEqual(self.jobs.path.read_bytes(), before)
+        original = refine(self.root, self.remote, "token", raw, self.binding["binding_sha256"], "other")
+        self.assertEqual(original, {"binding": self.binding, "candidate": self.acoustic})
+        self.assertFalse(database_path(self.root).exists())
+
+    def test_revision_mismatch_and_resealed_changed_window_are_rejected(self):
+        evidence = self.evidence()
+        changed = copy.deepcopy(evidence)
+        changed["manifest"]["audio_revision"] = "f" * 64
+        with self.assertRaises(ValueError):
+            self.anchored.make_candidate(self.acoustic, changed, self.manifest)
+        candidate = self.anchored.make_candidate(self.acoustic, evidence, self.manifest)
+        candidate["windows"][0]["cues"][0]["end_ms"] += 1
+        candidate = seal({k: v for k, v in candidate.items() if k != "candidate_sha256"}, "candidate_sha256")
+        with self.assertRaises(ValueError):
+            self.anchored.validate(candidate, self.manifest)
+
+    def test_repeated_or_unmatched_segment_does_not_supply_an_anchor(self):
+        self.assertIsNone(self.anchored.unique_span(
+            ["the", "sun", "rose", "the", "sun", "rose"], ["the", "sun", "rose"]))
+        self.assertIsNone(self.anchored.unique_span(["the", "sun", "rose"], ["sun", "rose"]))
+        row = self.acoustic["piece_ranges"][0]
+        measured = self.acoustic["screen_chunk_refinement"]["pieces"][0]
+        self.assertEqual(self.anchored.anchored_cuts(row, measured, [(0, 124800, "unrelated speech here")]),
+                         measured["cuts"])
+
+
 if __name__ == "__main__":
     unittest.main()

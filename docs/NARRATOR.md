@@ -528,3 +528,35 @@ Run on the configured Transcriber host with existing source authentication (inte
 Existing database rows are preserved; history tables are created lazily. Archived versions count against the existing shared 32-generation and 128 MiB payload quotas. No automatic removal or eviction is introduced; a separate explicit retention policy is required before expanding production use. Readers encountering a concurrent generation change fail with a retryable server error rather than signaling absence (actual withdrawal continues to signal absence). Current Trainer sessions pin a binding and must reopen the book to accept a different generation until client reconciliation is implemented.
 
 SS.2A does not qualify the provisional SS.1 acoustic policy, add speech anchors, change the currently published Muhammad binding or enable automatic publication. SS.2B covers reusable speech anchors and SS.3 remains mandatory for both MLX and CUDA delivery, including retry receipts and cleanup protection.
+
+### SS.2B: retained speech anchors (provisional)
+
+On the configured Transcriber host, a private v5 acoustic source bundle can be refined using already-ready live queue windows for one explicitly selected retained transcription profile:
+
+```sh
+python -m transcriber.narrator_cached_anchors --bundle PRIVATE_ACOUSTIC_BUNDLE --binding-id ACOUSTIC_BINDING --profile EXACT_RETAINED_PROFILE --output PRIVATE_NEW_BUNDLE
+```
+
+Authentication is interactive by default; use `--token-stdin` only when deliberately supplying an existing credential. Output is a new private file, containing source and cached speech text. The command does not publish, withdraw, start transcription, touch job access timestamps or modify checkpoints. It validates the bound source and remote bytes, reads a bounded SQLite snapshot of ready windows for the exact revision and profile, and reuses uniquely matched speech-segment edges to choose nearby measured pauses. It does not invent word timestamps. Missing or ambiguous evidence falls back conservatively; uncovered regions retain acoustic-only timing. A candidate with no changed pieces returns the original bundle. V6 validation reconstructs the acoustic base and anchored windows and checks the speech inventory's identity and provenance.
+
+This is a private candidate policy, not production timing qualification. It handles the retained live queue, including partial coverage; prepared/background stores and optional new speech alignment are not added by this PR. Exact synthesis joins already form the base piece boundaries. Compare with SS.0's frozen implementation and independently qualify across legacy, MLX and CUDA before default activation. SS.2A atomic activation is a separate prerequisite for upgrading an existing publication. SS.3 automatic future preparation, publication and recovery remain mandatory.
+
+
+### SS.3A: automatic first-time source publication (opt-in)
+
+After SS.1 timing qualification and server rollout, set `FITBAUS_NARRATOR_SOURCE_AUTO_PUBLISH=true` in the native Workbench process environment on each creator before starting Workbench. This applies only to newly authorized Audiobookshelf API deliveries. It does not change existing delivery receipts or enqueue a retrospective library sweep. Keep disabled until qualification is complete.
+
+The native delivery worker records a source-publication reservation before authorizing the API upload. After indexing, it uses the verified local mastered audiobook and accepted narration evidence to prepare a screen-chunk candidate, bind it to the exact indexed item, and register it on the configured Transcriber. Both SSH and existing direct publication transports are supported. Direct publication must already be explicitly enabled on the receiver and uses its existing operator and Audiobookshelf authorization checks. SSH uses the existing stage/publish commands. No speech model is run.
+
+The sealed source-publication receipt and private bound bundle live beside the audiobook's API delivery receipt. An interrupted or failed transfer retries the exact retained binding with bounded backoff; a conflicting publication is never replaced automatically. Acknowledgement must identify the exact binding, source, item, revision and window count. Pending publication protects the local mastered audio and checkpoints against release, including across restart and disabling the opt-in. The library API exposes sanitized source publication status independently of audio delivery. Keep the private bundle out of shared repositories and logs.
+
+The creator must remain running or restart with a restored authorized Audiobookshelf session and configured Transcriber transport. If the transport was unavailable during initial connection, reconnect through the existing connection workflow. This phase does not automate filesystem deliveries, old deliveries, timeline replacement, retrospective upgrades, or publication after the creator is shut down. UI controls for publication recovery and an explicit operator resolution for a permanently blocked receipt remain follow-up work. Qualify both creator backends and interruption recovery before enabling the opt-in for production.
+
+
+### SS.3B: recovery and creator-independent publication
+
+The Narrator Library displays read-along publication status separately from audiobook delivery. For pending jobs, **Retry read-along** clears the retry delay without rebuilding a sealed bundle. **Skip read-along** explicitly declines further automatic publication and permits the existing verified local-release workflow. Skipping is terminal for that receipt; it does not withdraw any server publication, including one whose acknowledgement was lost. A stale UI action is rejected against the current sealed receipt. Invalid or corrupt receipts still block cleanup and need operator review.
+
+The delivery worker can reconnect the configured source publication transport independently of local CUDA transcription. In particular, macOS MLX can publish without a local transcription engine. Reconnection uses the existing authenticated session and SSH or direct publication settings, with a bounded reconnect interval; it does not replace the active library session or persist extra credentials. A valid Transcriber destination must be configured at launch and direct publication still requires its existing operator credential. An expired ABS session still requires its normal authentication recovery.
+
+Automatic publication remains opt-in pending cross-route timing and physical end-to-end qualification. Existing unreserved books, filesystem delivery, and manually published timelines are unchanged. No automatic withdrawal, inferred word timing, model downloads or changes to narration contracts are introduced.

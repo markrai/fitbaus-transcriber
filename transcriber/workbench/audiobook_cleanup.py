@@ -364,6 +364,8 @@ def release_plan(config, ident):
     receipt = api_delivery.api_receipt(config, ident, record["book_id"])
     if receipt is None or receipt["state"] not in ("transferred", "indexed"):
         raise SynthesisError("Only confirmed API transfers can be reviewed for local storage release.")
+    from . import narrator_auto_source
+    source_receipt = narrator_auto_source.require_release(config, receipt)
     projects = list_projects(config)
     outputs = list_books(config)
     if projects["skipped"] or projects["truncated"] or outputs["skipped"] or outputs["truncated"]:
@@ -393,7 +395,7 @@ def release_plan(config, ident):
                 raise SynthesisError("An unfinished version needs these checkpoints; release refused.")
     targets.extend(cuda)
     total, fingerprint = snapshot(root, targets)
-    token = sha(canonical([fingerprint, record["book_id"], receipt["project_id"], receipt["target"]]))
+    token = sha(canonical([fingerprint, record["book_id"], receipt["project_id"], receipt["target"], source_receipt]))
     return {"kind": "release", "identity": ident, "targets": targets, "bytes": total,
             "project_count": 0, "job_count": int(exists(job)) + int(bool(cuda)), "output_count": 1, "token": token}
 
