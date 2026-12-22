@@ -512,3 +512,16 @@ The server validates the base candidate seal, every piece identity, bounded paus
 Before enabling SS.1 by default, compare the implementation against the frozen SS.0 code and evidence, then freeze a fresh cross-route test set (legacy Muhammad, versioned MLX Frankenstein, CUDA) before running it. Report boundary coverage and error separately, including fallback cue size and per-book preparation cost. Use independent reference boundaries and record whether human listening was performed. Proposed targets: full original text coverage, mean cue duration 3–8 seconds and p95 transition error at most 1.5 seconds, with adequate sample size and uncertainty reported. Do not call model-derived reference timing a human qualification. No inference during playback, no new models or checkpoint contract changes.
 
 SS.2 adds reusable speech-anchor adapters, versioned atomic activation and rollback without withdrawing the current publication. SS.3 is a mandatory release gate: automatically prepare and publish every newly generated eligible MLX/CUDA book after indexing, persist retry receipts, handle scoped credentials and protect pending source evidence from cleanup. SS.1 does not automate delivery or alter the Trainer UI. No production deployment or republishing Muhammad is part of this phase.
+
+
+### SS.2B: retained speech anchors (provisional)
+
+On the configured Transcriber host, a private v5 acoustic source bundle can be refined using already-ready live queue windows for one explicitly selected retained transcription profile:
+
+```sh
+python -m transcriber.narrator_cached_anchors --bundle PRIVATE_ACOUSTIC_BUNDLE --binding-id ACOUSTIC_BINDING --profile EXACT_RETAINED_PROFILE --output PRIVATE_NEW_BUNDLE
+```
+
+Authentication is interactive by default; use `--token-stdin` only when deliberately supplying an existing credential. Output is a new private file, containing source and cached speech text. The command does not publish, withdraw, start transcription, touch job access timestamps or modify checkpoints. It validates the bound source and remote bytes, reads a bounded SQLite snapshot of ready windows for the exact revision and profile, and reuses uniquely matched speech-segment edges to choose nearby measured pauses. It does not invent word timestamps. Missing or ambiguous evidence falls back conservatively; uncovered regions retain acoustic-only timing. A candidate with no changed pieces returns the original bundle. V6 validation reconstructs the acoustic base and anchored windows and checks the speech inventory's identity and provenance.
+
+This is a private candidate policy, not production timing qualification. It handles the retained live queue, including partial coverage; prepared/background stores and optional new speech alignment are not added by this PR. Exact synthesis joins already form the base piece boundaries. Compare with SS.0's frozen implementation and independently qualify across legacy, MLX and CUDA before default activation. SS.2A atomic activation is a separate prerequisite for upgrading an existing publication. SS.3 automatic future preparation, publication and recovery remain mandatory.

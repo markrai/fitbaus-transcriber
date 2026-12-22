@@ -14,6 +14,7 @@ from .workbench.narrator_timing import PIECE_SCHEMA, candidate_windows, millisec
 from .workbench.narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined, provenance
 
 from .workbench import narrator_screen_candidate as screen
+from . import narrator_cached_anchor_candidate as anchored
 
 BINDING_SCHEMA = "fitbaus.narrator-source-revision-binding/v1"
 SCHEMA = "fitbaus.narrator-staged-source/v1"
@@ -48,11 +49,11 @@ def validate_bundle(raw, expected, config):
     checked_seal(binding, "binding_sha256")
     checked_seal(candidate, "candidate_sha256")
     if (binding["binding_sha256"] != expected or binding["schema"] != BINDING_SCHEMA
-            or candidate["schema"] not in (PIECE_SCHEMA, REFINED_SCHEMA, screen.SCHEMA)
+            or candidate["schema"] not in (PIECE_SCHEMA, REFINED_SCHEMA, screen.SCHEMA, anchored.SCHEMA)
             or any(row.get("publication_authorized") is not False
                    or row.get("playback_qualified") is not False
                    or row.get("text_basis") != "intended-source-text" for row in (binding, candidate))
-            or candidate.get("timing_granularity") != ({REFINED_SCHEMA: GRANULARITY, screen.SCHEMA: screen.GRANULARITY}.get(candidate["schema"], "accepted-piece"))
+            or candidate.get("timing_granularity") != ({REFINED_SCHEMA: GRANULARITY, screen.SCHEMA: screen.GRANULARITY, anchored.SCHEMA: anchored.GRANULARITY}.get(candidate["schema"], "accepted-piece"))
             or binding.get("timing_granularity", "accepted-piece") != candidate["timing_granularity"]
             or binding.get("remote_audio_verified") is not True
             or binding.get("remote_primary_epub_verified") is not True
@@ -126,6 +127,10 @@ def validate_bundle(raw, expected, config):
         ranges = screen.validate(candidate)
         if binding.get("refinement_provenance") != screen.provenance(candidate):
             raise ValueError("Bound screen chunk provenance differs from candidate")
+    elif candidate["schema"] == anchored.SCHEMA:
+        ranges = anchored.validate(candidate, manifest)
+        if binding.get("refinement_provenance") != anchored.provenance(candidate):
+            raise ValueError("Bound cached speech provenance differs from candidate")
     elif "refinement_provenance" in binding:
         raise ValueError("Unexpected refinement provenance for piece timing")
     windows = candidate_windows({"segments": []}, candidate["timing"], ranges=ranges)
