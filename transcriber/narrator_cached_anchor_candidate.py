@@ -8,7 +8,7 @@ from .contract import AudioIdentity, Cue, TranscriptWindow, MAX_WINDOW_MS
 from .narrator_synthesis import SAMPLE_RATE, SynthesisError, canonical, seal, sha
 from .workbench import narrator_screen_candidate as screen
 from .workbench.narrator_screen_chunks import (
-    boundaries, cuts_for, estimates, MIN_CUE_FRAMES, AMBIGUITY_FRAMES,
+    boundaries, cuts_for, estimates, MIN_CUE_FRAMES, AMBIGUITY_FRAMES, POLICY as ACOUSTIC_POLICY,
 )
 from .workbench.narrator_timing import PIECE_SCHEMA, candidate_windows, milliseconds
 from .workbench.narrator_timeline import MAX_TIMELINE_BYTES
@@ -24,8 +24,8 @@ MAX_SHIFT = SAMPLE_RATE * 3
 MIN_WORDS = 3
 
 
-def settings():
-    return {"policy": POLICY, "acoustic_policy": screen.settings(),
+def settings(acoustic_policy=ACOUSTIC_POLICY):
+    return {"policy": POLICY, "acoustic_policy": screen.settings(acoustic_policy),
             "anchor_radius_frames": ANCHOR_RADIUS, "max_disagreement_frames": MAX_DISAGREEMENT,
             "max_shift_frames": MAX_SHIFT, "minimum_exact_words": MIN_WORDS}
 
@@ -81,11 +81,11 @@ def unique_span(tokens, observed):
     return hits[0] if len(hits) == 1 else None
 
 
-def anchored_cuts(row, acoustic, cues):
+def anchored_cuts(row, acoustic, cues, *, policy=ACOUSTIC_POLICY):
     text = row["source_text"]
-    offsets = boundaries(text)
+    offsets = boundaries(text, policy=policy)
     predicted = dict(zip(offsets, estimates(row, offsets)))
-    baseline = {c["source_offset"]: c for c in cuts_for(row, acoustic["pauses"])}
+    baseline = {c["source_offset"]: c for c in cuts_for(row, acoustic["pauses"], policy=policy)}
     if not offsets or not cues:
         return list(baseline.values())
     tokens = words(text)
@@ -145,13 +145,14 @@ def ranges_for(row, cuts):
 
 def refined_ranges(acoustic, evidence, manifest):
     screen.validate(acoustic)
+    policy = screen.candidate_policy(acoustic)
     cues = checked_inventory(evidence, manifest)
     starts = [c[0] for c in cues]
     result, changes = [], 0
     for row, measured in zip(acoustic["piece_ranges"], acoustic["screen_chunk_refinement"]["pieces"]):
         low = bisect_left(starts, row["untrimmed_start_frame"])
         high = bisect_left(starts, row["untrimmed_end_frame"])
-        cuts = anchored_cuts(row, measured, cues[low:high])
+        cuts = anchored_cuts(row, measured, cues[low:high], policy=policy)
         changes += int(cuts != measured["cuts"])
         result.extend(ranges_for(row, cuts))
         if len(result) > screen.MAX_PIECES:
@@ -168,7 +169,7 @@ def make_candidate(acoustic, evidence, manifest):
     result = seal({**{k: v for k, v in acoustic.items() if k != "candidate_sha256"},
                    "schema": SCHEMA, "timing_granularity": GRANULARITY,
                    "acoustic_candidate_sha256": acoustic["candidate_sha256"],
-                   "speech_refinement": {"policy": settings(), "evidence": evidence, "changed_pieces": changes},
+                   "speech_refinement": {"policy": settings(screen.candidate_policy(acoustic)), "evidence": evidence, "changed_pieces": changes},
                    "windows": candidate_windows({}, acoustic["timing"], ranges=ranges)}, "candidate_sha256")
     if len(canonical(result)) > MAX_TIMELINE_BYTES:
         raise SynthesisError("Anchored source candidate exceeds size limit")
@@ -182,7 +183,8 @@ def acoustic_base(candidate):
     base.update(schema=PIECE_SCHEMA, timing_granularity="accepted-piece",
                 windows=candidate_windows({}, candidate["timing"], ranges=candidate["piece_ranges"]))
     base = seal(base, "candidate_sha256")
-    acoustic = screen.make_candidate(base, candidate["screen_chunk_refinement"]["pieces"])
+    acoustic = screen.make_candidate(base, candidate["screen_chunk_refinement"]["pieces"],
+                                     policy=screen.candidate_policy(candidate))
     if (acoustic["candidate_sha256"] != candidate["acoustic_candidate_sha256"]
             or base["candidate_sha256"] != candidate["base_candidate_sha256"]):
         raise SynthesisError("Anchored source base candidate changed")

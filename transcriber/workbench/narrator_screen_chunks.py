@@ -6,7 +6,8 @@ from transcriber.narrator_planner import sentence_starts
 from transcriber.narrator_synthesis import SAMPLE_RATE, SynthesisError, audio_info, canonical
 from .narrator_pause_timing import quiet_pauses, WINDOW_FRAMES, MIN_PAUSE_WINDOWS, QUIET_RMS
 
-POLICY = "screen-chunks-pause-candidate-v1"
+LEGACY_POLICY = "screen-chunks-pause-candidate-v1"
+POLICY = "screen-chunks-pause-candidate-v2"
 TARGET_CHARS = 140
 MIN_FRAGMENT = 24
 MIN_CUE_FRAMES = SAMPLE_RATE
@@ -16,14 +17,17 @@ MAX_PAUSES = 1000
 MAX_CHARS = 1200
 
 
-def settings():
-    return {"policy": POLICY, "target_chars": TARGET_CHARS, "min_fragment": MIN_FRAGMENT,
+def settings(policy=POLICY):
+    if policy not in (LEGACY_POLICY, POLICY):
+        raise SynthesisError("Unsupported source chunk policy")
+    return {"policy": policy, "target_chars": TARGET_CHARS, "min_fragment": MIN_FRAGMENT,
             "min_cue_frames": MIN_CUE_FRAMES, "search_frames": SEARCH_FRAMES,
             "ambiguity_frames": AMBIGUITY_FRAMES, "window_frames": WINDOW_FRAMES,
             "min_pause_windows": MIN_PAUSE_WINDOWS, "quiet_rms_pcm16": QUIET_RMS}
 
 
-def boundaries(text):
+def boundaries(text, *, policy=POLICY):
+    settings(policy)
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_CHARS:
         raise SynthesisError("Invalid source chunk text")
     natural = sorted(p for p in sentence_starts(text) if 0 < p < len(text)
@@ -38,10 +42,10 @@ def boundaries(text):
                 break
             fragment = text[start:b]
             clauses = [start + m.end() for m in re.finditer(r"[,;:\u2013\u2014]\s+", fragment)]
-            words = [start + m.end() for m in re.finditer(r"\s+", fragment)]
             options = [p for p in clauses if low <= p <= high]
-            if not options:
-                options = [p for p in words if low <= p <= high]
+            if not options and policy == LEGACY_POLICY:
+                options = [start + m.end() for m in re.finditer(r"\s+", fragment)
+                           if low <= start + m.end() <= high]
             if not options:
                 break
             cut = max(options)
@@ -79,9 +83,9 @@ def checked_pauses(row, pauses):
         previous = b
 
 
-def cuts_for(row, pauses):
+def cuts_for(row, pauses, *, policy=POLICY):
     checked_pauses(row, pauses)
-    offsets = boundaries(row["source_text"])
+    offsets = boundaries(row["source_text"], policy=policy)
     predicted = estimates(row, offsets)
     start, end = row["start_frame"], row["end_frame"]
     mids = [(a + b) // 2 for a, b in pauses]
@@ -107,27 +111,27 @@ def cuts_for(row, pauses):
     return cuts
 
 
-def measure(row, raw):
+def measure(row, raw, *, policy=POLICY):
     info = audio_info(raw)
     if (info["audio_sha256"] != row["audio_sha256"]
             or info["frames"] != row["untrimmed_end_frame"] - row["untrimmed_start_frame"]):
         raise SynthesisError("Source chunk audio differs from accepted piece")
     origin = row["untrimmed_start_frame"]
-    pauses = [[origin + a, origin + b] for a, b in quiet_pauses(raw)] if boundaries(row["source_text"]) else []
+    pauses = [[origin + a, origin + b] for a, b in quiet_pauses(raw)] if boundaries(row["source_text"], policy=policy) else []
     if len(pauses) > MAX_PAUSES:
         pauses = []
     return {"segment_index": row["segment_index"], "piece_index": row["piece_index"],
             "source_text_sha256": row["source_text_sha256"], "audio_sha256": row["audio_sha256"],
-            "pauses": pauses, "cuts": cuts_for(row, pauses)}
+            "pauses": pauses, "cuts": cuts_for(row, pauses, policy=policy)}
 
 
-def ranges_for(row, evidence):
+def ranges_for(row, evidence, *, policy=POLICY):
     expected = {"segment_index": row["segment_index"], "piece_index": row["piece_index"],
                 "source_text_sha256": row["source_text_sha256"], "audio_sha256": row["audio_sha256"]}
     if (not isinstance(evidence, dict) or set(evidence) != {*expected, "pauses", "cuts"}
             or any(type(evidence[k]) is not type(v) or evidence[k] != v for k, v in expected.items())):
         raise SynthesisError("Source chunk evidence identity mismatch")
-    cuts = cuts_for(row, evidence["pauses"])
+    cuts = cuts_for(row, evidence["pauses"], policy=policy)
     if canonical(evidence["cuts"]) != canonical(cuts):
         raise SynthesisError("Source chunk cuts do not reproduce frozen policy")
     offsets = [0, *(c["source_offset"] for c in cuts), len(row["source_text"])]
