@@ -22,7 +22,7 @@ def zero_edges(raw):
                  for count in (first, last))
 
 
-def piece_ranges(segment, row, parts):
+def piece_ranges(segment, row, parts, *, screen_evidence=None):
     if not parts or sha(join_wavs([raw for _, _, raw in parts])[0]) != row["checkpoint_audio_sha256"]:
         raise SynthesisError("Retained piece audio does not reproduce the accepted checkpoint")
     cursor = row["start_frame"]
@@ -45,13 +45,16 @@ def piece_ranges(segment, row, parts):
                        "audio_sha256": info["audio_sha256"],
                        "start_frame": cursor + leading, "end_frame": next_cursor - trailing,
                        "untrimmed_start_frame": cursor, "untrimmed_end_frame": next_cursor})
+        if screen_evidence is not None:
+            from .narrator_screen_chunks import measure
+            screen_evidence.append(measure(ranges[-1], raw))
         cursor, position = next_cursor, end
     if position != len(segment["text"]) or cursor != row["end_frame"]:
         raise SynthesisError("Retained piece ranges do not match the accepted segment")
     return ranges
 
 
-def collect_ranges(config, job, plan, timeline):
+def collect_ranges(config, job, plan, timeline, *, screen_evidence=None):
     directory = Path(config["work_dir"]) / "narrator-research" / job["job_id"]
     safe_directory(directory)
     ranges = []
@@ -73,7 +76,7 @@ def collect_ranges(config, job, plan, timeline):
                 parts.append((span["start"], span["end"], attempt[1]))
         else:
             parts = [(0, len(segment["text"]), raw)]
-        ranges.extend(piece_ranges(segment, row, parts))
+        ranges.extend(piece_ranges(segment, row, parts, screen_evidence=screen_evidence))
     return ranges
 
 
