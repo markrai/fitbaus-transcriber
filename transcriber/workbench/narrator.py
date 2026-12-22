@@ -1653,8 +1653,7 @@ class NarratorWorkbench:
             saved = cuda.scan(config, plan, config.get("expected_job_id"))
             with self.lock:
                 book["policy"] = cuda.POLICY
-                book.pop("synthesis_sample", None)
-                book["active_seconds"] = 0
+                book.setdefault("active_seconds", 0)
                 book.setdefault("accepted", set())
                 book.setdefault("flagged", set())
                 if saved:
