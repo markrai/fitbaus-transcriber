@@ -2113,6 +2113,31 @@ class NarratorWorkbench:
         if pending:
             raise NarratorUIError("Recover interrupted storage cleanup before continuing.", 409)
 
+    def resolve_source_publication(self, request):
+        from . import narrator_auto_source
+        if (not isinstance(request, dict)
+                or set(request) != {"job_id", "book_id", "expected", "action", "confirm"}
+                or request["action"] not in ("retry", "decline")
+                or request["confirm"] is not True
+                or not all(is_digest(request[k]) for k in ("job_id", "book_id", "expected"))):
+            raise NarratorUIError("Explicit source publication action and confirmation required.", 400)
+        if not self.delivery_lock.acquire(blocking=False):
+            raise NarratorUIError("Wait for audiobook delivery or verification to finish.", 409)
+        try:
+            with self.lock:
+                if self.running:
+                    raise NarratorUIError("Wait for the active Narrator job to finish.", 409)
+                config = read_config()
+                self.require_clean_storage(config)
+                try:
+                    row = narrator_auto_source.resolve(config, request["job_id"], request["book_id"],
+                                                       request["expected"], request["action"])
+                except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                    raise NarratorUIError("Source publication changed or is unavailable. Refresh the library.", 409) from None
+                return {"state": row["state"]}
+        finally:
+            self.delivery_lock.release()
+
     def storage_cleanup(self, request, *, library=None):
         if not isinstance(request, dict):
             raise NarratorUIError("Invalid storage request.", 400)
