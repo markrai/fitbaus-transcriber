@@ -10,7 +10,7 @@ from .contract import AudioIdentity, Cue, TranscriptWindow, MAX_WINDOW_MS
 from .jobs import MAX_RESULT_BYTES
 from .narrator_synthesis import canonical, is_digest, sha
 from .narrator_source_store import (database_path, checked_seal, verify_remote, preview,
-                                    MAX_BUNDLE_BYTES, MAX_STORE_BYTES, MAX_BOOK_MS)
+                                    MAX_BUNDLE_BYTES, MAX_STORE_BYTES, MAX_BOOK_MS, stage)
 
 SCHEMA = "fitbaus.narrator-published-source/v1"
 MAX_WINDOWS = MAX_BOOK_MS // MAX_WINDOW_MS
@@ -117,6 +117,12 @@ def publish(data_dir, source, token, item_id, revision, binding_id):
             "source_id": identity.source_id, "item_id": item_id, "audio_revision": revision,
             "windows": len(json.loads(inventory)), "reused": current is not None,
             "publication_authorized": True, "playback_qualified": False}
+
+
+def register(data_dir, source, token, raw, binding_id):
+    staged = stage(data_dir, source, token, raw, binding_id)
+    return publish(data_dir, source, token, staged["item_id"],
+                   staged["audio_revision"], binding_id)
 
 
 def withdraw(data_dir, source_config, item_id, revision, binding_id):
