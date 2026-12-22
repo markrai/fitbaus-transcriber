@@ -866,10 +866,13 @@ def synthesis_metrics(book, now):
     if active - sample["active_s"] > max(120, 3 * mean):
         output["eta_state"] = "stale"
         return output
+    frames = sample.get("frames")
+    frame_time = sample.get("frame_active_s", sample["active_s"])
     output.update(eta_state="estimated",
                   eta_s=round(mean * remaining, 1),
                   segments_per_minute=round(60 / mean, 2),
-                  audio_realtime_factor=round(sample["frames"] / 24000 / sample["active_s"], 2))
+                  audio_realtime_factor=(round(frames / 24000 / frame_time, 2)
+                                         if frames is not None and frame_time > 0 else None))
     return output
 
 
@@ -1650,6 +1653,7 @@ class NarratorWorkbench:
             saved = cuda.scan(config, plan, config.get("expected_job_id"))
             with self.lock:
                 book["policy"] = cuda.POLICY
+                book.setdefault("active_seconds", 0)
                 book.setdefault("accepted", set())
                 book.setdefault("flagged", set())
                 if saved:
@@ -1690,6 +1694,8 @@ class NarratorWorkbench:
                         book["state"] = "running"
                         stop_request_path(config, plan).unlink(missing_ok=True)
                         before = book["completed"] + len(book["flagged"])
+                        frames_before = book.get("audio_frames", 0)
+                        sample_before = dict(book.get("synthesis_sample") or {})
                         book["batch_started"] = time.monotonic()
                 if wait:
                     book["wake"].wait()
@@ -1716,6 +1722,10 @@ class NarratorWorkbench:
                             raise SynthesisError("CUDA live outcome counts disagree")
                         book["job_id"] = event["job_id"]
                         book["completed"] = len(accepted)
+                        sample = book.get("synthesis_sample") or {}
+                        book["synthesis_sample"] = {**sample,
+                            "segments": sample_before.get("segments", 0) + event["new_segments"],
+                            "active_s": synthesis_active_seconds(book, time.monotonic())}
 
                 try:
                     state = cuda.execute(config, plan, book["job_id"], AUDIOBOOK_BUDGET, progress)
@@ -1724,6 +1734,15 @@ class NarratorWorkbench:
                         book["active_seconds"] = book.get("active_seconds", 0) + time.monotonic() - book.pop("batch_started")
                 with self.lock:
                     self.apply_cuda_state(book, state)
+                    advanced = state["processed"] - before
+                    if advanced > 0:
+                        active = synthesis_active_seconds(book, time.monotonic())
+                        book["synthesis_sample"] = {
+                            "segments": sample_before.get("segments", 0) + advanced,
+                            "active_s": active,
+                            "frames": sample_before.get("frames", 0) + state["audio_frames"] - frames_before,
+                            "frame_active_s": active,
+                        }
                     if state["processed"] <= before and not (book["paused"] or book["cancelled"]):
                         raise SynthesisError("CUDA execution did not advance")
             assembled = cuda.master_and_admit(config, plan, book["job_id"], mastering_progress)

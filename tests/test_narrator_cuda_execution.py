@@ -1,4 +1,5 @@
 import io
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -17,10 +18,11 @@ from transcriber import narrator_cuda_workbench as bridge
 from transcriber.narrator_qualification import canonical, sha
 from transcriber.narrator_source import manifest, prepare_epub, section
 from transcriber.workbench import audiobook, audiobook_library, audiobook_projects
+from transcriber.workbench import audiobook_cleanup as cleanup, audiobook_api_delivery as api_delivery
 from transcriber.workbench import narrator_cuda_admission as admission
 from transcriber.workbench import narrator, narrator_cuda_routes as native
 from transcriber.narrator_synthesis import (
-    PLANNER_V2, SynthesisError, atomic_bytes, audio_info, create_plan, read_object, review_template,
+    PLANNER_V2, SynthesisError, atomic_bytes, audio_info, create_plan, job_lock, read_object, review_template,
 )
 
 
@@ -559,6 +561,138 @@ class CudaWorkbenchTests(unittest.TestCase):
             self.assertEqual(book["state"], "ready")
             self.assertEqual(book["assembled"]["book_id"], record["book_id"])
             self.assertFalse(workbench.running)
+
+
+class CudaEtaTests(unittest.TestCase):
+    def test_eta_counts_processed_passages_and_uses_verified_audio_timing(self):
+        book = {"state": "running", "plan": {"segment_count": 13}, "completed": 3,
+                "flagged": {3}, "active_seconds": 240,
+                "synthesis_sample": {"segments": 4, "active_s": 240}}
+        metrics = narrator.synthesis_metrics(book, 1000)
+        self.assertEqual(metrics["eta_state"], "estimated")
+        self.assertEqual(metrics["eta_s"], 540)
+        self.assertEqual(metrics["segments_per_minute"], 1.0)
+        self.assertIsNone(metrics["audio_realtime_factor"])
+        book["synthesis_sample"].update(frames=24000 * 120, frame_active_s=240)
+        self.assertEqual(narrator.synthesis_metrics(book, 1000)["audio_realtime_factor"], 0.5)
+        book["batch_started"] = 1000
+        self.assertEqual(narrator.synthesis_metrics(book, 1181)["eta_state"], "stale")
+        book["state"] = "paused"
+        self.assertIsNone(narrator.synthesis_metrics(book, 1181)["eta_s"])
+
+    def test_resume_does_not_count_old_checkpoints_as_new_work(self):
+        book = {"state": "running", "plan": {"segment_count": 100}, "completed": 81,
+                "flagged": set(), "active_seconds": 20,
+                "synthesis_sample": {"segments": 1, "active_s": 20}}
+        self.assertEqual(narrator.synthesis_metrics(book, 1000)["eta_state"], "measuring")
+
+
+@unittest.skipIf(os.name == "nt", "CUDA deletion transaction runs inside WSL")
+class CudaCleanupTests(unittest.TestCase):
+    def fixture(self, root):
+        bundle, handoff = CudaAdmissionTests.make_bundle(self, root / "fitbaus-cuda-workbench")
+        config = {"work_dir": str(root / "fitbaus-narrator-preview")}
+        admission.admit(config, bundle, handoff, plan=handoff["plan_sha256"],
+                        job=handoff["job_id"], digest=handoff["handoff_sha256"])
+        return config, handoff
+
+    def test_delete_includes_nested_cuda_stores_and_preserves_unrelated_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            config, handoff = self.fixture(root)
+            other = root / "fitbaus-cuda-workbench" / execution.STORE / ("0" * 64)
+            other.mkdir()
+            (other / "keep").write_bytes(b"unrelated")
+            plan = cleanup.deletion_plan(config, "version", handoff["project_id"])
+            self.assertEqual(plan["job_count"], 1)
+            self.assertEqual(plan["output_count"], 1)
+            self.assertEqual({k for k, _ in plan["targets"]},
+                             {"projects", "audiobooks", *cleanup.CUDA_KINDS})
+            paths = [cleanup.target_path(Path(config["work_dir"]), *t) for t in plan["targets"]]
+            self.assertGreater(plan["bytes"], 0)
+            result = cleanup.execute_deletion(config, "version", handoff["project_id"], plan["token"])
+            self.assertFalse(result["cleanup_pending"])
+            self.assertTrue(all(not p.exists() for p in paths))
+            self.assertEqual((other / "keep").read_bytes(), b"unrelated")
+
+    def test_busy_job_and_changed_snapshot_refuse_deletion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            config, handoff = self.fixture(root)
+            native_root = Path(config["work_dir"])
+            directory = cleanup.target_path(native_root, execution.STORE, handoff["plan_sha256"])
+            plan = cleanup.deletion_plan(config, "version", handoff["project_id"])
+            with job_lock(directory), self.assertRaises(SynthesisError):
+                cleanup.execute_deletion(config, "version", handoff["project_id"], plan["token"])
+            (directory / "changed").write_bytes(b"changed")
+            with self.assertRaises(SynthesisError):
+                cleanup.execute_deletion(config, "version", handoff["project_id"], plan["token"])
+            self.assertTrue(directory.exists())
+            self.assertFalse(cleanup.pending_cleanup(config))
+
+    def test_nested_symlink_and_hardlink_refuse_review(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            config, handoff = self.fixture(root)
+            directory = cleanup.target_path(Path(config["work_dir"]), execution.STORE, handoff["plan_sha256"])
+            outside = root / "outside"
+            outside.write_bytes(b"keep")
+            link = directory / "link"
+            link.symlink_to(outside)
+            with self.assertRaises(SynthesisError):
+                cleanup.deletion_plan(config, "version", handoff["project_id"])
+            link.unlink()
+            os.link(outside, link)
+            with self.assertRaises(SynthesisError):
+                cleanup.deletion_plan(config, "version", handoff["project_id"])
+            self.assertEqual(outside.read_bytes(), b"keep")
+
+    def test_interrupted_staging_rolls_back_nested_cuda_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            config, handoff = self.fixture(root)
+            native_root = Path(config["work_dir"])
+            plan = cleanup.deletion_plan(config, "version", handoff["project_id"])
+            directory = cleanup.target_path(native_root, execution.STORE, handoff["plan_sha256"])
+            before = snapshot(directory)
+            folder = native_root / cleanup.TRASH / ("a" * 32)
+            folder.mkdir(parents=True)
+            cleanup.transaction_record(folder, plan["targets"], "staging")
+            os.rename(directory, folder / cleanup.staged_name(execution.STORE, handoff["plan_sha256"]))
+            self.assertFalse(directory.exists())
+            cleanup.recover_cleanup(config)
+            self.assertEqual(snapshot(directory), before)
+            self.assertFalse(cleanup.pending_cleanup(config))
+
+    def test_published_book_requires_remote_verification_before_release(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            config, handoff = self.fixture(root)
+            job = handoff["job_id"]
+            project = handoff["project_id"]
+            book = handoff["book_id"]
+            target = {"server": "http://fixture", "account": "a", "library": "b",
+                      "folder": "c", "root": "/fixture"}
+            api_delivery.write_receipt(config, job, book, project, target, "indexed")
+            with self.assertRaises(SynthesisError):
+                cleanup.deletion_plan(config, "version", project)
+            plan = cleanup.release_plan(config, job)
+            self.assertEqual({k for k, _ in plan["targets"]}, {"local-audio", *cleanup.CUDA_KINDS})
+            with patch.object(api_delivery, "check_api_index", return_value={"state": "not_indexed"}):
+                with self.assertRaises(SynthesisError):
+                    cleanup.release_local(config, None, job, plan["token"])
+            self.assertTrue(audiobook_library.record_for(config, job)[1].exists())
+            with patch.object(api_delivery, "check_api_index",
+                              return_value={"state": "indexed", "item_id": "fixture"}):
+                result = cleanup.release_local(config, None, job, plan["token"])
+            self.assertFalse(result["cleanup_pending"])
+            record, local = audiobook_library.retained_record(config, job)
+            self.assertFalse(local)
+            self.assertEqual(record["book_id"], book)
+            self.assertIsNotNone(audiobook_library.release_proof(config, record))
+            self.assertEqual(audiobook_projects.list_projects(config)["projects"][0]["project_id"], project)
+            self.assertTrue(all(not cleanup.target_path(Path(config["work_dir"]), k, ident).exists()
+                                for k, ident in plan["targets"]))
 
 
 if __name__ == "__main__":

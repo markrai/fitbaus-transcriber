@@ -1,7 +1,12 @@
+import argparse
+import json
 import os
+from contextlib import ExitStack
 from pathlib import Path
 import shutil
 import stat
+import subprocess
+import sys
 import time
 from uuid import uuid4
 
@@ -10,12 +15,13 @@ from transcriber.narrator_synthesis import (
     job_lock, read_object, seal, sha,
 )
 from transcriber import narrator_jobs
-from .audiobook_projects import list_projects
+from .audiobook_projects import list_projects, read_record
 from .audiobook_library import record_for, list_books, metadata_for, retained_record, release_proof
 from . import audiobook_api_delivery as api_delivery
 from .audiobook_lifecycle import read_intent
 
-KINDS = ("projects", "inputs", "narrator-research", "audiobooks", "local-audio")
+CUDA_KINDS = ("cuda-narrator-execution", "cuda-narrator-completion", "cuda-narrator-mastered")
+KINDS = ("projects", "inputs", "narrator-research", "audiobooks", "local-audio") + CUDA_KINDS
 MAX_DIRECTORIES = 512
 MAX_FILES = 400000
 TRASH = "cleanup-trash"
@@ -72,7 +78,138 @@ def sealed_job(path):
         raise SynthesisError("Narration job ownership cannot be verified.") from None
 
 
+def cuda_root(root):
+    return root.parent / "fitbaus-cuda-workbench" if root.name == "fitbaus-narrator-preview" else None
+
+
+def cuda_parent(root, kind):
+    directory = cuda_root(root)
+    if directory is None:
+        raise SynthesisError("CUDA cleanup requires the managed Workbench workspace.")
+    return safe_directory(safe_directory(directory) / kind)
+
+
+def sealed_metadata(path, key, schema):
+    info = safe_info(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise SynthesisError("Invalid CUDA ownership metadata.")
+    row = read_object(path, MAX_JSON_BYTES)
+    if (not isinstance(row, dict) or row.get("schema") != schema or not is_digest(row.get(key))
+            or seal({k: v for k, v in row.items() if k != key}, key) != row):
+        raise SynthesisError("CUDA storage ownership cannot be verified.")
+    return row
+
+
+def cuda_targets(root, project, *, book=None):
+    directory = cuda_root(root)
+    if directory is None or not exists(directory):
+        return []
+    safe_directory(directory)
+    plan = project["plan_sha256"]
+    paths = {}
+    for kind in CUDA_KINDS:
+        parent = directory / kind
+        if exists(parent):
+            safe_directory(parent)
+            path = parent / plan
+            if exists(path):
+                paths[kind] = safe_directory(path)
+    if not paths:
+        return []
+    project = read_record({"work_dir": str(root)}, project["project_id"])
+    execution = paths.get(CUDA_KINDS[0])
+    if execution is None:
+        raise SynthesisError("CUDA recovery or mastering has no owning execution job.")
+    job = sealed_metadata(execution / "job.json", "job_id", "fitbaus.narrator-cuda-execution-job/v1")
+    lock = safe_info(execution / "job.lock")
+    if not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1 or lock.st_size != 1:
+        raise SynthesisError("CUDA execution lock is invalid.")
+    retained_plan = sealed_metadata(execution / "plan.json", "plan_sha256", "fitbaus.narrator-plan/v2")
+    source = sealed_metadata(execution / "source.json", "manifest_sha256", "fitbaus.narrator-source/v1")
+    if (job.get("plan_sha256") != plan or retained_plan["plan_sha256"] != plan
+            or job.get("backend") != "cuda"
+            or job.get("source_manifest_sha256") != source["manifest_sha256"]
+            or retained_plan.get("source_manifest_sha256") != source["manifest_sha256"]
+            or retained_plan.get("source_sha256") != source.get("source_sha256")
+            or source["manifest_sha256"] != project["manifest_sha256"]
+            or source.get("source_sha256") != project["source_sha256"]
+            or job.get("segment_count") != project["segment_count"]
+            or retained_plan.get("segment_count") != project["segment_count"]):
+        raise SynthesisError("CUDA execution belongs to another project.")
+    overlay = paths.get(CUDA_KINDS[1])
+    completion = None
+    if overlay is not None:
+        operations = 0
+        for segment in overlay.iterdir():
+            if segment.name == "completion.json":
+                completion = sealed_metadata(segment, "completion_sha256", "fitbaus.cuda-completion/v1")
+                if completion.get("job_id") != job["job_id"] or completion.get("plan_sha256") != plan:
+                    raise SynthesisError("CUDA completion belongs to another job.")
+                continue
+            if (len(segment.name) != 6 or not segment.name.isascii() or not segment.name.isdecimal()
+                    or int(segment.name) >= project["segment_count"]):
+                raise SynthesisError("Unexpected CUDA recovery directory.")
+            safe_directory(segment)
+            for operation in segment.iterdir():
+                operations += 1
+                if operations > MAX_FILES:
+                    raise SynthesisError("CUDA recovery inventory limit reached.")
+                if len(operation.name) != 6 or not operation.name.isascii() or not operation.name.isdecimal():
+                    raise SynthesisError("Unexpected CUDA recovery operation.")
+                safe_directory(operation)
+                request = sealed_metadata(operation / "request.json", "request_sha256",
+                                          "fitbaus.cuda-recovery-request/v1")
+                if (request.get("job_id") != job["job_id"] or request.get("segment_index") != int(segment.name)
+                        or request.get("operation") != int(operation.name)):
+                    raise SynthesisError("CUDA recovery belongs to another job.")
+    master = paths.get(CUDA_KINDS[2])
+    handoff = None
+    if master is not None:
+        handoff = sealed_metadata(master / "handoff.json", "handoff_sha256", "fitbaus.cuda-mastering-handoff/v1")
+        if (completion is None or handoff.get("completion_sha256") != completion["completion_sha256"]
+                or handoff.get("job_id") != job["job_id"] or handoff.get("plan_sha256") != plan
+                or handoff.get("project_id") != project["project_id"]
+                or handoff.get("source_sha256") != project["source_sha256"]):
+            raise SynthesisError("CUDA master belongs to another job.")
+    if book is not None:
+        if handoff is None or book["job_id"] != job["job_id"] or book["book_id"] != handoff.get("book_id"):
+            raise SynthesisError("CUDA published audiobook ownership conflicts.")
+        receipt = sealed_metadata(root / "audiobooks" / job["job_id"] / "cuda-admission.json",
+                                  "admission_sha256", "fitbaus.cuda-library-admission/v1")
+        if (receipt.get("job_id") != job["job_id"] or receipt.get("book_id") != book["book_id"]
+                or receipt.get("project_id") != project["project_id"] or receipt.get("plan_sha256") != plan
+                or receipt.get("handoff_sha256") != handoff["handoff_sha256"]):
+            raise SynthesisError("CUDA native admission ownership conflicts.")
+    return [(kind, plan) for kind in CUDA_KINDS if kind in paths]
+
+
+def nested_rows(directory, *, limit=MAX_FILES):
+    rows = []
+    stack = [safe_directory(directory)]
+    while stack:
+        parent = stack.pop()
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                if len(rows) >= limit:
+                    raise SynthesisError("CUDA storage inventory limit reached; deletion refused.")
+                path = Path(entry.path)
+                info = safe_info(path)
+                name = path.relative_to(directory).as_posix()
+                if stat.S_ISDIR(info.st_mode):
+                    rows.append([name, "directory", 0, 0])
+                    stack.append(path)
+                elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    if path.name in ("delivery.json", "api-delivery.json"):
+                        raise SynthesisError("Protected delivery record in private CUDA storage.")
+                    rows.append([name, "file", info.st_size, info.st_mtime_ns])
+                else:
+                    raise SynthesisError("Shared, linked or special CUDA storage; deletion refused.")
+    return sorted(rows)
+
+
 def target_path(root, kind, ident):
+    if kind in CUDA_KINDS:
+        return cuda_parent(root, kind) / ident
     if kind == "local-audio":
         return safe_directory(safe_directory(root / "audiobooks") / ident) / "book.m4b"
     return safe_directory(root / kind) / ident
@@ -91,6 +228,11 @@ def snapshot(root, targets):
             total += info.st_size
             continue
         directory = safe_directory(path)
+        if kind in CUDA_KINDS:
+            nested = nested_rows(directory, limit=MAX_FILES - len(rows))
+            rows.extend([kind, ident, *entry] for entry in nested)
+            total += sum(entry[2] for entry in nested)
+            continue
         with os.scandir(directory) as entries:
             for entry in entries:
                 if len(rows) >= MAX_FILES:
@@ -158,12 +300,23 @@ def deletion_plan(config, kind, ident):
                         or seal({k: v for k, v in row.items() if k != "plan_sha256"}, "plan_sha256") != row):
                     raise SynthesisError("Narration input ownership cannot be verified.")
                 targets.append(("inputs", plan))
-    if jobs:
+    cuda_jobs = {}
+    if kind != "output":
+        for project in selected:
+            owned = cuda_targets(root, project)
+            if owned:
+                job = sealed_metadata(target_path(root, CUDA_KINDS[0], project["plan_sha256"]) / "job.json",
+                                      "job_id", "fitbaus.narrator-cuda-execution-job/v1")
+                if any(row["plan_sha256"] == project["plan_sha256"] for row in jobs.values()):
+                    raise SynthesisError("CUDA and legacy checkpoint ownership conflict.")
+                cuda_jobs[job["job_id"]] = project
+                targets.extend(owned)
+    if jobs or cuda_jobs:
         mastered = {book["plan_sha256"] for book in list_books(config)["books"]}
         for project in rows:
             if project["project_id"] not in chosen:
                 intent = read_intent(config, project)
-                if intent and intent["recovery_job"] in jobs and project["plan_sha256"] not in mastered:
+                if intent and intent["recovery_job"] in (jobs.keys() | cuda_jobs.keys()) and project["plan_sha256"] not in mastered:
                     raise SynthesisError("Another unfinished version needs these recovery checkpoints.")
     output_count = 0
     for path in inventory(root, "audiobooks"):
@@ -177,9 +330,13 @@ def deletion_plan(config, kind, ident):
                 if any(row["plan_sha256"] == book["plan_sha256"] for row in rows):
                     raise SynthesisError("Delete the owning narration version instead.")
             elif book["plan_sha256"] not in plans:
-                if path.name in jobs:
+                if path.name in jobs or path.name in cuda_jobs:
                     raise SynthesisError("Mastered output ownership conflicts.")
                 continue
+            if kind != "output" and any(p["plan_sha256"] == book["plan_sha256"] for p in cuda_jobs.values()):
+                if path.name not in cuda_jobs:
+                    raise SynthesisError("Native output and CUDA checkpoint ownership conflict.")
+                cuda_targets(root, cuda_jobs[path.name], book=book)
             output_count += 1
         elif kind == "output" or path.name not in jobs:
             if kind == "output":
@@ -193,7 +350,7 @@ def deletion_plan(config, kind, ident):
     targets.sort()
     total, fingerprint = snapshot(root, targets)
     return {"kind": kind, "identity": ident, "targets": targets, "bytes": total,
-            "project_count": len(selected), "job_count": len(jobs),
+            "project_count": len(selected), "job_count": len(jobs) + len(cuda_jobs),
             "output_count": output_count, "token": fingerprint}
 
 
@@ -227,10 +384,18 @@ def release_plan(config, ident):
                     and project["plan_sha256"] not in mastered):
                 raise SynthesisError("An unfinished version needs these checkpoints; release refused.")
         targets.append(("narrator-research", ident))
+    cuda = cuda_targets(root, matching[0], book=record)
+    if cuda:
+        mastered = {book["plan_sha256"] for book in outputs["books"]}
+        for project in projects["projects"]:
+            intent = read_intent(config, project)
+            if intent and intent["recovery_job"] == ident and project["plan_sha256"] not in mastered:
+                raise SynthesisError("An unfinished version needs these checkpoints; release refused.")
+    targets.extend(cuda)
     total, fingerprint = snapshot(root, targets)
     token = sha(canonical([fingerprint, record["book_id"], receipt["project_id"], receipt["target"]]))
     return {"kind": "release", "identity": ident, "targets": targets, "bytes": total,
-            "project_count": 0, "job_count": len(targets) - 1, "output_count": 1, "token": token}
+            "project_count": 0, "job_count": int(exists(job)) + int(bool(cuda)), "output_count": 1, "token": token}
 
 
 def release_local(config, library, ident, token):
@@ -260,7 +425,8 @@ def release_local(config, library, ident, token):
 
 def transaction_record(folder, targets, state):
     atomic_bytes(folder / "transaction.json", canonical(seal({
-        "schema": ("fitbaus.narrator-cleanup/v2" if any(t[0] == "local-audio" for t in targets)
+        "schema": ("fitbaus.narrator-cleanup/v3" if any(t[0] in CUDA_KINDS for t in targets)
+                   else "fitbaus.narrator-cleanup/v2" if any(t[0] == "local-audio" for t in targets)
                    else "fitbaus.narrator-cleanup/v1"), "targets": [list(t) for t in targets],
         "state": state,
     }, "transaction_id")))
@@ -272,10 +438,10 @@ def read_transaction(folder):
     safe_info(marker)
     row = read_object(marker, 1024 * 1024)
     if (not isinstance(row, dict) or set(row) != {"schema", "targets", "state", "transaction_id"}
-            or row["schema"] not in ("fitbaus.narrator-cleanup/v1", "fitbaus.narrator-cleanup/v2")
+            or row["schema"] not in ("fitbaus.narrator-cleanup/v1", "fitbaus.narrator-cleanup/v2", "fitbaus.narrator-cleanup/v3")
             or row["state"] not in ("staging", "committed")
             or not isinstance(row["targets"], list) or not row["targets"]
-            or len(row["targets"]) > 5 * MAX_DIRECTORIES
+            or len(row["targets"]) > 8 * MAX_DIRECTORIES
             or any(not isinstance(t, list) or len(t) != 2 or t[0] not in KINDS or not is_digest(t[1])
                    for t in row["targets"])
             or (row["schema"] == "fitbaus.narrator-cleanup/v1" and any(t[0] == "local-audio" for t in row["targets"]))
@@ -283,6 +449,16 @@ def read_transaction(folder):
                 len([t for t in row["targets"] if t[0] == "local-audio"]) != 1
                 or any(t[0] not in ("local-audio", "narrator-research") or t[1] != row["targets"][0][1]
                        for t in row["targets"])))
+            or (row["schema"] != "fitbaus.narrator-cleanup/v3" and any(t[0] in CUDA_KINDS for t in row["targets"]))
+            or (row["schema"] == "fitbaus.narrator-cleanup/v3" and (
+                not any(t[0] in CUDA_KINDS for t in row["targets"])
+                or any(t[0] in CUDA_KINDS[1:] and [CUDA_KINDS[0], t[1]] not in row["targets"]
+                       for t in row["targets"])
+                or (any(t[0] == "local-audio" for t in row["targets"]) and (
+                    len([t for t in row["targets"] if t[0] == "local-audio"]) != 1
+                    or any(t[0] not in ("local-audio", "narrator-research", *CUDA_KINDS)
+                           for t in row["targets"])
+                    or len({t[1] for t in row["targets"] if t[0] in CUDA_KINDS}) != 1))))
             or len({tuple(t) for t in row["targets"]}) != len(row["targets"])
             or seal({k: v for k, v in row.items() if k != "transaction_id"}, "transaction_id") != row):
         raise SynthesisError("Cleanup journal could not be verified.")
@@ -298,6 +474,18 @@ def finish_transaction(root, folder):
     allowed = {"transaction.json"} | {staged_name(*t) for t in row["targets"]}
     if any(entry.name not in allowed for entry in folder.iterdir()):
         raise SynthesisError("Unexpected cleanup files; manual recovery required.")
+    if row["schema"] == "fitbaus.narrator-cleanup/v3":
+        releases = [ident for kind, ident in row["targets"] if kind == "local-audio"]
+        if releases:
+            config = {"work_dir": str(root)}
+            record, _ = metadata_for(config, releases[0])
+            if (release_proof(config, record) is None
+                    or any(ident != record["plan_sha256"] for kind, ident in row["targets"] if kind in CUDA_KINDS)
+                    or any(ident != releases[0] for kind, ident in row["targets"] if kind == "narrator-research")):
+                raise SynthesisError("CUDA release journal ownership conflicts.")
+        for kind, ident in row["targets"]:
+            if kind in CUDA_KINDS and row["state"] == "committed" and exists(target_path(root, kind, ident)):
+                raise SynthesisError("Committed CUDA cleanup conflicts with new execution storage.")
     for kind, ident in row["targets"]:
         staged = folder / staged_name(kind, ident)
         if kind == "local-audio":
@@ -321,17 +509,20 @@ def finish_transaction(root, folder):
             continue
         if not exists(staged):
             if row["state"] == "staging":
-                original = safe_directory(root / kind) / ident
+                original = target_path(root, kind, ident)
                 if not exists(original):
                     raise SynthesisError("Interrupted cleanup target is missing.")
                 safe_directory(original)
             continue
         safe_directory(staged)
-        for entry in staged.iterdir():
-            if not stat.S_ISREG(safe_info(entry).st_mode):
-                raise SynthesisError("Unexpected cleanup storage.")
+        if kind in CUDA_KINDS:
+            nested_rows(staged)
+        else:
+            for entry in staged.iterdir():
+                if not stat.S_ISREG(safe_info(entry).st_mode):
+                    raise SynthesisError("Unexpected cleanup storage.")
         if row["state"] == "staging":
-            original = safe_directory(root / kind) / ident
+            original = target_path(root, kind, ident)
             if exists(original):
                 raise SynthesisError("Cleanup rollback conflicts with existing storage.")
             os.rename(staged, original)
@@ -359,7 +550,30 @@ def recover_cleanup(config):
         if not any(folder.iterdir()):
             folder.rmdir()
         else:
-            finish_transaction(root, folder)
+            row = read_transaction(folder)
+            if row["schema"] == "fitbaus.narrator-cleanup/v3":
+                if os.name == "nt":
+                    run_wsl_cleanup(config, "recover")
+                    return
+                with ExitStack() as locks:
+                    for kind, ident in row["targets"]:
+                        if kind != CUDA_KINDS[0]:
+                            continue
+                        original = target_path(root, kind, ident)
+                        staged = folder / staged_name(kind, ident)
+                        if exists(original) and exists(staged):
+                            raise SynthesisError("CUDA cleanup recovery conflicts with existing storage.")
+                        location = staged if exists(staged) else original
+                        if exists(location):
+                            lock = location / "job.lock"
+                            if exists(lock):
+                                safe_info(lock)
+                                locks.enter_context(job_lock(safe_directory(location)))
+                            elif row["state"] == "staging":
+                                raise SynthesisError("CUDA cleanup rollback lock is missing.")
+                    finish_transaction(root, folder)
+            else:
+                finish_transaction(root, folder)
 
 
 def execute_deletion(config, kind, ident, token):
@@ -369,7 +583,53 @@ def execute_deletion(config, kind, ident, token):
     return execute_plan(config, plan)
 
 
+def run_wsl_cleanup(config, action, plan=None):
+    from . import narrator
+    command = ["wsl.exe", "--distribution", config["distribution"], "--cd",
+               narrator.wsl_path(config, narrator.ROOT), "--exec", config["python"], "-B", "-m",
+               "transcriber.workbench.audiobook_cleanup", action, "--work-dir",
+               narrator.wsl_path(config, workspace(config))]
+    if plan is not None:
+        command.extend(("--kind", plan["kind"], "--identity", plan["identity"], "--token", plan["token"]))
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, check=False)
+    if result.returncode or len(result.stdout) > 4096:
+        raise SynthesisError("WSL cleanup could not verify or remove the reviewed storage; check Recover cleanup.")
+    value = json.loads(result.stdout)
+    if (not isinstance(value, dict) or set(value) != {"cleanup_pending"}
+            or type(value["cleanup_pending"]) is not bool):
+        raise SynthesisError("Invalid WSL cleanup result.")
+    return value
+
+
+def execute_cuda_plan(config, plan):
+    if os.name == "nt":
+        return {**plan, **run_wsl_cleanup(config, "execute", plan)}
+    root = workspace(config)
+    with ExitStack() as locks:
+        for kind, ident in plan["targets"]:
+            if kind == CUDA_KINDS[0]:
+                path = safe_directory(target_path(root, kind, ident))
+                safe_info(path / "job.lock")
+                locks.enter_context(job_lock(path))
+        current = (release_plan(config, plan["identity"]) if plan["kind"] == "release"
+                   else deletion_plan(config, plan["kind"], plan["identity"]))
+        if current != plan:
+            raise SynthesisError("Storage changed since review; review cleanup again.")
+        if plan["kind"] == "release":
+            record, _ = metadata_for(config, plan["identity"])
+            if release_proof(config, record) is None:
+                raise SynthesisError("Verified remote release proof is required.")
+        return stage_plan(config, current)
+
+
 def execute_plan(config, plan):
+    if any(kind in CUDA_KINDS for kind, _ in plan["targets"]):
+        return execute_cuda_plan(config, plan)
+    return stage_plan(config, plan)
+
+
+def stage_plan(config, plan):
     root = workspace(config)
     for namespace, key in plan["targets"]:
         if namespace == "narrator-research":
@@ -387,7 +647,7 @@ def execute_plan(config, plan):
         for namespace, key in plan["targets"]:
             os.rename(target_path(root, namespace, key), folder / staged_name(namespace, key))
         transaction_record(folder, plan["targets"], "committed")
-    except OSError:
+    except (OSError, ValueError):
         try:
             committed = read_transaction(folder)["state"] == "committed"
             finish_transaction(root, folder)
@@ -401,3 +661,38 @@ def execute_plan(config, plan):
     except (OSError, ValueError):
         return {**plan, "cleanup_pending": True}
     return {**plan, "cleanup_pending": False}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Execute reviewed native CUDA storage cleanup in WSL")
+    parser.add_argument("action", choices=("execute", "recover"))
+    parser.add_argument("--work-dir", required=True)
+    parser.add_argument("--kind", choices=("version", "source", "release"))
+    parser.add_argument("--identity")
+    parser.add_argument("--token")
+    args = parser.parse_args(argv)
+    try:
+        if sys.platform != "linux":
+            raise SynthesisError("CUDA cleanup worker requires WSL.")
+        config = {"work_dir": args.work_dir}
+        if cuda_root(workspace(config)) is None:
+            raise SynthesisError("Not a managed CUDA Workbench workspace.")
+        if args.action == "recover":
+            recover_cleanup(config)
+            value = {"cleanup_pending": pending_cleanup(config)}
+        else:
+            if args.kind is None or not is_digest(args.identity) or not is_digest(args.token):
+                raise SynthesisError("Exact reviewed cleanup identity required.")
+            plan = (release_plan(config, args.identity) if args.kind == "release"
+                    else deletion_plan(config, args.kind, args.identity))
+            if plan["token"] != args.token or not any(kind in CUDA_KINDS for kind, _ in plan["targets"]):
+                raise SynthesisError("Reviewed CUDA storage changed; review again.")
+            value = {"cleanup_pending": execute_cuda_plan(config, plan)["cleanup_pending"]}
+        print(canonical(value).decode("ascii"), flush=True)
+        return 0
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
