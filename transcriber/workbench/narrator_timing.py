@@ -141,7 +141,10 @@ def checked_timeline(directory, record, plan, rebuilt, *, reconstruct=False):
     return timeline, "captured"
 
 
-def build_candidate(config, job, executable, *, ffmpeg=None, reconstruct=False, piece_timing=False):
+def build_candidate(config, job, executable, *, ffmpeg=None, reconstruct=False, piece_timing=False, screen_chunks=False):
+    if screen_chunks and not piece_timing:
+        raise SynthesisError("Screen chunks require accepted piece timing")
+    screen_evidence = [] if screen_chunks else None
     ffmpeg = ffmpeg or shutil.which("ffmpeg")
     if not ffmpeg:
         raise SynthesisError("FFmpeg not found on PATH")
@@ -153,7 +156,8 @@ def build_candidate(config, job, executable, *, ffmpeg=None, reconstruct=False, 
         timeline, origin = checked_timeline(path.parent, record, plan, rebuilt, reconstruct=reconstruct)
         timing = encoded_timing(timeline, *probe_audio(executable, path))
         alignment = verify_decoded(ffmpeg, path, plan, timeline, load)
-        ranges = collect_ranges(config, retained_job, plan, timeline) if piece_timing else None
+        ranges = (collect_ranges(config, retained_job, plan, timeline, screen_evidence=screen_evidence)
+                  if screen_chunks else collect_ranges(config, retained_job, plan, timeline) if piece_timing else None)
     with open_verified(config, job, record)[0]:
         if checked_plan(config, record, path.parent) != plan:
             raise SynthesisError("Narration inputs changed during timing validation")
@@ -178,6 +182,9 @@ def build_candidate(config, job, executable, *, ffmpeg=None, reconstruct=False, 
     }, "candidate_sha256")
     if len(canonical(candidate)) > MAX_TIMELINE_BYTES:
         raise SynthesisError("Narration window candidate exceeds its size limit")
+    if screen_chunks:
+        from .narrator_screen_candidate import make_candidate
+        return make_candidate(candidate, screen_evidence)
     return candidate
 
 
@@ -186,6 +193,7 @@ def main(argv=None):
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--reconstruct", action="store_true", help="Rebuild a missing timeline from verified checkpoints; never replace an existing timeline")
     parser.add_argument("--piece-timing", action="store_true", help="Reuse accepted synthesis piece timing and digital silence edges")
+    parser.add_argument("--screen-chunks", action="store_true", help="Prepare an unqualified acoustic screen-chunk candidate")
     args = parser.parse_args(argv)
     from .narrator import read_config
 
@@ -194,7 +202,7 @@ def main(argv=None):
         if executable is None:
             raise SynthesisError("FFprobe not found on PATH")
         candidate = build_candidate(read_config(), args.job_id, executable, reconstruct=args.reconstruct,
-                                    piece_timing=args.piece_timing)
+                                    piece_timing=args.piece_timing or args.screen_chunks, screen_chunks=args.screen_chunks)
         sys.stdout.write(canonical(candidate).decode("ascii") + "\n")
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
         message = str(exc) if isinstance(exc, SynthesisError) else "Invalid or unavailable retained audiobook inputs"

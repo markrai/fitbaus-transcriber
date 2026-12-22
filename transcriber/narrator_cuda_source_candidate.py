@@ -16,7 +16,7 @@ from .workbench.narrator_timeline import MAX_TIMELINE_BYTES, TIMELINE_NAME, buil
 from .workbench.narrator_timing import PIECE_SCHEMA, candidate_windows, encoded_timing, probe_audio
 
 
-def selected_ranges(base, overlay, job, plan, ledger, timeline):
+def selected_ranges(base, overlay, job, plan, ledger, timeline, *, screen_evidence=None):
     ranges = []
     for segment, entry, row in zip(plan["segments"], ledger["segments"], timeline["segments"]):
         index = segment["index"]
@@ -28,11 +28,12 @@ def selected_ranges(base, overlay, job, plan, ledger, timeline):
             _, raw, _ = completion.get_candidate(
                 base, overlay / f"{index:06d}", job, segment, layout, selection["candidate"])
             parts.append((span["start"], span["end"], raw))
-        ranges.extend(piece_ranges(segment, row, parts))
+        ranges.extend(piece_ranges(segment, row, parts, screen_evidence=screen_evidence))
     return ranges
 
 
-def build(root, plan_digest, job_id, project_id, book_id, handoff_digest, *, ffprobe, ffmpeg):
+def build(root, plan_digest, job_id, project_id, book_id, handoff_digest, *, ffprobe, ffmpeg, screen_chunks=False):
+    screen_evidence = [] if screen_chunks else None
     if not all(is_digest(v) for v in (plan_digest, job_id, project_id, book_id, handoff_digest)):
         raise SynthesisError("Invalid CUDA source candidate identity")
     with completion.opened(root, plan_digest, job_id) as (base, overlay, job, plan):
@@ -56,7 +57,8 @@ def build(root, plan_digest, job_id, project_id, book_id, handoff_digest, *, ffp
                 raise SynthesisError("CUDA source timeline does not reproduce accepted checkpoints")
             timing = encoded_timing(timeline, *probe_audio(ffprobe, audio))
             alignment = verify_decoded(ffmpeg, audio, plan, timeline, load)
-            ranges = selected_ranges(base, overlay, job, plan, ledger, timeline)
+            ranges = (selected_ranges(base, overlay, job, plan, ledger, timeline, screen_evidence=screen_evidence)
+                      if screen_chunks else selected_ranges(base, overlay, job, plan, ledger, timeline))
         if (mastering.checked_bundle(directory, job, plan, ledger, source, raw) != handoff
                 or mastering.checked_ledger(base, overlay, job, plan) != ledger
                 or selected_ranges(base, overlay, job, plan, ledger, timeline) != ranges):
@@ -74,6 +76,9 @@ def build(root, plan_digest, job_id, project_id, book_id, handoff_digest, *, ffp
         }, "candidate_sha256")
         if len(canonical(candidate)) > MAX_TIMELINE_BYTES:
             raise SynthesisError("CUDA source candidate exceeds its size limit")
+        if screen_chunks:
+            from .workbench.narrator_screen_candidate import make_candidate
+            return make_candidate(candidate, screen_evidence)
         return candidate
 
 
@@ -83,6 +88,7 @@ def main(argv=None):
     for name in ("plan-sha256", "job-id", "project-id", "book-id", "handoff-sha256"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--screen-chunks", action="store_true")
     args = parser.parse_args(argv)
     try:
         if sys.platform != "linux":
@@ -93,7 +99,7 @@ def main(argv=None):
         if not ffprobe or not ffmpeg:
             raise SynthesisError("FFmpeg and FFprobe are required in WSL")
         result = build(args.work_dir, args.plan_sha256, args.job_id, args.project_id,
-                       args.book_id, args.handoff_sha256, ffprobe=ffprobe, ffmpeg=ffmpeg)
+                       args.book_id, args.handoff_sha256, ffprobe=ffprobe, ffmpeg=ffmpeg, screen_chunks=args.screen_chunks)
         raw = canonical(result)
         atomic_bytes(args.output, raw)
         print(canonical({"job_id": args.job_id, "report_sha256": sha(raw)}).decode("ascii"), flush=True)

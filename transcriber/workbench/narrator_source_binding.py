@@ -20,6 +20,8 @@ from .audiobook_projects import read_project
 from .narrator_timing import PIECE_SCHEMA, build_candidate, milliseconds
 from .narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined, provenance
 
+from . import narrator_screen_candidate as screen
+
 SCHEMA = "fitbaus.narrator-source-revision-binding/v1"
 MAX_DURATION_DELTA_MS = 1
 
@@ -40,7 +42,7 @@ def checked_manifest(library, item_id, record, binding, candidate):
 
 
 def validate_candidate_identity(candidate, record):
-    if (not isinstance(candidate, dict) or candidate.get("schema") not in (PIECE_SCHEMA, REFINED_SCHEMA)
+    if (not isinstance(candidate, dict) or candidate.get("schema") not in (PIECE_SCHEMA, REFINED_SCHEMA, screen.SCHEMA)
             or candidate.get("job_id") != record["job_id"]
             or candidate.get("book_id") != record["book_id"]
             or candidate.get("plan_sha256") != record["plan_sha256"]
@@ -51,15 +53,17 @@ def validate_candidate_identity(candidate, record):
             or candidate.get("publication_authorized") is not False
             or candidate.get("playback_qualified") is not False
             or candidate.get("text_basis") != "intended-source-text"
-            or candidate.get("timing_granularity") != (GRANULARITY if candidate["schema"] == REFINED_SCHEMA else "accepted-piece")
+            or candidate.get("timing_granularity") != ({REFINED_SCHEMA: GRANULARITY, screen.SCHEMA: screen.GRANULARITY}.get(candidate["schema"], "accepted-piece"))
             or seal({key: value for key, value in candidate.items() if key != "candidate_sha256"},
                     "candidate_sha256") != candidate):
         raise SynthesisError("Private source candidate does not match the mastered book")
     if candidate["schema"] == REFINED_SCHEMA:
         validate_refined(candidate)
+    elif candidate["schema"] == screen.SCHEMA:
+        screen.validate(candidate)
 
 
-def cuda_candidate(config, record, path, project_id):
+def cuda_candidate(config, record, path, project_id, *, screen_chunks=False):
     from . import narrator
     if not cuda.enabled(config):
         raise SynthesisError("Restore the configured Windows CUDA route before preparing source text")
@@ -86,14 +90,15 @@ def cuda_candidate(config, record, path, project_id):
             "--plan-sha256", record["plan_sha256"], "--job-id", record["job_id"],
             "--project-id", project_id, "--book-id", record["book_id"],
             "--handoff-sha256", receipt["handoff_sha256"],
-            "--output", narrator.wsl_path(config, report)])
+            "--output", narrator.wsl_path(config, report),
+            *(["--screen-chunks"] if screen_chunks else [])])
         result = narrator.run_command(command)
         admission.regular(report)
         candidate = read_object(report, MAX_TIMELINE_BYTES)
         if result != {"job_id": record["job_id"], "report_sha256": sha(canonical(candidate))}:
             raise SynthesisError("CUDA source candidate report changed")
     validate_candidate_identity(candidate, record)
-    if (candidate["schema"] != PIECE_SCHEMA or candidate["source_sha256"] != project["source_sha256"]
+    if (candidate["schema"] != (screen.SCHEMA if screen_chunks else PIECE_SCHEMA) or candidate["source_sha256"] != project["source_sha256"]
             or candidate["timeline_sha256"] != timeline.get("timeline_sha256")
             or timeline != read_object(native_timeline, MAX_TIMELINE_BYTES)
             or timeline != seal({k: v for k, v in timeline.items() if k != "timeline_sha256"}, "timeline_sha256")
@@ -102,7 +107,9 @@ def cuda_candidate(config, record, path, project_id):
     return candidate
 
 
-def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None, model_directory=None):
+def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None, model_directory=None, screen_chunks=False):
+    if screen_chunks and model_directory is not None:
+        raise SynthesisError("Choose one source refinement policy")
     if not is_digest(job):
         raise SynthesisError("Invalid narration job ID")
     item_id = identifier(item_id)
@@ -112,12 +119,14 @@ def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None, model_di
     if marker is not None and (marker.exists() or marker.is_symlink()):
         if model_directory is not None:
             raise SynthesisError("CUDA source preparation uses retained pieces without inference")
-        candidate = cuda_candidate(config, record, path, binding[3])
+        candidate = (cuda_candidate(config, record, path, binding[3], screen_chunks=True)
+                     if screen_chunks else cuda_candidate(config, record, path, binding[3]))
     else:
         if not ffprobe:
             raise SynthesisError("FFprobe not found on PATH")
         candidate = build_candidate(config, job, ffprobe, ffmpeg=ffmpeg,
-                                    reconstruct=True, piece_timing=True)
+                                    reconstruct=True, piece_timing=True,
+                                    **({"screen_chunks": True} if screen_chunks else {}))
     if model_directory is not None:
         from .narrator_full_refinement import refine_candidate
         candidate = refine_candidate(config, job, candidate, model_directory)
@@ -154,7 +163,9 @@ def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None, model_di
                   "text_basis": "intended-source-text", "playback_qualified": False,
                   "publication_authorized": False,
                   **({"timing_granularity": GRANULARITY, "refinement_provenance": provenance(candidate)}
-                     if candidate["schema"] == REFINED_SCHEMA else {})}, "binding_sha256")
+                     if candidate["schema"] == REFINED_SCHEMA else
+                     {"timing_granularity": screen.GRANULARITY, "refinement_provenance": screen.provenance(candidate)}
+                     if candidate["schema"] == screen.SCHEMA else {})}, "binding_sha256")
     result = {"binding": proof, "candidate": candidate}
     if len(canonical(result)) > MAX_TIMELINE_BYTES:
         raise SynthesisError("Private bound candidate exceeds its size limit")
@@ -168,6 +179,7 @@ def main(argv=None):
     parser.add_argument("--source-id", required=True, help="Operator-configured transcriber source ID")
     parser.add_argument("--abs-url", default=os.environ.get("FITBAUS_ABS_URL"))
     parser.add_argument("--refine-model-directory", help="Explicit offline full-book refinement with an existing local Whisper model")
+    parser.add_argument("--screen-chunks", action="store_true", help="Prepare provisional acoustic screen chunks")
     args = parser.parse_args(argv)
     if not args.abs_url:
         parser.error("Provide --abs-url or FITBAUS_ABS_URL")
@@ -184,7 +196,7 @@ def main(argv=None):
         with redirect_stdout(sys.stderr):
             library = authenticate(args.abs_url, args.source_id)
             result = bind_source(config, library, args.job_id, args.item_id, executable,
-                                 model_directory=args.refine_model_directory)
+                                 model_directory=args.refine_model_directory, screen_chunks=args.screen_chunks)
         sys.stdout.write(canonical(result).decode("ascii") + "\n")
     except (OSError, ValueError, TypeError, KeyError, RecursionError, RuntimeError, SourceError, EOFError,
             GetPassWarning, OverflowError):
