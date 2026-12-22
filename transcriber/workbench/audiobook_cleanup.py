@@ -124,11 +124,13 @@ def cuda_targets(root, project, *, book=None):
     lock = safe_info(execution / "job.lock")
     if not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1 or lock.st_size != 1:
         raise SynthesisError("CUDA execution lock is invalid.")
-    retained_plan = sealed_metadata(execution / "plan.json", "plan_sha256", "fitbaus.narrator-plan/v1")
+    retained_plan = sealed_metadata(execution / "plan.json", "plan_sha256", "fitbaus.narrator-plan/v2")
     source = sealed_metadata(execution / "source.json", "manifest_sha256", "fitbaus.narrator-source/v1")
     if (job.get("plan_sha256") != plan or retained_plan["plan_sha256"] != plan
             or job.get("backend") != "cuda"
             or job.get("source_manifest_sha256") != source["manifest_sha256"]
+            or retained_plan.get("source_manifest_sha256") != source["manifest_sha256"]
+            or retained_plan.get("source_sha256") != source.get("source_sha256")
             or source["manifest_sha256"] != project["manifest_sha256"]
             or source.get("source_sha256") != project["source_sha256"]
             or job.get("segment_count") != project["segment_count"]
