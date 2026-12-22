@@ -2,7 +2,6 @@
 
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -39,7 +38,7 @@ def read(config, receipt):
         return None
     row = read_object(path, 16384)
     expected = identity(receipt)
-    if (set(row) != {"schema", *expected, "state", "attempts", "next_at", "binding_id",
+    if (not isinstance(row, dict) or set(row) != {"schema", *expected, "state", "attempts", "next_at", "binding_id",
                      "bundle_sha256", "receipt_sha256"}
             or row["schema"] != SCHEMA or any(row[k] != v for k, v in expected.items())
             or row["state"] not in ("pending", "retry", "published")
@@ -75,6 +74,15 @@ def require_release(config, receipt):
     if row is not None and row["state"] != "published":
         raise SynthesisError("Source text publication is pending; local audio and checkpoints retained.")
     return row["receipt_sha256"] if row is not None else None
+
+
+def summary(config, job, book_id):
+    try:
+        receipt = api.api_receipt(config, job, book_id)
+        row = read(config, receipt) if receipt is not None else None
+        return {key: row[key] for key in ("state", "attempts", "next_at")} if row else None
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return {"state": "blocked"}
 
 
 def due(config, now):
