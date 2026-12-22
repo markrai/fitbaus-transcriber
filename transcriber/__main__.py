@@ -84,6 +84,19 @@ def main(argv=None):
     narration_register.add_argument("--bundle", type=Path, required=True)
     narration_register.add_argument("--binding-id", required=True)
     narration_register.add_argument("--token-stdin", action="store_true")
+    narration_replace = commands.add_parser("replace-narrator-source",
+        help="Atomically activate a verified refinement of the current source binding")
+    narration_replace.add_argument("--bundle", type=Path, required=True)
+    narration_replace.add_argument("--binding-id", required=True)
+    narration_replace.add_argument("--expected-current", required=True)
+    narration_replace.add_argument("--token-stdin", action="store_true")
+    narration_rollback = commands.add_parser("rollback-narrator-source",
+        help="Atomically reactivate a retained source binding")
+    narration_rollback.add_argument("--item-id", required=True)
+    narration_rollback.add_argument("--revision", required=True)
+    narration_rollback.add_argument("--binding-id", required=True)
+    narration_rollback.add_argument("--expected-current", required=True)
+    narration_rollback.add_argument("--token-stdin", action="store_true")
     narration_preview = commands.add_parser("preview-narrator-source")
     narration_preview.add_argument("--token-stdin", action="store_true")
     narration_preview.add_argument("--item-id", required=True)
@@ -329,7 +342,7 @@ def main(argv=None):
                 output = preview(config.data_dir, source, token, args.item_id,
                                  args.revision, args.start_ms, args.end_ms)
             print(json.dumps(output, ensure_ascii=True, separators=(",", ":")))
-        elif args.command == "register-narrator-source":
+        elif args.command in ("register-narrator-source", "replace-narrator-source"):
             from .narrator_source_publication import register
             from .narrator_source_store import MAX_BUNDLE_BYTES as MAX_NARRATOR_BUNDLE
             if args.bundle.is_symlink() or not args.bundle.is_file():
@@ -339,7 +352,18 @@ def main(argv=None):
             if not 0 < len(raw) <= MAX_NARRATOR_BUNDLE:
                 raise ValueError("Invalid private narrator source bundle size")
             token = source_credential(config, args.token_stdin)
-            output = register(config.data_dir, Audiobookshelf(config.source), token, raw, args.binding_id)
+            if args.command == "replace-narrator-source":
+                from .narrator_source_upgrade import replace
+                output = replace(config.data_dir, Audiobookshelf(config.source), token, raw, args.binding_id,
+                                 expected_current=args.expected_current)
+            else:
+                output = register(config.data_dir, Audiobookshelf(config.source), token, raw, args.binding_id)
+            print(json.dumps(output, separators=(",", ":")))
+        elif args.command == "rollback-narrator-source":
+            from .narrator_source_upgrade import rollback
+            token = source_credential(config, args.token_stdin)
+            output = rollback(config.data_dir, Audiobookshelf(config.source), token, args.item_id,
+                              args.revision, args.binding_id, expected_current=args.expected_current)
             print(json.dumps(output, separators=(",", ":")))
         elif args.command in ("publish-narrator-source", "withdraw-narrator-source"):
             from .narrator_source_publication import publish, withdraw
