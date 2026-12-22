@@ -322,7 +322,7 @@ async function reviewCleanup(kind, identity, label) {
         cleanupReview = result;
         $("cleanup-confirm").textContent = kind === "release" ? "Verify remote files and release local audio" : "Delete reviewed local files";
         $("cleanup-detail").textContent = kind === "release" ?
-            storageSize(result.bytes) + " of local audio and " + result.job_count + " checkpoint jobs. " +
+            storageSize(result.bytes) + " of local audio, mastered copies and " + result.job_count + " checkpoint jobs. " +
             "Audiobookshelf will be checked again before removing these local files. Your source EPUB, project, and publication records stay here. " +
             "Audiobookshelf is not modified. Local playback and download will no longer be available." :
             storageSize(result.bytes) + " of local files · " +
@@ -996,11 +996,12 @@ function showBookProgress(book) {
             note.hidden = false;
         } else if (book.state === "running") {
             const detail = [book.completed_segments + " / " + book.segment_count + " verified segments"];
-            if (book.eta_state === "estimated" && Number.isFinite(book.segments_per_minute) &&
-                Number.isFinite(book.audio_realtime_factor)) {
-                detail.push(book.segments_per_minute.toFixed(1) + " segments/min",
-                    book.audio_realtime_factor.toFixed(2) + "× real time",
-                    "ETA covers narration only");
+            if (book.eta_state === "estimated" && Number.isFinite(book.segments_per_minute)) {
+                detail.push(book.segments_per_minute.toFixed(1) + " segments/min");
+                if (Number.isFinite(book.audio_realtime_factor)) {
+                    detail.push(book.audio_realtime_factor.toFixed(2) + "× real time");
+                }
+                detail.push("ETA covers narration only");
             } else if (book.eta_state === "stale") {
                 detail.push("Awaiting a new checkpoint · ETA temporarily unavailable");
             } else {
