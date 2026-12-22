@@ -512,3 +512,19 @@ The server validates the base candidate seal, every piece identity, bounded paus
 Before enabling SS.1 by default, compare the implementation against the frozen SS.0 code and evidence, then freeze a fresh cross-route test set (legacy Muhammad, versioned MLX Frankenstein, CUDA) before running it. Report boundary coverage and error separately, including fallback cue size and per-book preparation cost. Use independent reference boundaries and record whether human listening was performed. Proposed targets: full original text coverage, mean cue duration 3–8 seconds and p95 transition error at most 1.5 seconds, with adequate sample size and uncertainty reported. Do not call model-derived reference timing a human qualification. No inference during playback, no new models or checkpoint contract changes.
 
 SS.2 adds reusable speech-anchor adapters, versioned atomic activation and rollback without withdrawing the current publication. SS.3 is a mandatory release gate: automatically prepare and publish every newly generated eligible MLX/CUDA book after indexing, persist retry receipts, handle scoped credentials and protect pending source evidence from cleanup. SS.1 does not automate delivery or alter the Trainer UI. No production deployment or republishing Muhammad is part of this phase.
+
+
+### SS.2A: atomic source timeline activation and rollback
+
+Use only after the timing policy and replacement candidate have been qualified. The existing register command remains conflict-rejecting. Replacement requires an explicit expected current binding, the same verified base candidate, unchanged source/audio/project/timeline identities, complete reconstructed windows, and a fresh authenticated remote audio/EPUB byte check.
+
+```sh
+python -m transcriber replace-narrator-source --bundle PRIVATE_BUNDLE --binding-id NEW_BINDING --expected-current ACTIVE_BINDING
+python -m transcriber rollback-narrator-source --item-id ITEM --revision REVISION --binding-id PREVIOUS_BINDING --expected-current ACTIVE_BINDING
+```
+
+Run on the configured Transcriber host with existing source authentication (interactive or --token-stdin). A replacement stages validation in memory and atomically archives the current generation and activates the target within one SQLite transaction. There is no withdraw step. Rollback swaps an archived generation back into active storage after verifying the current publication and retained inventory and rechecking the remote files. Identical retries are idempotent when the expected previous generation is still retained. Conflicting requests, missing or corrupt inventories and exhausted quotas leave the active publication intact.
+
+Existing database rows are preserved; history tables are created lazily. Archived versions count against the existing shared 32-generation and 128 MiB payload quotas. No automatic removal or eviction is introduced; a separate explicit retention policy is required before expanding production use. Readers encountering a concurrent generation change fail with a retryable server error rather than signaling absence (actual withdrawal continues to signal absence). Current Trainer sessions pin a binding and must reopen the book to accept a different generation until client reconciliation is implemented.
+
+SS.2A does not qualify the provisional SS.1 acoustic policy, add speech anchors, change the currently published Muhammad binding or enable automatic publication. SS.2B covers reusable speech anchors and SS.3 remains mandatory for both MLX and CUDA delivery, including retry receipts and cleanup protection.
