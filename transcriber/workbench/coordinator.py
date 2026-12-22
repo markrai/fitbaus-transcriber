@@ -101,6 +101,24 @@ class TranscriberServer:
             return self.call(command, data)
         return self.call(command, data, timeout=timeout)
 
+    def register_narrator_source(self, token, raw, binding):
+        if (not valid_bearer(token) or not isinstance(raw, bytes) or not 0 < len(raw) <= 64 * 1024 * 1024
+                or not re.fullmatch(r"[0-9a-f]{64}", binding["binding_sha256"])):
+            raise WorkbenchError("Invalid narrator source transfer input")
+        data = token.encode("ascii") + b"\n" + raw
+        digest = binding["binding_sha256"]
+        manifest = binding["manifest"]
+        item, revision = identifier(manifest["item_id"]), manifest["audio_revision"]
+        if not re.fullmatch(r"[0-9a-f]{64}", revision):
+            raise WorkbenchError("Invalid narrator source revision")
+        result = self.call("python -m transcriber stage-narrator-source --token-stdin --binding-id " + digest,
+                           data, timeout=3600)
+        if result.get("binding_sha256") != digest or result.get("state") != "staged":
+            raise WorkbenchError("Invalid source staging acknowledgement")
+        return self.call("python -m transcriber publish-narrator-source --token-stdin --item-id " + item
+                         + " --revision " + revision + " --binding-id " + digest,
+                         token.encode("ascii") + b"\n", timeout=3600)
+
     def publish(self, token, bundle):
         payload = json.dumps(bundle, ensure_ascii=True, separators=(",", ":")).encode("ascii")
         if len(payload) > MAX_BUNDLE:
