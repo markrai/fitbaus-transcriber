@@ -560,3 +560,12 @@ The Narrator Library displays read-along publication status separately from audi
 The delivery worker can reconnect the configured source publication transport independently of local CUDA transcription. In particular, macOS MLX can publish without a local transcription engine. Reconnection uses the existing authenticated session and SSH or direct publication settings, with a bounded reconnect interval; it does not replace the active library session or persist extra credentials. A valid Transcriber destination must be configured at launch and direct publication still requires its existing operator credential. An expired ABS session still requires its normal authentication recovery.
 
 Automatic publication remains opt-in pending cross-route timing and physical end-to-end qualification. Existing unreserved books, filesystem delivery, and manually published timelines are unchanged. No automatic withdrawal, inferred word timing, model downloads or changes to narration contracts are introduced.
+
+
+### SS.4 Q1 remediation: punctuation-only acoustic policy
+
+The default screen-chunk acoustic policy is now `screen-chunks-pause-candidate-v2`. Ordinary whitespace is no longer a candidate boundary within a long sentence; use the existing sentence and clause punctuation rules, or retain the longer chunk if no suitable punctuation or unambiguous pause exists. The character target remains soft. Pause detection, matching, ambiguity rejection, minimum cue duration and acoustic fallback are unchanged.
+
+The v5/v6 candidate wire schemas remain unchanged. Validation selects the exact sealed acoustic policy from a fixed allowlist; v1 remains reproducible for existing candidates and durable publication retries. Anchored v6 refinement inherits the acoustic candidate's policy, including its sealed nested provenance, rather than using the current default to reinterpret old evidence.
+
+Q1 reported 63.0% of placed v5 cuts inside the reference pause versus 75.0% for SS.0 B, missing the frozen comparative threshold. The ordinary word-gap fallback was the principal identified cause. The revised policy requires a new frozen Q1 replay before Q2; these are provisional findings, not measured results for v2. Keep automatic publication disabled pending physical qualification.

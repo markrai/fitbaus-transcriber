@@ -5,7 +5,7 @@ import wave
 
 from transcriber.narrator_synthesis import SAMPLE_RATE, SynthesisError, sha
 from transcriber.workbench.narrator_screen_chunks import (
-    boundaries, cuts_for, estimates, measure, ranges_for, WINDOW_FRAMES,
+    boundaries, cuts_for, estimates, measure, ranges_for, WINDOW_FRAMES, LEGACY_POLICY, POLICY,
 )
 
 
@@ -54,14 +54,44 @@ class ScreenChunkTests(unittest.TestCase):
                   [(center + 9) * WINDOW_FRAMES, (center + 15) * WINDOW_FRAMES]]
         self.assertEqual(cuts_for(row, pauses), [])
 
-    def test_long_unpunctuated_sentence_has_phrase_candidates(self):
-        text = " ".join(["the long passage continues"] * 12) + "."
+    def test_long_unpunctuated_sentence_stays_intact_even_with_nearby_pause(self):
+        text = "The " + "quiet forest " * 14 + "waited."
+        self.assertEqual(boundaries(text), [])
+        offsets = boundaries(text, policy=LEGACY_POLICY)
+        self.assertEqual(len(offsets), 1)
+        row, _ = fixture(text)
+        center = estimates(row, offsets)[0] // WINDOW_FRAMES
+        row, raw = fixture(text, pauses=((center - 5, center + 5),))
+        old = measure(row, raw, policy=LEGACY_POLICY)
+        self.assertEqual(len(old["cuts"]), 1)
+        self.assertEqual(len(ranges_for(row, old, policy=LEGACY_POLICY)), 2)
+        with self.assertRaises(SynthesisError):
+            ranges_for(row, old)
+        current = measure(row, raw)
+        self.assertEqual(current["cuts"], [])
+        ranges = ranges_for(row, current)
+        self.assertEqual(len(ranges), 1)
+        self.assertEqual(ranges[0]["source_text"], text)
+        self.assertEqual(ranges[0]["end_frame"], row["end_frame"])
+
+    def test_long_sentence_uses_punctuation_when_available(self):
+        left = "The " + "quiet forest " * 8 + ", "
+        text = left + "the trail " * 10 + "ended."
         offsets = boundaries(text)
-        self.assertTrue(offsets)
-        self.assertTrue(all(text[p - 1].isspace() for p in offsets))
-        self.assertTrue(all(text[a:b].strip() for a, b in zip([0, *offsets], [*offsets, len(text)])))
-        row, raw = fixture(text, pauses=())
-        self.assertEqual(len(ranges_for(row, measure(row, raw))), 1)
+        self.assertEqual(offsets, [len(left)])
+        row, _ = fixture(text)
+        center = estimates(row, offsets)[0] // WINDOW_FRAMES
+        row, raw = fixture(text, pauses=((center - 5, center + 5),))
+        current = measure(row, raw)
+        self.assertEqual(current, measure(row, raw, policy=LEGACY_POLICY))
+        ranges = ranges_for(row, current)
+        self.assertEqual(len(ranges), 2)
+        self.assertEqual("".join(r["source_text"] for r in ranges), text)
+
+    def test_unknown_policy_is_rejected(self):
+        self.assertNotEqual(POLICY, LEGACY_POLICY)
+        with self.assertRaises(SynthesisError):
+            boundaries("Read this.", policy="unknown")
 
     def test_audio_and_resealed_cut_tampering_refused(self):
         row, raw = fixture(pauses=((191, 209),))

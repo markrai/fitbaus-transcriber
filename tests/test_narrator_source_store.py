@@ -18,7 +18,9 @@ from transcriber.server import Handler
 from transcriber.workbench.narrator_refined_candidate import make_candidate, provenance, GRANULARITY
 from transcriber.workbench.narrator_pause_timing import settings
 from transcriber.workbench import narrator_screen_candidate as screen
-from transcriber.workbench.narrator_screen_chunks import cuts_for
+from transcriber.workbench.narrator_screen_chunks import (
+    cuts_for, boundaries, estimates, WINDOW_FRAMES, LEGACY_POLICY, POLICY,
+)
 
 
 AUDIO = b"mastered audiobook"
@@ -160,6 +162,54 @@ class NarratorSourceStoreTests(unittest.TestCase):
         proof = bound(candidate)
         with self.assertRaises(ValueError):
             validate_bundle(canonical({"binding": proof, "candidate": candidate}), proof["binding_sha256"], SOURCE)
+
+    def test_legacy_and_current_acoustic_and_anchored_candidates_remain_valid(self):
+        from transcriber import narrator_cached_anchor_candidate as anchored
+        for key in ("tracks", "audioFiles"):
+            self.remote.item["media"][key][0]["duration"] = 8
+        value = bundle(self.remote)
+        base = value["candidate"]
+        row = base["piece_ranges"][0]
+        text = "The " + "quiet forest " * 14 + "waited."
+        row.update(source_text=text, source_text_sha256=sha(text.encode()),
+                   source_end_char=len(text), end_frame=192000, untrimmed_end_frame=192000)
+        base["timing"]["duration_frames"] = 192000
+        base["windows"] = candidate_windows({}, base["timing"], ranges=[row])
+        base = seal({k: v for k, v in base.items() if k != "candidate_sha256"}, "candidate_sha256")
+        center = estimates(row, boundaries(text, policy=LEGACY_POLICY))[0] // WINDOW_FRAMES
+        pauses = [[(center - 5) * WINDOW_FRAMES, (center + 5) * WINDOW_FRAMES]]
+        evidence = [{"segment_index": 0, "piece_index": 0, "source_text_sha256": row["source_text_sha256"],
+                     "audio_sha256": row["audio_sha256"], "pauses": pauses,
+                     "cuts": cuts_for(row, pauses, policy=LEGACY_POLICY)}]
+        legacy = screen.make_candidate(base, evidence, policy=LEGACY_POLICY)
+        current_evidence = [{**evidence[0], "pauses": [], "cuts": []}]
+        current = screen.make_candidate(base, current_evidence)
+        self.assertEqual(screen.candidate_policy(legacy), LEGACY_POLICY)
+        self.assertEqual(screen.candidate_policy(current), POLICY)
+        self.assertEqual(legacy["base_candidate_sha256"], current["base_candidate_sha256"])
+        self.assertEqual(len(legacy["windows"][0]["cues"]), 2)
+        self.assertEqual(len(current["windows"][0]["cues"]), 1)
+        manifest = value["binding"]["manifest"]
+        speech = {"manifest": manifest, "profile": "retained-tiny", "windows": []}
+        for acoustic in (legacy, current):
+            policy = screen.candidate_policy(acoustic)
+            refined = anchored.make_candidate(acoustic, speech, manifest)
+            self.assertEqual(refined["windows"], acoustic["windows"])
+            self.assertEqual(refined["speech_refinement"]["policy"]["acoustic_policy"],
+                             screen.settings(policy))
+            self.assertEqual(anchored.acoustic_base(refined), acoustic)
+            for candidate, module in ((acoustic, screen), (refined, anchored)):
+                proof = seal({**{k: v for k, v in value["binding"].items() if k != "binding_sha256"},
+                              "candidate_sha256": candidate["candidate_sha256"],
+                              "candidate_duration_ms": 8000, "timing_granularity": module.GRANULARITY,
+                              "refinement_provenance": module.provenance(candidate)}, "binding_sha256")
+                validate_bundle(canonical({"binding": proof, "candidate": candidate}),
+                                proof["binding_sha256"], SOURCE)
+        forged = copy.deepcopy(legacy)
+        forged["screen_chunk_refinement"]["policy"] = screen.settings(POLICY)
+        forged = seal({k: v for k, v in forged.items() if k != "candidate_sha256"}, "candidate_sha256")
+        with self.assertRaises(ValueError):
+            screen.validate(forged)
 
     def upgrade_fixture(self):
         for key in ("tracks", "audioFiles"):
