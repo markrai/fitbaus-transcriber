@@ -10,7 +10,7 @@ from .workbench import narrator_screen_candidate as screen
 from .workbench.narrator_screen_chunks import (
     boundaries, cuts_for, estimates, MIN_CUE_FRAMES, AMBIGUITY_FRAMES,
 )
-from .workbench.narrator_timing import PIECE_SCHEMA, candidate_windows
+from .workbench.narrator_timing import PIECE_SCHEMA, candidate_windows, milliseconds
 from .workbench.narrator_timeline import MAX_TIMELINE_BYTES
 
 SCHEMA = "fitbaus.narrator-source-window-candidate/v6"
@@ -18,7 +18,6 @@ GRANULARITY = "speech-anchored-screen-chunk"
 POLICY = "cached-segment-pause-candidate-v1"
 MAX_WINDOWS = 1200
 MAX_ANCHOR_CUES = 100000
-MAX_PROFILE = 200
 ANCHOR_RADIUS = SAMPLE_RATE * 65 // 100
 MAX_DISAGREEMENT = SAMPLE_RATE
 MAX_SHIFT = SAMPLE_RATE * 3
@@ -123,8 +122,10 @@ def anchored_cuts(row, acoustic, cues):
             continue
         _, index, frame = choices[0]
         result.append({"source_offset": offset, "cut_frame": frame, "pause_index": index})
-    if any(b - a < MIN_CUE_FRAMES for a, b in zip(
-            [start, *(c["cut_frame"] for c in result)], [*(c["cut_frame"] for c in result), end])):
+    split_offsets = [0, *(c["source_offset"] for c in result), len(text)]
+    if (any(b - a < MIN_CUE_FRAMES for a, b in zip(
+            [start, *(c["cut_frame"] for c in result)], [*(c["cut_frame"] for c in result), end]))
+            or any(not text[a:b].strip() for a, b in zip(split_offsets, split_offsets[1:]))):
         return list(baseline.values())
     return result
 
@@ -161,8 +162,7 @@ def refined_ranges(acoustic, evidence, manifest):
 def make_candidate(acoustic, evidence, manifest):
     if acoustic.get("schema") != screen.SCHEMA:
         raise SynthesisError("Cached speech refinement requires an acoustic source candidate")
-    if acoustic["timing"]["duration_frames"] // 24 not in (
-            manifest["duration_ms"], manifest["duration_ms"] - 1):
+    if milliseconds(acoustic["timing"]["duration_frames"]) != manifest["duration_ms"]:
         raise SynthesisError("Cached speech duration mismatch")
     ranges, changes = refined_ranges(acoustic, evidence, manifest)
     result = seal({**{k: v for k, v in acoustic.items() if k != "candidate_sha256"},
@@ -192,7 +192,7 @@ def acoustic_base(candidate):
 def validate(candidate, manifest):
     acoustic = acoustic_base(candidate)
     evidence = candidate["speech_refinement"]["evidence"]
-    if make_candidate(acoustic, evidence, manifest) != candidate:
+    if canonical(make_candidate(acoustic, evidence, manifest)) != canonical(candidate):
         raise SynthesisError("Anchored source candidate does not reproduce cached evidence")
     return refined_ranges(acoustic, evidence, manifest)[0]
 
