@@ -138,6 +138,10 @@ def prepare_delivery(config, job, book_id, project_id, target):
         if existing["project_id"] != project_id or existing["target"] != target:
             raise SynthesisError("The existing delivery is bound to another account or destination")
         return existing
+    from . import narrator_auto_source
+    if narrator_auto_source.enabled():
+        narrator_auto_source.reserve(config, {"job_id": job, "book_id": book_id,
+                                             "project_id": project_id, "target": target})
     return write_receipt(config, job, book_id, project_id, target, "pending")
 
 
