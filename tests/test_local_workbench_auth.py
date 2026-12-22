@@ -60,6 +60,24 @@ class LocalAuthTests(unittest.TestCase):
             self.assertNotIn("checked", parser.remember)
 
 
+    def test_source_transport_recovers_independently_of_local_cuda(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            local = LocalWorkbench(args(), Path(directory))
+            library = LocalLibrary("http://example.test", "local", "fixture-token")
+            transport = Mock()
+            transport.configuration.side_effect = [OSError("offline"), {"source_id": "home"}]
+            instance = SimpleNamespace(server=None, library=library, source_transport=transport,
+                                       source_connect_after=0)
+            self.assertIsNone(local.source_connection(instance, 100))
+            self.assertIsNone(local.source_connection(instance, 101))
+            connected, destination = local.source_connection(instance, 160)
+            self.assertIs(destination, transport)
+            self.assertEqual(connected.source.config.source_id, "home")
+            self.assertEqual(library.source.config.source_id, "local")
+            self.assertEqual(connected.authorized(lambda token: token), "fixture-token")
+            self.assertEqual(transport.configuration.call_count, 2)
+
     def test_credentials_fail_closed(self):
         for value in (credentials(allow_insecure=False), credentials(allow_insecure=1),
                       credentials(source_url="http://other.test"), credentials(password=""),
