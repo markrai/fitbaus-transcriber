@@ -46,10 +46,14 @@ def publication_row(db, identity):
                       (identity.cache_key(),)).fetchone()
 
 
-def validate_staged(db, identity, config, binding_id, duration):
+def validate_staged(db, identity, config, binding_id, duration, *, archived=False):
     key = identity.cache_key()
-    row = db.execute("SELECT binding_id,provenance,remote_snapshot,bytes FROM books WHERE identity=?",
-                     (key,)).fetchone()
+    if archived:
+        row = db.execute("SELECT binding_id,provenance,remote_snapshot,bytes FROM source_history "
+                         "WHERE identity=? AND binding_id=?", (key, binding_id)).fetchone()
+    else:
+        row = db.execute("SELECT binding_id,provenance,remote_snapshot,bytes FROM books WHERE identity=?",
+                         (key,)).fetchone()
     if row is None:
         raise SourceError(UNAVAILABLE)
     stored_id, raw, snapshot, size = row
@@ -68,8 +72,10 @@ def validate_staged(db, identity, config, binding_id, duration):
     inventory = []
     total = len(raw)
     previous = 0
-    for start, end, result, digest in db.execute(
-            "SELECT start_ms,end_ms,result,digest FROM windows WHERE identity=? ORDER BY start_ms", (key,)):
+    query = ("SELECT start_ms,end_ms,result,digest FROM source_history_windows "
+             "WHERE identity=? AND binding_id=? ORDER BY start_ms" if archived else
+             "SELECT start_ms,end_ms,result,digest FROM windows WHERE identity=? ORDER BY start_ms")
+    for start, end, result, digest in db.execute(query, (key, binding_id) if archived else (key,)):
         if (len(inventory) >= MAX_WINDOWS or start != previous or end != min(start + MAX_WINDOW_MS, duration)
                 or end <= start or not isinstance(result, bytes) or len(result) > MAX_RESULT_BYTES
                 or sha(result) != digest):
@@ -166,6 +172,9 @@ def published_window(data_dir, source, token, item_id, revision, start, end):
             or rows[index] != [start, end, sha(canonical(result["window"]))]):
         raise ValueError("Published source window changed")
     with connect(data_dir) as db:
-        if publication_row(db, identity) != published:
+        current = publication_row(db, identity)
+        if current is None:
             raise SourceError(UNAVAILABLE)
+        if current != published:
+            raise ValueError("Published source generation changed; retry window")
     return {**result, "schema": SCHEMA, "state": "published", "publication_authorized": True}
