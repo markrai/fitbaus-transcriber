@@ -161,6 +161,117 @@ class NarratorSourceStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_bundle(canonical({"binding": proof, "candidate": candidate}), proof["binding_sha256"], SOURCE)
 
+    def upgrade_fixture(self):
+        for key in ("tracks", "audioFiles"):
+            self.remote.item["media"][key][0]["duration"] = 8
+        original = bundle(self.remote)
+        base = original["candidate"]
+        row = base["piece_ranges"][0]
+        text = "The sun rose. The sun rose."
+        row.update(source_text=text, source_text_sha256=sha(text.encode()),
+                   source_end_char=len(text), end_frame=192000, untrimmed_end_frame=192000)
+        base["timing"]["duration_frames"] = 192000
+        base["windows"] = candidate_windows({}, base["timing"], ranges=[row])
+        base = seal({k: v for k, v in base.items() if k != "candidate_sha256"}, "candidate_sha256")
+
+        def binding(candidate, **extra):
+            return seal({**{k: v for k, v in original["binding"].items() if k != "binding_sha256"},
+                         "candidate_sha256": candidate["candidate_sha256"],
+                         "candidate_duration_ms": 8000, **extra}, "binding_sha256")
+
+        old = {"binding": binding(base), "candidate": base}
+        pauses = [[91200, 100800]]
+        evidence = [{"segment_index": 0, "piece_index": 0, "source_text_sha256": row["source_text_sha256"],
+                     "audio_sha256": row["audio_sha256"], "pauses": pauses, "cuts": cuts_for(row, pauses)}]
+        candidate = screen.make_candidate(base, evidence)
+        new = {"binding": binding(candidate, timing_granularity=screen.GRANULARITY,
+                                  refinement_provenance=screen.provenance(candidate)), "candidate": candidate}
+        self.ident = old["binding"]["binding_sha256"]
+        self.revision = old["binding"]["manifest"]["audio_revision"]
+        register(self.root, self.remote, "token", canonical(old), self.ident)
+        return old, new
+
+    def upgrade(self, new, expected=None):
+        from transcriber.narrator_source_upgrade import replace
+        return replace(self.root, self.remote, "token", canonical(new), new["binding"]["binding_sha256"],
+                       expected_current=expected or self.ident)
+
+    def visible_upgrade(self):
+        return published_window(self.root, self.remote, "token", "book", self.revision, 0, 8000)
+
+    def test_upgrade_and_rollback_retain_both_generations(self):
+        from transcriber.narrator_source_upgrade import rollback
+        old, new = self.upgrade_fixture()
+        previous = self.visible_upgrade()
+        target = new["binding"]["binding_sha256"]
+        receipt = self.upgrade(new)
+        self.assertEqual(receipt["previous_binding_sha256"], self.ident)
+        current = self.visible_upgrade()
+        self.assertEqual(current["binding_sha256"], target)
+        self.assertEqual(len(current["window"]["cues"]), 2)
+        self.assertTrue(self.upgrade(new)["reused"])
+        def revert():
+            return rollback(self.root, self.remote, "token", "book", self.revision, self.ident,
+                            expected_current=target)
+        self.assertFalse(revert()["reused"])
+        self.assertEqual(self.visible_upgrade(), previous)
+        self.assertTrue(revert()["reused"])
+        rollback(self.root, self.remote, "token", "book", self.revision, target, expected_current=self.ident)
+        self.assertEqual(self.visible_upgrade(), current)
+
+    def test_upgrade_stale_expected_and_wrong_remote_preserve_current(self):
+        old, new = self.upgrade_fixture()
+        before = self.visible_upgrade()
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            self.upgrade(new, "9" * 64)
+        self.remote.files["audio"] = b"x" * len(AUDIO)
+        with self.assertRaises(SourceError):
+            self.upgrade(new)
+        self.remote.files["audio"] = AUDIO
+        self.assertEqual(self.visible_upgrade(), before)
+
+    def test_upgrade_transaction_failure_preserves_current_and_quota(self):
+        from transcriber import narrator_source_upgrade as upgrade
+        old, new = self.upgrade_fixture()
+        before = self.visible_upgrade()
+        with patch.object(upgrade, "MAX_BOOKS", 1):
+            with self.assertRaisesRegex(ValueError, "quota"):
+                self.upgrade(new)
+        original = upgrade.activate
+        def fail(*args, **kwargs):
+            original(*args, **kwargs)
+            raise RuntimeError("injected transaction failure")
+        with patch.object(upgrade, "activate", side_effect=fail):
+            with self.assertRaises(RuntimeError):
+                self.upgrade(new)
+        self.assertEqual(self.visible_upgrade(), before)
+        self.assertFalse(self.upgrade(new)["reused"])
+
+    def test_rollback_refuses_corrupt_archive(self):
+        from transcriber.narrator_source_upgrade import rollback
+        old, new = self.upgrade_fixture()
+        target = self.upgrade(new)["binding_sha256"]
+        before = self.visible_upgrade()
+        with sqlite3.connect(database_path(self.root)) as db:
+            db.execute("DELETE FROM source_history_windows")
+        with self.assertRaises(ValueError):
+            rollback(self.root, self.remote, "token", "book", self.revision, self.ident,
+                     expected_current=target)
+        self.assertEqual(self.visible_upgrade(), before)
+
+    def test_concurrent_upgrade_does_not_report_source_absent(self):
+        from transcriber import narrator_source_publication as publication
+        old, new = self.upgrade_fixture()
+        original = publication.preview
+        def changed(*args, **kwargs):
+            result = original(*args, **kwargs)
+            self.upgrade(new)
+            return result
+        with patch.object(publication, "preview", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "generation changed"):
+                self.visible_upgrade()
+        self.assertEqual(self.visible_upgrade()["binding_sha256"], new["binding"]["binding_sha256"])
+
     def test_stage_and_read_only_preview(self):
         receipt = self.stage()
         self.assertEqual(receipt["state"], "staged")
