@@ -79,6 +79,11 @@ def main(argv=None):
     narration = commands.add_parser("stage-narrator-source")
     narration.add_argument("--token-stdin", action="store_true", required=True)
     narration.add_argument("--binding-id", required=True)
+    narration_register = commands.add_parser("register-narrator-source",
+        help="Explicitly stage and publish a verified private narrator source bundle")
+    narration_register.add_argument("--bundle", type=Path, required=True)
+    narration_register.add_argument("--binding-id", required=True)
+    narration_register.add_argument("--token-stdin", action="store_true")
     narration_preview = commands.add_parser("preview-narrator-source")
     narration_preview.add_argument("--token-stdin", action="store_true")
     narration_preview.add_argument("--item-id", required=True)
@@ -324,6 +329,18 @@ def main(argv=None):
                 output = preview(config.data_dir, source, token, args.item_id,
                                  args.revision, args.start_ms, args.end_ms)
             print(json.dumps(output, ensure_ascii=True, separators=(",", ":")))
+        elif args.command == "register-narrator-source":
+            from .narrator_source_publication import register
+            from .narrator_source_store import MAX_BUNDLE_BYTES as MAX_NARRATOR_BUNDLE
+            if args.bundle.is_symlink() or not args.bundle.is_file():
+                raise ValueError("Invalid private narrator source bundle")
+            with args.bundle.open("rb") as stream:
+                raw = stream.read(MAX_NARRATOR_BUNDLE + 1)
+            if not 0 < len(raw) <= MAX_NARRATOR_BUNDLE:
+                raise ValueError("Invalid private narrator source bundle size")
+            token = source_credential(config, args.token_stdin)
+            output = register(config.data_dir, Audiobookshelf(config.source), token, raw, args.binding_id)
+            print(json.dumps(output, separators=(",", ":")))
         elif args.command in ("publish-narrator-source", "withdraw-narrator-source"):
             from .narrator_source_publication import publish, withdraw
             if config.source is None:

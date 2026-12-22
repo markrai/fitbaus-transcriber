@@ -4,15 +4,19 @@ import argparse
 from contextlib import redirect_stdout
 from getpass import GetPassWarning
 import os
+from pathlib import Path
+import tempfile
 import shutil
 import sys
 import time
 
 from transcriber.audiobookshelf import identifier, parse_manifest, SourceError
-from transcriber.narrator_synthesis import SynthesisError, canonical, is_digest, seal, sha
+from transcriber.narrator_synthesis import SynthesisError, canonical, is_digest, read_object, seal, sha
 from .audiobook_epub_audit import audit, checked_item, delivery_binding, snapshot
 from .audiobook_library import record_for, open_verified
-from .narrator_timeline import MAX_TIMELINE_BYTES
+from .narrator_timeline import MAX_TIMELINE_BYTES, TIMELINE_NAME
+from . import narrator_cuda_admission as admission, narrator_cuda_routes as cuda
+from .audiobook_projects import read_project
 from .narrator_timing import PIECE_SCHEMA, build_candidate, milliseconds
 from .narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined, provenance
 
@@ -55,14 +59,65 @@ def validate_candidate_identity(candidate, record):
         validate_refined(candidate)
 
 
+def cuda_candidate(config, record, path, project_id):
+    from . import narrator
+    if not cuda.enabled(config):
+        raise SynthesisError("Restore the configured Windows CUDA route before preparing source text")
+    marker = path.parent / "cuda-admission.json"
+    admission.regular(marker)
+    receipt = read_object(marker, 16384)
+    expected = seal({"schema": admission.ADMISSION, "handoff_sha256": receipt.get("handoff_sha256"),
+                     "job_id": record["job_id"], "plan_sha256": record["plan_sha256"],
+                     "project_id": project_id, "book_id": record["book_id"],
+                     "workbench_admitted": True, "publication_authorized": False}, "admission_sha256")
+    if receipt != expected or not is_digest(receipt["handoff_sha256"]):
+        raise SynthesisError("Native CUDA admission identity changed")
+    root = cuda.workspace(config)
+    if admission.linked(root) or not root.is_dir():
+        raise SynthesisError("Retained CUDA source workspace is unavailable")
+    native_timeline = path.parent / TIMELINE_NAME
+    admission.regular(native_timeline)
+    timeline = read_object(native_timeline, MAX_TIMELINE_BYTES)
+    project, _ = read_project(config, project_id)
+    with tempfile.TemporaryDirectory(prefix=".cuda-source-", dir=config["work_dir"]) as temp:
+        report = Path(temp) / "candidate.json"
+        command = cuda.command(config, "transcriber.narrator_cuda_source_candidate", [
+            "--work-dir", narrator.wsl_path(config, root),
+            "--plan-sha256", record["plan_sha256"], "--job-id", record["job_id"],
+            "--project-id", project_id, "--book-id", record["book_id"],
+            "--handoff-sha256", receipt["handoff_sha256"],
+            "--output", narrator.wsl_path(config, report)])
+        result = narrator.run_command(command)
+        admission.regular(report)
+        candidate = read_object(report, MAX_TIMELINE_BYTES)
+        if result != {"job_id": record["job_id"], "report_sha256": sha(canonical(candidate))}:
+            raise SynthesisError("CUDA source candidate report changed")
+    validate_candidate_identity(candidate, record)
+    if (candidate["schema"] != PIECE_SCHEMA or candidate["source_sha256"] != project["source_sha256"]
+            or candidate["timeline_sha256"] != timeline.get("timeline_sha256")
+            or timeline != read_object(native_timeline, MAX_TIMELINE_BYTES)
+            or timeline != seal({k: v for k, v in timeline.items() if k != "timeline_sha256"}, "timeline_sha256")
+            or read_object(marker, 16384) != receipt or read_project(config, project_id)[0] != project):
+        raise SynthesisError("CUDA candidate differs from the retained native source or timeline")
+    return candidate
+
+
 def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None, model_directory=None):
     if not is_digest(job):
         raise SynthesisError("Invalid narration job ID")
     item_id = identifier(item_id)
-    record, _ = record_for(config, job)
+    record, path = record_for(config, job)
     binding = delivery_binding(config, library, record)
-    candidate = build_candidate(config, job, ffprobe, ffmpeg=ffmpeg,
-                                reconstruct=True, piece_timing=True)
+    marker = path.parent / "cuda-admission.json" if path is not None else None
+    if marker is not None and (marker.exists() or marker.is_symlink()):
+        if model_directory is not None:
+            raise SynthesisError("CUDA source preparation uses retained pieces without inference")
+        candidate = cuda_candidate(config, record, path, binding[3])
+    else:
+        if not ffprobe:
+            raise SynthesisError("FFprobe not found on PATH")
+        candidate = build_candidate(config, job, ffprobe, ffmpeg=ffmpeg,
+                                    reconstruct=True, piece_timing=True)
     if model_directory is not None:
         from .narrator_full_refinement import refine_candidate
         candidate = refine_candidate(config, job, candidate, model_directory)
@@ -125,8 +180,6 @@ def main(argv=None):
         identifier(args.item_id)
         identifier(args.source_id)
         executable = shutil.which("ffprobe")
-        if executable is None:
-            raise SynthesisError("FFprobe not found on PATH")
         config = read_config()
         with redirect_stdout(sys.stderr):
             library = authenticate(args.abs_url, args.source_id)

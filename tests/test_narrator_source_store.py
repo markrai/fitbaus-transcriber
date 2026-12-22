@@ -13,7 +13,7 @@ from transcriber.audiobookshelf import SourceConfig, SourceError, parse_manifest
 from transcriber.narrator_synthesis import canonical, seal, sha
 from transcriber.narrator_source_store import stage, preview, database_path, validate_bundle
 from transcriber.workbench.narrator_timing import candidate_windows
-from transcriber.narrator_source_publication import publish, withdraw, published_window, UNAVAILABLE
+from transcriber.narrator_source_publication import publish, withdraw, published_window, UNAVAILABLE, register
 from transcriber.server import Handler
 from transcriber.workbench.narrator_refined_candidate import make_candidate, provenance, GRANULARITY
 from transcriber.workbench.narrator_pause_timing import settings
@@ -104,6 +104,24 @@ class NarratorSourceStoreTests(unittest.TestCase):
 
     def preview(self):
         return preview(self.root, self.remote, "token", "book", self.revision, 0, 1000)
+
+    def test_register_publishes_exact_revision_and_reuses_same_bundle(self):
+        raw = canonical(self.value)
+        value = register(self.root, self.remote, "token", raw, self.ident)
+        self.assertTrue(value["publication_authorized"])
+        self.assertEqual(value["audio_revision"], self.revision)
+        self.assertTrue(register(self.root, self.remote, "token", raw, self.ident)["reused"])
+        result = published_window(self.root, self.remote, "token", "book", self.revision, 0, 1000)
+        self.assertEqual(result["window"]["cues"], [{"start_ms": 0, "end_ms": 1000, "text": "Read this."}])
+        self.remote.allowed = False
+        with self.assertRaises(SourceError):
+            published_window(self.root, self.remote, "token", "book", self.revision, 0, 1000)
+
+    def test_register_refuses_wrong_remote_bytes_before_publication(self):
+        self.remote.files["audio"] = b"x" * len(AUDIO)
+        with self.assertRaises(SourceError):
+            register(self.root, self.remote, "token", canonical(self.value), self.ident)
+        self.assertFalse(database_path(self.root).exists())
 
     def test_stage_and_read_only_preview(self):
         receipt = self.stage()

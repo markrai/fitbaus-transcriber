@@ -462,3 +462,32 @@ The preview is a local snapshot, not a qualified audiobook. It is stored under `
 Only a fully narrated job with no pending regeneration is eligible. The action uses the existing local-only HTTP boundaries, exact job and plan identity, exclusive Workbench operation and job lock, free-space admission and bounded staging. Downloads verify the sealed preview manifest and output integrity. One completed snapshot is retained per job; it can be reopened by restoring the project and returning to passage review. Later acceptance or regeneration does not change that snapshot. An operator can remove the external snapshot directory while the Workbench is idle to request a new one. The regular library and cleanup workflow do not manage these external snapshots.
 
 This is not production promotion, automatic review acceptance, or an alternative Audiobookshelf delivery mechanism.
+
+
+## EPUB.1: publish original narration text without speech recognition
+
+A FitBaus-generated audiobook already has its intended source text and accepted synthesis timing. Do not transcribe it again merely to obtain Read Along text. The existing private source-publication API serves exact-revision windows at `GET /v1/items/<item-id>/narrator-source/<audio-revision>/<start-ms>/<end-ms>` and advertises `narrator_source_api` in capabilities. Publication is explicit and reversible; it is not a listening-quality attestation.
+
+### Prepare the existing audiobook
+
+On the machine that retains the ordinary mastered audiobook, original EPUB and accepted checkpoints, use the existing Narrator configuration:
+
+```sh
+python -B -m transcriber.workbench.narrator_source_binding --job-id JOB_ID --item-id ITEM_ID --source-id SOURCE_ID --abs-url ABS_URL > source-bundle.json
+```
+
+Use a private directory and save stdout as UTF-8 (or ASCII), without a BOM. On Windows use a shell that preserves stdout encoding, or capture it as UTF-8 explicitly. The source ID must match the server's configured Audiobookshelf source. Authentication is interactive and credentials are never placed in the output bundle. The exact item and existing delivery receipt are required; a matching title or an attached EPUB is not sufficient. The existing MLX/legacy route is unchanged. An admitted CUDA master is detected from its native admission record; its source candidate is built in WSL using retained execution and sealed recovery evidence, the accepted synthesis pieces, the verified private master and FFmpeg/FFprobe. The native admission, project, audio and timeline identities must agree. No generation, Whisper inference, model download or M4B modification occurs. The optional legacy refinement model is not used for CUDA.
+
+The candidate is still private and reports intended-source-text, accepted-piece timing and playback_qualified=false. Timing is based on checked PCM sample ranges and encoded AAC timing, not word-level forced alignment. The existing PCM-versus-decoded-audio check is mandatory. A missing or incompatible checkpoint, deleted private master, mismatched audio/EPUB, invalid receipt, or unsupported timing blocks preparation. A retained ordinary MLX/legacy job may reconstruct a missing timeline from intact checkpoints. Derived-only editions without an ordinary mastered record, and jobs lacking the required evidence, need a separate migration assessment.
+
+### Register the exact bundle on the Transcriber server
+
+Transfer the private bundle securely to the existing Transcriber data host (do not put it in Git or a publicly shared directory). In the configured server environment run:
+
+```sh
+python -m transcriber register-narrator-source --bundle /private/source-bundle.json --binding-id BINDING_SHA256
+```
+
+Use the full binding_sha256 in the bundle. This explicit operator command combines the existing stage and publish operations. It revalidates remote M4B and primary EPUB bytes, source identity, exact duration, window completeness and all seals. It does not upload or replace the audiobook or EPUB. The existing stage-only, preview, publish and withdraw commands remain available. Registration with the same exact retained bundle is idempotent. If publication fails after staging, the staged data remains private; retry the same bundle after resolving the error. Conflicting source bindings are not replaced automatically. The authenticated source-window endpoint continues to require Audiobookshelf access and current revision/companion metadata. Existing transcription jobs and prepared transcripts are not deleted or modified.
+
+EPUB.1 is a server/operator foundation, not automatic delivery registration or a Trainer UI change. EPUB.2 will request the published source window before submitting a Whisper job, distinguish unavailable source text from transient or authorization failures, and identify the source as Original EPUB. EPUB.3 will inventory and backfill existing books such as Muhammad using exact retained evidence; no claim is made that a specific existing book is eligible until audited. EPUB.4 will qualify physical playback and fallback. Until the client selects the published source API, ordinary Trainer requests continue to behave as before.
