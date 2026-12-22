@@ -17,6 +17,8 @@ from transcriber.narrator_source_publication import publish, withdraw, published
 from transcriber.server import Handler
 from transcriber.workbench.narrator_refined_candidate import make_candidate, provenance, GRANULARITY
 from transcriber.workbench.narrator_pause_timing import settings
+from transcriber.workbench import narrator_screen_candidate as screen
+from transcriber.workbench.narrator_screen_chunks import cuts_for
 
 
 AUDIO = b"mastered audiobook"
@@ -122,6 +124,42 @@ class NarratorSourceStoreTests(unittest.TestCase):
         with self.assertRaises(SourceError):
             register(self.root, self.remote, "token", canonical(self.value), self.ident)
         self.assertFalse(database_path(self.root).exists())
+
+    def test_screen_candidate_round_trip_and_resealed_cut_rejection(self):
+        for key in ("tracks", "audioFiles"):
+            self.remote.item["media"][key][0]["duration"] = 8
+        value = bundle(self.remote)
+        base = value["candidate"]
+        row = base["piece_ranges"][0]
+        text = "The sun rose. The sun rose."
+        row.update(source_text=text, source_text_sha256=sha(text.encode()),
+                   source_end_char=len(text), end_frame=192000, untrimmed_end_frame=192000)
+        base["timing"]["duration_frames"] = 192000
+        base["windows"] = candidate_windows({}, base["timing"], ranges=[row])
+        base = seal({k: v for k, v in base.items() if k != "candidate_sha256"}, "candidate_sha256")
+        pauses = [[91200, 100800]]
+        evidence = [{"segment_index": 0, "piece_index": 0, "source_text_sha256": row["source_text_sha256"],
+                     "audio_sha256": row["audio_sha256"], "pauses": pauses, "cuts": cuts_for(row, pauses)}]
+        candidate = screen.make_candidate(base, evidence)
+        self.assertEqual(len(screen.validate(candidate)), 2)
+
+        def bound(candidate):
+            return seal({**{k: v for k, v in value["binding"].items() if k != "binding_sha256"},
+                         "candidate_sha256": candidate["candidate_sha256"],
+                         "candidate_duration_ms": 8000, "timing_granularity": screen.GRANULARITY,
+                         "refinement_provenance": screen.provenance(candidate)}, "binding_sha256")
+
+        proof = bound(candidate)
+        receipt = stage(self.root, self.remote, "token",
+                        canonical({"binding": proof, "candidate": candidate}), proof["binding_sha256"])
+        self.assertEqual(receipt["state"], "staged")
+        result = preview(self.root, self.remote, "token", "book", proof["manifest"]["audio_revision"], 0, 8000)
+        self.assertEqual("".join(c["text"] for c in result["window"]["cues"]), text)
+        candidate["screen_chunk_refinement"]["pieces"][0]["cuts"][0]["cut_frame"] += 1
+        candidate = seal({k: v for k, v in candidate.items() if k != "candidate_sha256"}, "candidate_sha256")
+        proof = bound(candidate)
+        with self.assertRaises(ValueError):
+            validate_bundle(canonical({"binding": proof, "candidate": candidate}), proof["binding_sha256"], SOURCE)
 
     def test_stage_and_read_only_preview(self):
         receipt = self.stage()
