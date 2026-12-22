@@ -1,8 +1,12 @@
+import argparse
+import json
 import os
 from contextlib import ExitStack
 from pathlib import Path
 import shutil
 import stat
+import subprocess
+import sys
 import time
 from uuid import uuid4
 
@@ -11,7 +15,7 @@ from transcriber.narrator_synthesis import (
     job_lock, read_object, seal, sha,
 )
 from transcriber import narrator_jobs
-from .audiobook_projects import list_projects
+from .audiobook_projects import list_projects, read_record
 from .audiobook_library import record_for, list_books, metadata_for, retained_record, release_proof
 from . import audiobook_api_delivery as api_delivery
 from .audiobook_lifecycle import read_intent
@@ -112,6 +116,7 @@ def cuda_targets(root, project, *, book=None):
                 paths[kind] = safe_directory(path)
     if not paths:
         return []
+    project = read_record({"work_dir": str(root)}, project["project_id"])
     execution = paths.get(CUDA_KINDS[0])
     if execution is None:
         raise SynthesisError("CUDA recovery or mastering has no owning execution job.")
@@ -366,6 +371,12 @@ def release_plan(config, ident):
                 raise SynthesisError("An unfinished version needs these checkpoints; release refused.")
         targets.append(("narrator-research", ident))
     cuda = cuda_targets(root, matching[0], book=record)
+    if cuda:
+        mastered = {book["plan_sha256"] for book in outputs["books"]}
+        for project in projects["projects"]:
+            intent = read_intent(config, project)
+            if intent and intent["recovery_job"] == ident and project["plan_sha256"] not in mastered:
+                raise SynthesisError("An unfinished version needs these checkpoints; release refused.")
     targets.extend(cuda)
     total, fingerprint = snapshot(root, targets)
     token = sha(canonical([fingerprint, record["book_id"], receipt["project_id"], receipt["target"]]))
@@ -470,6 +481,8 @@ def finish_transaction(root, folder):
             elif exists(original):
                 raise SynthesisError("Committed local release conflicts with existing audio.")
             continue
+        if kind in CUDA_KINDS and row["state"] == "committed" and exists(target_path(root, kind, ident)):
+            raise SynthesisError("Committed CUDA cleanup conflicts with new execution storage.")
         if not exists(staged):
             if row["state"] == "staging":
                 original = target_path(root, kind, ident)
@@ -513,7 +526,30 @@ def recover_cleanup(config):
         if not any(folder.iterdir()):
             folder.rmdir()
         else:
-            finish_transaction(root, folder)
+            row = read_transaction(folder)
+            if row["schema"] == "fitbaus.narrator-cleanup/v3":
+                if os.name == "nt":
+                    run_wsl_cleanup(config, "recover")
+                    return
+                with ExitStack() as locks:
+                    for kind, ident in row["targets"]:
+                        if kind != CUDA_KINDS[0]:
+                            continue
+                        original = target_path(root, kind, ident)
+                        staged = folder / staged_name(kind, ident)
+                        if exists(original) and exists(staged):
+                            raise SynthesisError("CUDA cleanup recovery conflicts with existing storage.")
+                        location = staged if exists(staged) else original
+                        if exists(location):
+                            lock = location / "job.lock"
+                            if exists(lock):
+                                safe_info(lock)
+                                locks.enter_context(job_lock(safe_directory(location)))
+                            elif row["state"] == "staging":
+                                raise SynthesisError("CUDA cleanup rollback lock is missing.")
+                    finish_transaction(root, folder)
+            else:
+                finish_transaction(root, folder)
 
 
 def execute_deletion(config, kind, ident, token):
@@ -521,6 +557,46 @@ def execute_deletion(config, kind, ident, token):
     if token != plan["token"]:
         raise SynthesisError("Storage changed since review; review deletion again.")
     return execute_plan(config, plan)
+
+
+def run_wsl_cleanup(config, action, plan=None):
+    from . import narrator
+    command = ["wsl.exe", "--distribution", config["distribution"], "--cd",
+               narrator.wsl_path(config, narrator.ROOT), "--exec", config["python"], "-B", "-m",
+               "transcriber.workbench.audiobook_cleanup", action, "--work-dir",
+               narrator.wsl_path(config, workspace(config))]
+    if plan is not None:
+        command.extend(("--kind", plan["kind"], "--identity", plan["identity"], "--token", plan["token"]))
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, check=False)
+    if result.returncode or len(result.stdout) > 4096:
+        raise SynthesisError("WSL cleanup could not verify or remove the reviewed storage; check Recover cleanup.")
+    value = json.loads(result.stdout)
+    if (not isinstance(value, dict) or set(value) != {"cleanup_pending"}
+            or type(value["cleanup_pending"]) is not bool):
+        raise SynthesisError("Invalid WSL cleanup result.")
+    return value
+
+
+def execute_cuda_plan(config, plan):
+    if os.name == "nt":
+        return {**plan, **run_wsl_cleanup(config, "execute", plan)}
+    root = workspace(config)
+    with ExitStack() as locks:
+        for kind, ident in plan["targets"]:
+            if kind == CUDA_KINDS[0]:
+                path = safe_directory(target_path(root, kind, ident))
+                safe_info(path / "job.lock")
+                locks.enter_context(job_lock(path))
+        current = (release_plan(config, plan["identity"]) if plan["kind"] == "release"
+                   else deletion_plan(config, plan["kind"], plan["identity"]))
+        if current != plan:
+            raise SynthesisError("Storage changed since review; review cleanup again.")
+        if plan["kind"] == "release":
+            record, _ = metadata_for(config, plan["identity"])
+            if release_proof(config, record) is None:
+                raise SynthesisError("Verified remote release proof is required.")
+        return stage_plan(config, current)
 
 
 def execute_plan(config, plan):
@@ -561,3 +637,38 @@ def stage_plan(config, plan):
     except (OSError, ValueError):
         return {**plan, "cleanup_pending": True}
     return {**plan, "cleanup_pending": False}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Execute reviewed native CUDA storage cleanup in WSL")
+    parser.add_argument("action", choices=("execute", "recover"))
+    parser.add_argument("--work-dir", required=True)
+    parser.add_argument("--kind", choices=("version", "source", "release"))
+    parser.add_argument("--identity")
+    parser.add_argument("--token")
+    args = parser.parse_args(argv)
+    try:
+        if sys.platform != "linux":
+            raise SynthesisError("CUDA cleanup worker requires WSL.")
+        config = {"work_dir": args.work_dir}
+        if cuda_root(workspace(config)) is None:
+            raise SynthesisError("Not a managed CUDA Workbench workspace.")
+        if args.action == "recover":
+            recover_cleanup(config)
+            value = {"cleanup_pending": pending_cleanup(config)}
+        else:
+            if args.kind is None or not is_digest(args.identity) or not is_digest(args.token):
+                raise SynthesisError("Exact reviewed cleanup identity required.")
+            plan = (release_plan(config, args.identity) if args.kind == "release"
+                    else deletion_plan(config, args.kind, args.identity))
+            if plan["token"] != args.token or not any(kind in CUDA_KINDS for kind, _ in plan["targets"]):
+                raise SynthesisError("Reviewed CUDA storage changed; review again.")
+            value = {"cleanup_pending": execute_cuda_plan(config, plan)["cleanup_pending"]}
+        print(canonical(value).decode("ascii"), flush=True)
+        return 0
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
