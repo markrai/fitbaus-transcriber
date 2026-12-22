@@ -394,6 +394,24 @@ class HostedHttpTests(unittest.TestCase):
                     self.assertEqual(db.execute("SELECT count(*) FROM books").fetchone()[0], 1)
                     db.execute("DELETE FROM books WHERE id=?", (parent["job_id"],))
 
+    def test_direct_narrator_source_requires_operator_and_valid_transfer(self):
+        hosted = self.server.workbench
+        origin = f"http://127.0.0.1:{self.server.server_port}"
+        hosted.config = replace(hosted.config, direct_publication=True, secure=False,
+                                origin=origin, host=origin.removeprefix("http://"))
+        client = DirectTranscriberServer(origin, API_TOKEN)
+        binding = {"binding_sha256": "a" * 64}
+        payload = canonical({"binding": binding, "candidate": {}})
+        response = {"state": "published", "binding_sha256": binding["binding_sha256"]}
+        with patch("transcriber.narrator_source_publication.register", return_value=response) as register:
+            self.assertEqual(client.register_narrator_source("source-token", payload, binding), response)
+            register.assert_called_once_with(self.server.config.data_dir, self.server.source,
+                                             "source-token", payload, binding["binding_sha256"])
+            hosted.config = replace(hosted.config, direct_publication=False)
+            with self.assertRaises(WorkbenchError):
+                client.register_narrator_source("source-token", payload, binding)
+            register.assert_called_once()
+
     def test_direct_publication_rejects_bad_transfer_before_import(self):
         hosted = self.server.workbench
         hosted.config = replace(hosted.config, direct_publication=True)
