@@ -1347,7 +1347,7 @@ async function refreshLibrary() {
         backendDeliveryPending = result.groups.some(group => group.versions.some(version =>
             (version.derived_delivery && version.derived_delivery.phase !== "indexed" &&
                 !["exhausted", "conflict"].includes(version.derived_delivery.state)) ||
-            version.books.some(book => (book.api_delivery && ["pending", "uncertain", "transferred"].includes(book.api_delivery.state)) ||
+            version.books.some(book => ["pending", "retry"].includes(book.source_publication?.state) || (book.api_delivery && ["pending", "uncertain", "transferred"].includes(book.api_delivery.state)) ||
                 (!book.api_delivery && book.production_intent?.mode === "api" && book.delivery === "pending"))));
         cleanupPending = result.cleanup_pending === true;
         $("cleanup-recovery").hidden = !cleanupPending;
@@ -1407,6 +1407,42 @@ async function refreshLibrary() {
                 download.href = "/api/narrator/audiobook/" + book.job_id;
                 download.download = libraryFilename(book);
                 row.append(info);
+                const source = book.source_publication;
+                if (source) {
+                    const note = document.createElement("small");
+                    note.textContent = ({
+                        pending: "Read-along text · awaiting publication",
+                        retry: "Read-along text · publication pending, automatic retry scheduled",
+                        published: "Read-along text · published",
+                        declined: "Read-along text · automatic publication declined",
+                        blocked: "Read-along text · publication receipt needs attention"
+                    })[source.state] || "Read-along text · status unavailable";
+                    info.append(note);
+                    if (["pending", "retry"].includes(source.state)) {
+                        for (const action of ["retry", "decline"]) {
+                            const button = document.createElement("button");
+                            button.className = "secondary";
+                            button.textContent = action === "retry" ? "Retry read-along" : "Skip read-along";
+                            button.addEventListener("click", async () => {
+                                if (working || uploading || delivering || cleanupBusy || cleanupPending || cleanupReview) return;
+                                if (action === "decline" && !window.confirm("Stop automatic read-along publication for this audiobook? Local audio may then be released. This does not withdraw an already published timeline.")) return;
+                                button.disabled = true;
+                                try {
+                                    await api("source-publication", {method: "POST", headers: {"Content-Type": "application/json"},
+                                        body: JSON.stringify({job_id: book.job_id, book_id: book.book_id,
+                                            expected: source.receipt_sha256, action, confirm: true})});
+                                    await refreshLibrary();
+                                } catch (failure) {
+                                    error(failure.message);
+                                    await refreshLibrary();
+                                } finally {
+                                    button.disabled = false;
+                                }
+                            });
+                            row.append(button);
+                        }
+                    }
+                }
                 if (book.local_audio !== false) {
                     row.append(play, download);
                 } else {
@@ -1414,7 +1450,8 @@ async function refreshLibrary() {
                     released.textContent = "Local audio released · use Audiobookshelf to listen";
                     info.append(released);
                 }
-                if (book.local_audio !== false && ["transferred", "indexed"].includes(book.api_delivery?.state)) {
+                if (book.local_audio !== false && ["transferred", "indexed"].includes(book.api_delivery?.state) &&
+                        (!source || ["published", "declined"].includes(source.state))) {
                     const release = document.createElement("button");
                     release.className = "secondary release-audio";
                     release.textContent = "Release local audio";

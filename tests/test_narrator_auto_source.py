@@ -102,5 +102,31 @@ class AutomaticSourceTests(unittest.TestCase):
         self.destination.register_narrator_source.assert_not_called()
 
 
+    def test_manual_retry_preserves_bundle_and_rejects_stale_action(self):
+        auto.reserve(self.config, self.receipt)
+        self.destination.register_narrator_source.side_effect = [OSError("lost response"), self.ack]
+        self.tick(100)
+        before = auto.read(self.config, self.receipt)
+        with self.assertRaises(SynthesisError):
+            auto.resolve(self.config, self.job, self.book, "0" * 64, "retry")
+        row = auto.resolve(self.config, self.job, self.book, before["receipt_sha256"], "retry")
+        self.assertEqual(row["state"], "pending")
+        self.assertEqual(row["binding_id"], before["binding_id"])
+        self.assertEqual(row["bundle_sha256"], before["bundle_sha256"])
+        self.assertEqual(self.tick(101)["state"], "published")
+        self.mocks[6].assert_called_once()
+
+    def test_decline_stops_retries_without_remote_mutation(self):
+        auto.reserve(self.config, self.receipt)
+        before = auto.read(self.config, self.receipt)
+        row = auto.resolve(self.config, self.job, self.book, before["receipt_sha256"], "decline")
+        self.assertEqual(row["state"], "declined")
+        self.assertEqual(auto.require_release(self.config, self.receipt), row["receipt_sha256"])
+        self.assertIsNone(self.tick(100))
+        self.destination.register_narrator_source.assert_not_called()
+        with self.assertRaises(SynthesisError):
+            auto.resolve(self.config, self.job, self.book, row["receipt_sha256"], "retry")
+
+
 if __name__ == "__main__":
     unittest.main()

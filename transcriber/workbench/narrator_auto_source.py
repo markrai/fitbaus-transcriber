@@ -41,7 +41,7 @@ def read(config, receipt):
     if (not isinstance(row, dict) or set(row) != {"schema", *expected, "state", "attempts", "next_at", "binding_id",
                      "bundle_sha256", "receipt_sha256"}
             or row["schema"] != SCHEMA or any(row[k] != v for k, v in expected.items())
-            or row["state"] not in ("pending", "retry", "published")
+            or row["state"] not in ("pending", "retry", "published", "declined")
             or type(row["attempts"]) is not int or not 0 <= row["attempts"] <= MAX_ATTEMPTS
             or type(row["next_at"]) is not int or row["next_at"] < 0
             or (row["binding_id"] is None) != (row["bundle_sha256"] is None)
@@ -71,7 +71,7 @@ def reserve(config, receipt):
 
 def require_release(config, receipt):
     row = read(config, receipt)
-    if row is not None and row["state"] != "published":
+    if row is not None and row["state"] not in ("published", "declined"):
         raise SynthesisError("Source text publication is pending; local audio and checkpoints retained.")
     return row["receipt_sha256"] if row is not None else None
 
@@ -80,9 +80,26 @@ def summary(config, job, book_id):
     try:
         receipt = api.api_receipt(config, job, book_id)
         row = read(config, receipt) if receipt is not None else None
-        return {key: row[key] for key in ("state", "attempts", "next_at")} if row else None
+        return {key: row[key] for key in ("state", "attempts", "next_at", "receipt_sha256")} if row else None
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return {"state": "blocked"}
+
+
+def resolve(config, job, book_id, expected, action):
+    if not all(is_digest(value) for value in (job, book_id, expected)):
+        raise SynthesisError("Invalid source publication identity")
+    receipt = api.api_receipt(config, job, book_id)
+    if receipt is None:
+        raise SynthesisError("No authorized delivery")
+    row = read(config, receipt)
+    if (row is None or row["receipt_sha256"] != expected
+            or row["state"] not in ("pending", "retry")):
+        raise SynthesisError("Source publication changed; refresh the library")
+    if action not in ("retry", "decline"):
+        raise SynthesisError("Invalid source publication action")
+    return write(config, receipt, state="declined" if action == "decline" else "pending",
+                 attempts=row["attempts"] if action == "decline" else 0,
+                 binding_id=row["binding_id"], bundle_sha256=row["bundle_sha256"])
 
 
 def due(config, now):
@@ -96,7 +113,7 @@ def due(config, now):
             if receipt is None or receipt["state"] != "indexed":
                 continue
             row = read(config, receipt)
-            if row is not None and row["state"] != "published" and row["next_at"] <= now:
+            if row is not None and row["state"] in ("pending", "retry") and row["next_at"] <= now:
                 pending.append((row["next_at"], book["job_id"], receipt))
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             continue
@@ -161,7 +178,7 @@ def tick(config, library, destination, *, now=None):
     receipt = pending[0]
     job, book_id = receipt["job_id"], receipt["book_id"]
     row = read(config, receipt)
-    if row is None or row["state"] == "published" or api.api_receipt(config, job, book_id) != receipt:
+    if row is None or row["state"] not in ("pending", "retry") or api.api_receipt(config, job, book_id) != receipt:
         return None
     attempts = min(row["attempts"] + 1, MAX_ATTEMPTS)
     delay = min(3600, 30 * 2 ** min(attempts - 1, 7))
