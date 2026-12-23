@@ -18,6 +18,10 @@ AUDIO_FORMATS = frozenset({"mp3", "mp4", "flac", "es.aac-adts"})
 AUDIO_STATES = frozenset({"loading", "playing", "paused", "stopped", "finished", "error"})
 MAX_AUDIO_GENERATION = 2**31 - 1
 MAX_TIMED_CUES = 12
+MAX_PASSAGE_CHARS = 1200
+MAX_PASSAGE_REQUEST_BYTES = 16384
+MAX_PASSAGE_FRAME_JSON = 22000
+MAX_LEGACY_FRAME_JSON = 6500
 PRESENCE_TTL = 12
 MAX_RECEIVERS = 32
 TEXT_LIMITS = {"title": 200, "author": 160, "clock": 64,
@@ -38,7 +42,8 @@ def reader_digest(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
-def validate_timed_cues(packet):
+def validate_timed_cues(packet, *, long_passages=False):
+    limit = MAX_PASSAGE_CHARS if long_passages else TEXT_LIMITS["narration"]
     if not isinstance(packet, dict) or set(packet) != {"track", "seek", "rows"}:
         raise DisplayError(400, "invalid_display_cues")
     track, seek, rows = packet["track"], packet["seek"], packet["rows"]
@@ -54,7 +59,7 @@ def validate_timed_cues(packet):
         start, end, text = row["start_ms"], row["end_ms"], row["text"]
         if (type(start) is not int or type(end) is not int or
                 not previous_end <= start < end <= MAX_AUDIO_GENERATION or
-                not isinstance(text, str) or not text.strip() or len(text) > TEXT_LIMITS["narration"] or
+                not isinstance(text, str) or not text.strip() or len(text) > limit or
                 any(ord(c) < 32 and c != "\n" or ord(c) == 127 or
                     0xd800 <= ord(c) <= 0xdfff for c in text)):
             raise DisplayError(400, "invalid_display_cues")
@@ -63,11 +68,13 @@ def validate_timed_cues(packet):
     return {"track": track, "seek": seek, "rows": clean}
 
 
-def validate_frame(frame):
+def validate_frame(frame, *, long_passages=False):
     required = set(TEXT_LIMITS) | {"progress"}
     if not isinstance(frame, dict) or set(frame) not in (required, required | {"timed_cues"}):
         raise DisplayError(400, "invalid_display_frame")
     for key, limit in TEXT_LIMITS.items():
+        if key == "narration" and long_passages:
+            limit = MAX_PASSAGE_CHARS
         value = frame[key]
         if (not isinstance(value, str) or len(value) > limit or
                 any(ord(c) < 32 and c != "\n" or ord(c) == 127 or
@@ -77,9 +84,35 @@ def validate_frame(frame):
         raise DisplayError(400, "invalid_display_frame")
     result = dict(frame)
     if "timed_cues" in result:
-        result["timed_cues"] = validate_timed_cues(result["timed_cues"])
-        if len(json.dumps(result, separators=(",", ":"))) > 6500:
+        result["timed_cues"] = validate_timed_cues(result["timed_cues"], long_passages=long_passages)
+        if not long_passages and len(json.dumps(result, separators=(",", ":"))) > MAX_LEGACY_FRAME_JSON:
             raise DisplayError(400, "invalid_display_cues")
+    if long_passages and len(json.dumps(result)) > MAX_PASSAGE_FRAME_JSON:
+        raise DisplayError(400, "invalid_display_frame")
+    return result
+
+
+def legacy_frame(frame):
+    result = dict(frame)
+    result["narration"] = result["narration"][:TEXT_LIMITS["narration"]]
+    packet = result.get("timed_cues")
+    if packet is not None:
+        result["timed_cues"] = {**packet, "rows": []}
+    while len(json.dumps(result)) > MAX_LEGACY_FRAME_JSON:
+        key = "narration" if result["narration"] else "summary"
+        if not result[key]:
+            raise DisplayError(400, "invalid_display_frame")
+        result[key] = result[key][:len(result[key]) // 2]
+    if packet is not None:
+        rows = result["timed_cues"]["rows"]
+        for row in packet["rows"]:
+            text = row["text"][:TEXT_LIMITS["narration"]]
+            if not text.strip():
+                break
+            rows.append({**row, "text": text})
+            if len(json.dumps(result)) > MAX_LEGACY_FRAME_JSON:
+                rows.pop()
+                break
     return result
 
 
@@ -100,6 +133,7 @@ class Session:
     sequence: int = -1
     frame: dict | None = None
     frame_expires: float = 0
+    long_passages: bool = False
     control: bool = False
     control_epoch: int = 0
     intent: bool | None = None
@@ -120,6 +154,7 @@ class DisplayRelay:
         self.sessions = {}
         self.receivers = {}
         self.audio_receivers = {}
+        self.passage_receivers = {}
 
     def _prune(self, now):
         for key, deadline in list(self.receivers.items()):
@@ -128,6 +163,9 @@ class DisplayRelay:
         for key, deadline in list(self.audio_receivers.items()):
             if now >= deadline:
                 del self.audio_receivers[key]
+        for key, deadline in list(self.passage_receivers.items()):
+            if now >= deadline:
+                del self.passage_receivers[key]
         for key, session in list(self.sessions.items()):
             if now >= session.expires:
                 del self.sessions[key]
@@ -165,7 +203,8 @@ class DisplayRelay:
             self._owner(owner)
             return {"displays": [
                 {"id": key, "name": "Roku · " + key[-6:].upper(),
-                 **({"audio": True} if key in self.audio_receivers else {})}
+                 **({"audio": True} if key in self.audio_receivers else {}),
+                 **({"long_passages": True} if key in self.passage_receivers else {})}
                 for key in sorted(self.receivers)
                 if key not in self.sessions or self.sessions[key].owner == owner
             ]}
@@ -198,10 +237,10 @@ class DisplayRelay:
                 return session
         raise DisplayError(404, "display_not_found")
 
-    def publish(self, owner, identifier, sequence, frame, *, control=False):
+    def publish(self, owner, identifier, sequence, frame, *, control=False, long_passages=False):
         if type(sequence) is not int or not 0 <= sequence <= 2**53 - 1:
             raise DisplayError(400, "invalid_display_sequence")
-        frame = validate_frame(frame)
+        frame = validate_frame(frame, long_passages=long_passages)
         with self.lock:
             now = self.clock()
             self._prune(now)
@@ -219,6 +258,7 @@ class DisplayRelay:
             session.intent = intent
             session.sequence = sequence
             session.frame = frame
+            session.long_passages = long_passages
             session.frame_expires = now + FRAME_TTL
             result = {"accepted": True}
             if control and session.pending is not None:
@@ -237,7 +277,7 @@ class DisplayRelay:
             del self.sessions[session.reader]
             return {"stopped": True}
 
-    def read(self, reader, announce=False, *, audio_receiver=False):
+    def read(self, reader, announce=False, *, audio_receiver=False, long_passages=False):
         digest = reader_digest(reader)
         with self.lock:
             now = self.clock()
@@ -250,6 +290,10 @@ class DisplayRelay:
                     self.audio_receivers[digest] = now + PRESENCE_TTL
                 else:
                     self.audio_receivers.pop(digest, None)
+                if long_passages:
+                    self.passage_receivers[digest] = now + PRESENCE_TTL
+                else:
+                    self.passage_receivers.pop(digest, None)
             session = self.sessions.get(digest)
             if session is None:
                 raise DisplayError(404, "display_not_found")
@@ -258,7 +302,8 @@ class DisplayRelay:
                 raise DisplayError(404, "display_not_found")
             if session.frame is None:
                 raise DisplayError(404, "display_not_found")
-            result = {"schema": SCHEMA, **session.frame}
+            frame = legacy_frame(session.frame) if session.long_passages and not long_passages else session.frame
+            result = {"schema": SCHEMA, **frame}
             if session.control and session.intent is not None:
                 result["control"] = {"session": session.identifier, "epoch": session.control_epoch}
             if audio_receiver and session.audio is not None and session.audio_command is not None:
@@ -393,3 +438,4 @@ class DisplayRelay:
             self.sessions.clear()
             self.receivers.clear()
             self.audio_receivers.clear()
+            self.passage_receivers.clear()

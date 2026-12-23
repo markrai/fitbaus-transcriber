@@ -9,7 +9,7 @@ import time
 from dataclasses import replace
 
 from .pairing import Pairing, TTL_SECONDS
-from .display_relay import DisplayRelay, DisplayError, ROOT as DISPLAY_ROOT
+from .display_relay import DisplayRelay, DisplayError, MAX_PASSAGE_REQUEST_BYTES, ROOT as DISPLAY_ROOT
 
 from .audiobookshelf import Audiobookshelf, SourceError, valid_bearer, identifier
 from .display_audio import open_audio, copy_audio
@@ -268,7 +268,11 @@ class Handler(BaseHTTPRequestHandler):
                 audio = self.headers.get_all("X-Fitbaus-Audio-Receiver") or []
                 if audio and (audio != ["v1"] or not announce):
                     return self._json(400, {"error": "invalid_request"})
-                return self._json(200, relay.read(token, announce=bool(announce), audio_receiver=bool(audio)))
+                passages = self.headers.get_all("X-Fitbaus-Long-Passages") or []
+                if passages and (passages != ["v1"] or not announce):
+                    return self._json(400, {"error": "invalid_request"})
+                return self._json(200, relay.read(token, announce=bool(announce), audio_receiver=bool(audio),
+                                                  long_passages=bool(passages)))
             if action == "audio-report":
                 body = self._body()
                 if not isinstance(body, dict) or set(body) != {"session", "report"}:
@@ -286,7 +290,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(401, {"error": "display_unauthorized"})
             if action == "available":
                 return self._json(200, relay.available(owner))
-            body = self._body()
+            passages = self.headers.get_all("X-Fitbaus-Long-Passages") or []
+            if passages and (passages != ["v1"] or action != "publish"):
+                return self._json(400, {"error": "invalid_request"})
+            body = self._body(max_bytes=MAX_PASSAGE_REQUEST_BYTES) if passages else self._body()
             if action == "audio-command":
                 if not isinstance(body, dict) or set(body) != {"session", "command"}:
                     return self._json(400, {"error": "invalid_request"})
@@ -314,7 +321,8 @@ class Handler(BaseHTTPRequestHandler):
             if control and control != ["v1"]:
                 return self._json(400, {"error": "invalid_request"})
             result = getattr(relay, action)(owner, **body) if action == "start" else (
-                relay.publish(owner, body["session"], body["sequence"], body["frame"], control=bool(control)) if action == "publish"
+                relay.publish(owner, body["session"], body["sequence"], body["frame"], control=bool(control),
+                              long_passages=bool(passages)) if action == "publish"
                 else relay.stop(owner, body["session"]))
             return self._json(200, result)
         except DisplayError as error:
@@ -471,6 +479,7 @@ class Handler(BaseHTTPRequestHandler):
                 "display_audio_transport_api": True,
                 "display_audio_clock_api": True,
                 "display_timed_cues_api": True,
+                "display_long_passages_api": True,
                 "display_cover_api": True,
                 "summary_provider": summary_capability(self.server.config.summary_provider),
                 "summary_api": True,
@@ -1065,14 +1074,14 @@ class Handler(BaseHTTPRequestHandler):
         except (SourceError, QueueError) as error:
             return self._job_error(error)
 
-    def _body(self):
+    def _body(self, *, max_bytes=4096):
         if self.headers.get_all("Transfer-Encoding"):
             raise ValueError("invalid_request")
         lengths = self.headers.get_all("Content-Length") or []
-        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,4}", lengths[0]):
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1," + str(len(str(max_bytes))) + r"}", lengths[0]):
             raise ValueError("invalid_request")
         length = int(lengths[0])
-        if not 1 <= length <= 4096 or self.headers.get_content_type() != "application/json":
+        if not 1 <= length <= max_bytes or self.headers.get_content_type() != "application/json":
             raise ValueError("invalid_request")
         payload = self.rfile.read(length)
         if len(payload) != length:
