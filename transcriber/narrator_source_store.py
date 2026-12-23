@@ -39,7 +39,7 @@ def checked_seal(value, key):
         raise ValueError("Invalid narration staging seal")
 
 
-def validate_bundle(raw, expected, config):
+def validate_bundle(raw, expected, config, *, include_passages=False):
     if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BUNDLE_BYTES or not is_digest(expected):
         raise ValueError("Invalid narration staging payload")
     value = json.loads(raw)
@@ -147,6 +147,9 @@ def validate_bundle(raw, expected, config):
         if len(encoded) > MAX_RESULT_BYTES:
             raise ValueError("Narration window exceeds result limit")
         rows.append((start, end, encoded, sha(encoded)))
+    if include_passages:
+        from .narrator_source_passages import crossing_passages
+        return binding, identity, rows, crossing_passages(ranges, duration)
     return binding, identity, rows
 
 
@@ -212,11 +215,13 @@ def retained_usage(db):
         archived, size = db.execute("SELECT count(*),coalesce(sum(bytes),0) FROM source_history").fetchone()
         count += archived
         total += size
-    return count, total
+    from .narrator_source_passages import retained_bytes
+    return count, total + retained_bytes(db)
 
 
 def stage(data_dir, source, token, raw, expected):
-    binding, identity, rows = validate_bundle(raw, expected, source.config)
+    from .narrator_source_passages import retain_passages
+    binding, identity, rows, passages = validate_bundle(raw, expected, source.config, include_passages=True)
     snapshot = verify_remote(source, token, binding, identity)
     provenance = canonical(binding)
     size = len(provenance) + sum(len(row[2]) for row in rows)
@@ -248,6 +253,7 @@ def stage(data_dir, source, token, raw, expected):
                 raise ValueError("Narration staging quota exceeded")
             db.execute("INSERT INTO books VALUES(?,?,?,?,?)", (key, expected, provenance, snapshot, size))
             db.executemany("INSERT INTO windows VALUES(?,?,?,?,?)", [(key, *row) for row in rows])
+        retain_passages(db, identity, expected, passages, MAX_STORE_BYTES, retained_usage)
         db.commit()
     finally:
         db.close()
@@ -270,10 +276,13 @@ def preview(data_dir, source, token, item_id, revision, start, end):
         raise SourceError("not_found")
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     try:
+        db.execute("BEGIN")
         row = db.execute("SELECT b.binding_id,b.provenance,b.remote_snapshot,w.result,w.digest "
                          "FROM books b JOIN windows w ON w.identity=b.identity "
                          "WHERE b.identity=? AND w.start_ms=? AND w.end_ms=?",
                          (identity.cache_key(), start, end)).fetchone()
+        from .narrator_source_passages import read_passages
+        passages = read_passages(db, identity, row[0], manifest.duration_ms) if row is not None else []
     finally:
         db.close()
     if row is None:
@@ -292,11 +301,14 @@ def preview(data_dir, source, token, item_id, revision, start, end):
     if value != TranscriptWindow(identity, start, end, tuple(
             Cue(c["start_ms"], c["end_ms"], c["text"]) for c in value["cues"])).to_json():
         raise ValueError("Stored narration window is invalid")
+    from .narrator_source_passages import window_passages
+    passage_bounds = window_passages(passages, value)
     current, _, _ = remote_snapshot(source, token, binding, identity)
     if sha(current) != snapshot:
         raise SourceError("stale_revision")
     return {"schema": SCHEMA, "state": "staged", "binding_sha256": binding_id,
             "text_basis": "intended-source-text", "timing_granularity": binding.get("timing_granularity", "accepted-piece"),
             "publication_authorized": False, "playback_qualified": False, "window": value,
+            **({"passage_bounds": passage_bounds} if passage_bounds else {}),
             **({"refinement_provenance": binding["refinement_provenance"]}
                if "refinement_provenance" in binding else {})}
