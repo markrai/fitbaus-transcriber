@@ -7,6 +7,7 @@ from .audiobookshelf import SourceError, identifier
 from .contract import AudioIdentity
 from .narrator_synthesis import canonical, is_digest
 from .narrator_source_publication import SCHEMA, UNAVAILABLE, connect, publication_row, validate_staged
+from .narrator_source_passages import retain_passages
 from .narrator_source_store import (
     MAX_BOOKS, MAX_STORE_BYTES, retained_usage, validate_bundle, verify_remote,
 )
@@ -99,7 +100,7 @@ def replacement_ids(expected, target):
 
 def replace(data_dir, source, token, raw, binding_id, *, expected_current):
     replacement_ids(expected_current, binding_id)
-    binding, identity, rows = validate_bundle(raw, binding_id, source.config)
+    binding, identity, rows, passages = validate_bundle(raw, binding_id, source.config, include_passages=True)
     duration = binding["manifest"]["duration_ms"]
     inventory = canonical([[a, b, digest] for a, b, _, digest in rows])
     size = len(canonical(binding)) + sum(len(row[2]) for row in rows)
@@ -133,6 +134,7 @@ def replace(data_dir, source, token, raw, binding_id, *, expected_current):
                 raise ValueError("Source generation quota exceeded; current publication preserved")
             archive_current(db, identity, current)
             activate(db, identity, binding, snapshot, rows, inventory, size)
+        retain_passages(db, identity, binding_id, passages, MAX_STORE_BYTES, retained_usage)
     return receipt(identity, binding_id, expected_current, inventory, reused)
 
 

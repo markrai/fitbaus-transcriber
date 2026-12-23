@@ -587,3 +587,10 @@ The SS.4D investigation found no reliable lightweight CUDA fine-timing correctio
 MLX continues using acoustic policy v3 in candidate schema v5, unchanged. Private research candidates and historical server validation remain available; this change is not a withdrawal of existing publications. Pending fine-grained CUDA bundles are blocked, retained byte-for-byte, and cannot authorize local release through an acknowledgement for a different binding. The existing explicit decline workflow remains available; no automatic replacement or deletion occurs. Missing or invalid route evidence fails closed.
 
 Both routes remain opt-in and disabled pending qualification. CUDA accepted-piece cues can span entire pieces and require SS.5 presentation handling. No additional timing accuracy claims, inference or synthesis-contract changes are introduced.
+
+
+### SS.5B.2a: cross-window passage provenance
+
+Validated candidate ranges retain their full millisecond intervals even when a passage crosses a five-minute window. Staging and replacement now store bounded crossing-only metadata, keyed by source identity and publication binding, in the same transaction. The sidecar contains only full bounds and text digests, counts against the retained-byte quota, and follows the binding through archive and rollback. Publication validation checks it against each stored window. Preview/published responses optionally expose `passage_bounds` entries with `cue_index`, `start_ms` and `end_ms` for crossing cues. Clients must treat these as passage identity scoped to the binding, not as replacement window coverage or new inferred timestamps.
+
+Existing transcript JSON, inventory hashes, seals and playback intervals remain unchanged. Legacy publications without provenance remain readable, with no guessed identity from repeated text. Explicit restaging of the identical verified bundle can fill missing provenance without changing the publication generation. No automatic backfill or production migration is performed. Trainer and Roku support follows separately; legacy clients ignore the additive field.
