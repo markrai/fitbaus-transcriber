@@ -5,7 +5,7 @@ import wave
 
 from transcriber.narrator_synthesis import SAMPLE_RATE, SynthesisError, sha
 from transcriber.workbench.narrator_screen_chunks import (
-    boundaries, cuts_for, estimates, measure, ranges_for, WINDOW_FRAMES, LEGACY_POLICY, POLICY,
+    boundaries, cuts_for, estimates, measure, ranges_for, WINDOW_FRAMES, LEGACY_POLICY, PUNCTUATION_POLICY, POLICY,
 )
 
 
@@ -87,6 +87,38 @@ class ScreenChunkTests(unittest.TestCase):
         ranges = ranges_for(row, current)
         self.assertEqual(len(ranges), 2)
         self.assertEqual("".join(r["source_text"] for r in ranges), text)
+
+    def test_late_clause_is_used_only_by_new_policy(self):
+        left = "The " + "quiet forest " * 12 + ", "
+        text = left + "the trail continued for many miles."
+        self.assertEqual(boundaries(text, policy=PUNCTUATION_POLICY), [])
+        self.assertEqual(boundaries(text), [len(left)])
+        row, _ = fixture(text)
+        center = estimates(row, [len(left)])[0] // WINDOW_FRAMES
+        row, raw = fixture(text, pauses=((center - 5, center + 5),))
+        current = measure(row, raw)
+        self.assertEqual(len(current["cuts"]), 1)
+        self.assertEqual(measure(row, raw, policy=PUNCTUATION_POLICY)["cuts"], [])
+        ranges = ranges_for(row, current)
+        self.assertEqual(len(ranges), 2)
+        self.assertEqual("".join(r["source_text"] for r in ranges), text)
+        self.assertEqual(ranges[0]["end_frame"], ranges[1]["start_frame"])
+        self.assertEqual(ranges[-1]["end_frame"], row["end_frame"])
+
+    def test_late_clause_preserves_minimum_fragment_and_continues(self):
+        first = "The " + "quiet forest " * 12 + "; "
+        second = "the trail " * 16 + ", "
+        tail = "the hikers followed the narrow path home."
+        text = first + second + tail
+        self.assertEqual(boundaries(text), [len(first), len(first + second)])
+        self.assertEqual(boundaries(first + "we left."), [])
+
+    def test_late_clause_without_matching_pause_stays_intact(self):
+        text = "The " + "quiet forest " * 12 + ", " + "the trail continued for many miles."
+        row, raw = fixture(text, pauses=())
+        evidence = measure(row, raw)
+        self.assertEqual(evidence["cuts"], [])
+        self.assertEqual(ranges_for(row, evidence)[0]["source_text"], text)
 
     def test_unknown_policy_is_rejected(self):
         self.assertNotEqual(POLICY, LEGACY_POLICY)
