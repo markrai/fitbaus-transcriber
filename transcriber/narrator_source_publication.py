@@ -9,6 +9,7 @@ from .audiobookshelf import SourceError, identifier
 from .contract import AudioIdentity, Cue, TranscriptWindow, MAX_WINDOW_MS
 from .jobs import MAX_RESULT_BYTES
 from .narrator_synthesis import canonical, is_digest, sha
+from .narrator_source_passages import read_passages, window_passages
 from .narrator_source_store import (database_path, checked_seal, verify_remote, preview,
                                     MAX_BUNDLE_BYTES, MAX_STORE_BYTES, MAX_BOOK_MS, stage)
 
@@ -69,6 +70,7 @@ def validate_staged(db, identity, config, binding_id, duration, *, archived=Fals
             or binding["source_address_sha256"] != sha(canonical(config.base_url))
             or binding["publication_authorized"] is not False or binding["playback_qualified"] is not False):
         raise ValueError("Staged publication identity mismatch")
+    passages = read_passages(db, identity, binding_id, duration)
     inventory = []
     total = len(raw)
     previous = 0
@@ -85,6 +87,7 @@ def validate_staged(db, identity, config, binding_id, duration, *, archived=Fals
             Cue(c["start_ms"], c["end_ms"], c["text"]) for c in value["cues"]))
         if value != window.to_json():
             raise ValueError("Invalid staged window")
+        window_passages(passages, value)
         inventory.append([start, end, digest])
         previous = end
         total += len(result)

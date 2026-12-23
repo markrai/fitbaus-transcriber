@@ -121,6 +121,112 @@ class NarratorSourceStoreTests(unittest.TestCase):
         with self.assertRaises(SourceError):
             published_window(self.root, self.remote, "token", "book", self.revision, 0, 1000)
 
+    def crossing_fixture(self, crossing=True):
+        for key in ("tracks", "audioFiles"):
+            self.remote.item["media"][key][0]["duration"] = 330
+        value = bundle(self.remote)
+        base = value["candidate"]
+        edges = [0, 55, 110, 165, 220, 275, 310, 330] if crossing else [0, 55, 110, 165, 220, 275, 300, 330]
+        text = "Repeated passage."
+        ranges = []
+        for index, (start, end) in enumerate(zip(edges, edges[1:])):
+            ranges.append({"segment_index": index, "piece_index": 0,
+                           "source_text": text, "source_text_sha256": sha(text.encode()),
+                           "audio_sha256": "5" * 64, "source_start_char": index * len(text),
+                           "source_end_char": (index + 1) * len(text),
+                           "start_frame": start * 24000, "end_frame": end * 24000,
+                           "untrimmed_start_frame": start * 24000, "untrimmed_end_frame": end * 24000})
+        base["timing"]["duration_frames"] = 330 * 24000
+        base["piece_ranges"] = ranges
+        base["windows"] = candidate_windows({}, base["timing"], ranges=ranges)
+        base = seal({k: v for k, v in base.items() if k != "candidate_sha256"}, "candidate_sha256")
+        proof = seal({**{k: v for k, v in value["binding"].items() if k != "binding_sha256"},
+                      "candidate_sha256": base["candidate_sha256"],
+                      "candidate_duration_ms": 330000}, "binding_sha256")
+        self.value = {"binding": proof, "candidate": base}
+        self.ident = proof["binding_sha256"]
+        self.revision = proof["manifest"]["audio_revision"]
+
+    def crossing_window(self, start):
+        return published_window(self.root, self.remote, "token", "book", self.revision,
+                                start, min(start + 300000, 330000))
+
+    def test_crossing_passage_keeps_original_bounds_without_changing_window_contract(self):
+        self.crossing_fixture()
+        raw = canonical(self.value)
+        register(self.root, self.remote, "token", raw, self.ident)
+        left, right = self.crossing_window(0), self.crossing_window(300000)
+        self.assertEqual(left["passage_bounds"], [{"cue_index": 5, "start_ms": 275000, "end_ms": 310000}])
+        self.assertEqual(right["passage_bounds"], [{"cue_index": 0, "start_ms": 275000, "end_ms": 310000}])
+        self.assertEqual(left["window"]["cues"][-1]["end_ms"], 300000)
+        self.assertEqual(right["window"]["cues"][0]["start_ms"], 300000)
+        self.assertEqual(right["window"]["cues"][0]["text"], left["window"]["cues"][-1]["text"])
+        self.assertTrue(register(self.root, self.remote, "token", raw, self.ident)["reused"])
+
+    def test_repeated_text_at_exact_window_boundary_is_not_a_crossing(self):
+        self.crossing_fixture(crossing=False)
+        register(self.root, self.remote, "token", canonical(self.value), self.ident)
+        self.assertNotIn("passage_bounds", self.crossing_window(0))
+        self.assertNotIn("passage_bounds", self.crossing_window(300000))
+
+    def test_legacy_publication_reads_and_verified_restage_backfills_without_changing_windows(self):
+        self.crossing_fixture()
+        raw = canonical(self.value)
+        register(self.root, self.remote, "token", raw, self.ident)
+        with sqlite3.connect(database_path(self.root)) as db:
+            before = db.execute("SELECT * FROM publications").fetchall()
+            db.execute("DROP TABLE source_passages")
+        old = self.crossing_window(0)
+        self.assertNotIn("passage_bounds", old)
+        self.assertTrue(register(self.root, self.remote, "token", raw, self.ident)["reused"])
+        new = self.crossing_window(0)
+        self.assertEqual(old["window"], new["window"])
+        self.assertEqual(old["binding_sha256"], new["binding_sha256"])
+        self.assertIn("passage_bounds", new)
+        with sqlite3.connect(database_path(self.root)) as db:
+            self.assertEqual(before, db.execute("SELECT * FROM publications").fetchall())
+
+    def test_corrupt_passage_metadata_fails_closed(self):
+        self.crossing_fixture()
+        register(self.root, self.remote, "token", canonical(self.value), self.ident)
+        with sqlite3.connect(database_path(self.root)) as db:
+            db.execute("UPDATE source_passages SET digest=?", ("0" * 64,))
+        with self.assertRaisesRegex(ValueError, "Corrupt source passage"):
+            self.crossing_window(0)
+        wrong = canonical([[275000, 310000, "0" * 64]])
+        with sqlite3.connect(database_path(self.root)) as db:
+            db.execute("UPDATE source_passages SET result=?,digest=?", (wrong, sha(wrong)))
+        with self.assertRaisesRegex(ValueError, "does not match verified window"):
+            self.crossing_window(0)
+
+    def test_crossing_bounds_follow_replacement_and_rollback(self):
+        from transcriber.narrator_source_upgrade import replace, rollback
+        self.crossing_fixture()
+        register(self.root, self.remote, "token", canonical(self.value), self.ident)
+        base = self.value["candidate"]
+        evidence = [{"segment_index": row["segment_index"], "piece_index": row["piece_index"],
+                     "source_text_sha256": row["source_text_sha256"], "audio_sha256": row["audio_sha256"],
+                     "pauses": [], "cuts": []} for row in base["piece_ranges"]]
+        candidate = screen.make_candidate(base, evidence)
+        proof = seal({**{k: v for k, v in self.value["binding"].items() if k != "binding_sha256"},
+                      "candidate_sha256": candidate["candidate_sha256"],
+                      "timing_granularity": screen.GRANULARITY,
+                      "refinement_provenance": screen.provenance(candidate)}, "binding_sha256")
+        new = {"binding": proof, "candidate": candidate}
+        target = proof["binding_sha256"]
+        old = self.crossing_window(0)
+        replace(self.root, self.remote, "token", canonical(new), target, expected_current=self.ident)
+        upgraded = self.crossing_window(0)
+        self.assertEqual(upgraded["binding_sha256"], target)
+        self.assertEqual(upgraded["passage_bounds"], old["passage_bounds"])
+        rollback(self.root, self.remote, "token", "book", self.revision, self.ident, expected_current=target)
+        self.assertEqual(self.crossing_window(0), old)
+        with sqlite3.connect(database_path(self.root)) as db:
+            db.execute("UPDATE source_passages SET digest=? WHERE binding_id=?", ("0" * 64, target))
+        with self.assertRaises(ValueError):
+            rollback(self.root, self.remote, "token", "book", self.revision, target, expected_current=self.ident)
+        self.assertEqual(self.crossing_window(0), old)
+
     def test_register_refuses_wrong_remote_bytes_before_publication(self):
         self.remote.files["audio"] = b"x" * len(AUDIO)
         with self.assertRaises(SourceError):
