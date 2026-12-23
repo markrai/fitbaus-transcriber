@@ -1,6 +1,13 @@
+import io
+import json
 import unittest
+from email.message import Message
+from types import SimpleNamespace
+from transcriber.server import Handler
 
-from transcriber.display_relay import DisplayError, DisplayRelay, FRAME_TTL, SESSION_TTL, MAX_SESSIONS
+from transcriber.display_relay import (DisplayError, DisplayRelay, FRAME_TTL, SESSION_TTL, MAX_SESSIONS,
+                                       MAX_PASSAGE_CHARS, MAX_PASSAGE_FRAME_JSON, MAX_PASSAGE_REQUEST_BYTES,
+                                       MAX_LEGACY_FRAME_JSON, PRESENCE_TTL)
 
 
 class DisplayRelayTests(unittest.TestCase):
@@ -103,6 +110,101 @@ class DisplayRelayTests(unittest.TestCase):
             self.assert_status(400, self.relay.publish, "owner-a", self.session, 1,
                                {**self.frame, "timed_cues": packet})
         self.assertEqual(self.relay.read(self.reader)["timed_cues"], valid)
+
+    def test_long_passages_preserve_text_and_timing_only_for_opted_in_readers(self):
+        text = "The quiet forest. " * 35
+        packet = {"track": 2, "seek": 7, "rows": [
+            {"start_ms": 1000, "end_ms": 46700, "text": text},
+            {"start_ms": 46700, "end_ms": 52000, "text": "Next passage."}]}
+        frame = {**self.frame, "narration": text, "timed_cues": packet}
+        self.assert_status(400, self.relay.publish, "owner-a", self.session, 0, frame)
+        self.relay.publish("owner-a", self.session, 0, frame, control=True, long_passages=True)
+        full = self.relay.read(self.reader, True, audio_receiver=True, long_passages=True)
+        self.assertEqual(full["narration"], text)
+        self.assertEqual(full["timed_cues"], packet)
+        self.assertTrue(self.relay.available("owner-a")["displays"][0]["long_passages"])
+        old = self.relay.read(self.reader, True, audio_receiver=True)
+        self.assertEqual(old["narration"], text[:480])
+        self.assertEqual(old["timed_cues"]["rows"][0], {**packet["rows"][0], "text": text[:480]})
+        self.assertEqual(old["control"], full["control"])
+        self.assertNotIn("long_passages", self.relay.available("owner-a")["displays"][0])
+        self.assertEqual(self.relay.read(self.reader, long_passages=True)["timed_cues"], packet)
+
+    def test_long_passage_limits_reject_bad_frames_without_replacing_current(self):
+        self.relay.publish("owner-a", self.session, 0, self.frame)
+        for text in ("x" * (MAX_PASSAGE_CHARS + 1), "text\x00", "text\ud800"):
+            with self.assertRaises(DisplayError):
+                self.relay.publish("owner-a", self.session, 1,
+                                   {**self.frame, "narration": text}, long_passages=True)
+        packet = {"track": 0, "seek": 0, "rows": [
+            {"start_ms": i, "end_ms": i + 1, "text": "界" * MAX_PASSAGE_CHARS}
+            for i in range(12)]}
+        with self.assertRaises(DisplayError):
+            self.relay.publish("owner-a", self.session, 1,
+                               {**self.frame, "timed_cues": packet}, long_passages=True)
+        self.assertEqual(self.relay.read(self.reader)["narration"], self.frame["narration"])
+
+    def test_legacy_projection_bounded_even_for_multibyte_text(self):
+        text = "𐐷" * MAX_PASSAGE_CHARS
+        packet = {"track": 0, "seek": 0, "rows": [
+            {"start_ms": 1000, "end_ms": 57000, "text": text}]}
+        frame = {**self.frame, "narration": "界" * 480, "timed_cues": packet}
+        self.relay.publish("owner-a", self.session, 0, frame, control=True, long_passages=True)
+        full = self.relay.read(self.reader, long_passages=True)
+        self.assertEqual(full["timed_cues"], packet)
+        self.assertLessEqual(len(json.dumps(full)), MAX_PASSAGE_FRAME_JSON + 2000)
+        old = self.relay.read(self.reader)
+        self.assertLessEqual(len(json.dumps(old)), MAX_LEGACY_FRAME_JSON + 200)
+        self.assertEqual(old["timed_cues"]["seek"], packet["seek"])
+        self.assertEqual(self.relay.read(self.reader, long_passages=True)["timed_cues"], packet)
+
+    def test_long_passage_discovery_expires_and_clears(self):
+        self.assertEqual(self.relay.available("owner-a")["displays"], [])
+        self.assert_status(404, self.relay.read, "tv_" + "b" * 32)
+        self.relay.publish("owner-a", self.session, 0, self.frame)
+        self.relay.read(self.reader, True, long_passages=True)
+        self.assertTrue(self.relay.available("owner-a")["displays"][0]["long_passages"])
+        self.now += PRESENCE_TTL
+        self.assertEqual(self.relay.available("owner-a")["displays"], [])
+        self.relay.clear()
+        self.assertFalse(self.relay.passage_receivers)
+
+    def display_request(self, action, body=None, headers=(), reader=False):
+        message = Message()
+        message["Authorization"] = "Bearer " + (self.reader if reader else "a" * 43)
+        raw = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else b""
+        message["Content-Type"] = "application/json"
+        message["Content-Length"] = str(len(raw))
+        for key, value in headers:
+            message[key] = value
+        handler = SimpleNamespace(
+            headers=message, rfile=io.BytesIO(raw), _operator_authorized=lambda: False,
+            _json=lambda status, value: (status, value),
+            server=SimpleNamespace(display_relay=self.relay, pairing=SimpleNamespace(
+                digest=lambda token: "owner-a", authorized_digest=self.owners.__contains__)))
+        handler._body = lambda **kwargs: Handler._body(handler, **kwargs)
+        return Handler._display_request(handler, action)
+
+    def test_http_extended_publish_is_explicit_and_bounded(self):
+        text = "界" * MAX_PASSAGE_CHARS
+        body = {"session": self.session, "sequence": 0, "frame": {
+            **self.frame, "narration": text,
+            "timed_cues": {"track": 0, "seek": 0, "rows": [
+                {"start_ms": 0, "end_ms": 50000, "text": text}]}}}
+        self.assertGreater(len(json.dumps(body, ensure_ascii=False).encode("utf-8")), 4096)
+        self.assertEqual(self.display_request("publish", body)[0], 400)
+        header = [("X-Fitbaus-Long-Passages", "v1")]
+        self.assertEqual(self.display_request("publish", body, header)[0], 200)
+        self.assertEqual(self.display_request("read", headers=header, reader=True)[0], 400)
+        status, value = self.display_request("read", headers=header + [("X-Fitbaus-Receiver", "roku-v1")],
+                                             reader=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(value["timed_cues"]["rows"][0]["text"], text)
+        self.assertEqual(self.display_request("publish", {**body, "sequence": 1},
+                                              header + header)[0], 400)
+        self.assertEqual(self.display_request("stop", {"session": self.session}, header)[0], 400)
+        oversized = {**body, "frame": {**body["frame"], "narration": "x" * MAX_PASSAGE_REQUEST_BYTES}}
+        self.assertEqual(self.display_request("publish", oversized, header)[0], 400)
 
     def test_discovery_does_not_share_reader_secret(self):
         from transcriber.display_relay import reader_digest, PRESENCE_TTL

@@ -587,3 +587,12 @@ The SS.4D investigation found no reliable lightweight CUDA fine-timing correctio
 MLX continues using acoustic policy v3 in candidate schema v5, unchanged. Private research candidates and historical server validation remain available; this change is not a withdrawal of existing publications. Pending fine-grained CUDA bundles are blocked, retained byte-for-byte, and cannot authorize local release through an acknowledgement for a different binding. The existing explicit decline workflow remains available; no automatic replacement or deletion occurs. Missing or invalid route evidence fails closed.
 
 Both routes remain opt-in and disabled pending qualification. CUDA accepted-piece cues can span entire pieces and require SS.5 presentation handling. No additional timing accuracy claims, inference or synthesis-contract changes are introduced.
+
+
+### SS.5A.2: long-passage Roku transport foundation
+
+The existing display relay limits narration and timed cue text to 480 characters. The additive `display_long_passages_api` capability allows upgraded clients to opt into 1200-character narration and timed cues, without introducing any additional timing boundaries.
+
+A live Roku receiver advertises `X-Fitbaus-Long-Passages: v1` alongside its existing receiver announcement. Discovery reports `long_passages: true` only while that announcement is current. The authenticated Trainer publisher opts in using the same header on `/v1/display/publish`; only this route receives the 16384-byte request allowance. Extended frames are bounded to 22000 ASCII JSON characters before response envelope fields. Upgraded receivers should accept responses up to 24000 ASCII bytes. The existing text, cue order, session, lease and control validation remain enforced.
+
+Older receivers and publishers retain the old contract. If an upgraded sender's frame reaches a legacy reader, the relay produces a bounded legacy projection (480-character preview and ordered cue prefix), without mutating the full frame or changing cue timestamps. Receiver capability expires with presence and is cleared by a legacy announcement. Full text transport and viewport navigation require the coordinated Trainer/Roku follow-up; this PR alone does not alter device behavior or deploy anything.
