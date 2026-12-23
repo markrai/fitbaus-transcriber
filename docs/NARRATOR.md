@@ -578,3 +578,12 @@ The default acoustic policy is now `screen-chunks-pause-candidate-v3`. When no e
 Both earlier sealed acoustic policies (v1 and v2) remain reproducible within the existing v5/v6 wire schemas. No change to the pause detector, candidate schemas, source identity or speech-anchor algorithm is introduced.
 
 Q1R found v2 improved inside-pause placement from 63.0% to 76.3% and p95 error from 1.11 s to 1.00 s, but missed the frozen mean-duration ceiling (8.13 s vs 8.00 s). The late-punctuation fix addresses a specific observed omission, not a parameter sweep. Its effect is unmeasured; repeat Q1 with unchanged thresholds and frozen reference data before Q2. Keep automatic publication opt-in and disabled pending qualification.
+
+
+### SS.4D: route-specific source timing
+
+The SS.4D investigation found no reliable lightweight CUDA fine-timing correction. Native CUDA publication uses verified accepted-piece timing (candidate schema v3), not the acoustic screen-chunk schema v5. Workbench binding rejects explicit CUDA screen-chunk or offline model refinement requests. Automatic source publication selects the schema from the retained, verified CUDA admission identity or the sealed non-CUDA narration job and plan, never from a candidate's own claimed schema or the current creator's configured backend.
+
+MLX continues using acoustic policy v3 in candidate schema v5, unchanged. Private research candidates and historical server validation remain available; this change is not a withdrawal of existing publications. Pending fine-grained CUDA bundles are blocked, retained byte-for-byte, and cannot authorize local release through an acknowledgement for a different binding. The existing explicit decline workflow remains available; no automatic replacement or deletion occurs. Missing or invalid route evidence fails closed.
+
+Both routes remain opt-in and disabled pending qualification. CUDA accepted-piece cues can span entire pieces and require SS.5 presentation handling. No additional timing accuracy claims, inference or synthesis-contract changes are introduced.

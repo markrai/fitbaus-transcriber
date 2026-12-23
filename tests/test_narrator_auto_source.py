@@ -47,6 +47,7 @@ class AutomaticSourceTests(unittest.TestCase):
             patch.object(auto, "record_for", return_value=({}, None)),
             patch.object(binding_module, "validate_candidate_identity"),
             patch.object(binding_module, "bind_source", return_value=self.bundle),
+            patch.object(binding_module, "publication_schema", return_value=SCHEMA),
         ]
         self.mocks = [p.start() for p in patches]
         for p in patches:
@@ -75,6 +76,44 @@ class AutomaticSourceTests(unittest.TestCase):
         self.mocks[6].assert_called_once()
         self.assertTrue(auto.require_release(self.config, self.receipt))
         self.assertIsNone(self.tick(10000))
+
+    def test_cuda_uses_accepted_piece_and_retries_exact_bundle(self):
+        self.mocks[7].return_value = binding_module.PIECE_SCHEMA
+        self.candidate["schema"] = binding_module.PIECE_SCHEMA
+        auto.reserve(self.config, self.receipt)
+        self.destination.register_narrator_source.side_effect = [OSError("lost response"), self.ack]
+        self.assertEqual(self.tick(100)["state"], "retry")
+        self.assertFalse(self.mocks[6].call_args.kwargs["screen_chunks"])
+        self.assertEqual(self.tick(131)["state"], "published")
+        self.assertEqual(self.destination.register_narrator_source.call_args_list[0],
+                         self.destination.register_narrator_source.call_args_list[1])
+        self.mocks[6].assert_called_once()
+
+    def test_mlx_keeps_screen_chunks(self):
+        auto.reserve(self.config, self.receipt)
+        self.assertEqual(self.tick(100)["state"], "published")
+        self.assertTrue(self.mocks[6].call_args.kwargs["screen_chunks"])
+
+    def test_retained_cuda_screen_bundle_is_blocked_not_rewritten(self):
+        auto.reserve(self.config, self.receipt)
+        self.destination.register_narrator_source.side_effect = OSError("lost response")
+        self.assertEqual(self.tick(100)["state"], "retry")
+        _, path = auto.paths(self.config, self.job)
+        original = path.read_bytes()
+        self.mocks[7].return_value = binding_module.PIECE_SCHEMA
+        self.assertEqual(self.tick(131)["state"], "retry")
+        self.assertEqual(path.read_bytes(), original)
+        self.destination.register_narrator_source.assert_called_once()
+        self.mocks[6].assert_called_once()
+        with self.assertRaises(SynthesisError):
+            auto.require_release(self.config, self.receipt)
+
+    def test_cuda_rejects_unexpected_new_screen_bundle(self):
+        self.mocks[7].return_value = binding_module.PIECE_SCHEMA
+        auto.reserve(self.config, self.receipt)
+        self.assertEqual(self.tick(100)["state"], "retry")
+        self.assertFalse(auto.paths(self.config, self.job)[1].exists())
+        self.destination.register_narrator_source.assert_not_called()
 
     def test_wrong_ack_never_authorizes_cleanup(self):
         auto.reserve(self.config, self.receipt)
