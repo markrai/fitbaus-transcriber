@@ -154,7 +154,7 @@ def bundle_bytes(config, library, receipt, item_id, row):
     if (current_record != record or current_path != audio_path
             or publication_schema(config, current_record, current_path, receipt["project_id"]) != expected_schema):
         raise SynthesisError("Narration route changed during publication preparation")
-    if candidate.get("schema") != PIECE_SCHEMA:
+    if not isinstance(candidate, dict) or candidate.get("schema") != PIECE_SCHEMA:
         raise SynthesisError("Automatic source publication requires accepted-piece timing; retained bundle preserved")
     validate_candidate_identity(candidate, record)
     manifest = binding["manifest"]

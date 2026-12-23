@@ -133,6 +133,13 @@ class AutomaticSourceTests(unittest.TestCase):
         with self.assertRaises(SynthesisError):
             auto.require_release(self.config, self.receipt)
 
+    def test_malformed_candidate_is_retried_without_sending(self):
+        self.bundle["candidate"] = []
+        auto.reserve(self.config, self.receipt)
+        self.assertEqual(self.tick(100)["state"], "retry")
+        self.assertFalse(auto.paths(self.config, self.job)[1].exists())
+        self.destination.register_narrator_source.assert_not_called()
+
     def test_wrong_ack_never_authorizes_cleanup(self):
         auto.reserve(self.config, self.receipt)
         self.destination.register_narrator_source.return_value = {**self.ack, "item_id": "other"}
