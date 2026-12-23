@@ -121,9 +121,11 @@ def due(config, now):
 
 
 def bundle_bytes(config, library, receipt, item_id, row):
-    from .narrator_source_binding import bind_source, validate_candidate_identity
+    from .narrator_source_binding import bind_source, publication_schema, validate_candidate_identity
     from .narrator_screen_candidate import SCHEMA as SCREEN_SCHEMA
     job = receipt["job_id"]
+    record, audio_path = record_for(config, job)
+    expected_schema = publication_schema(config, record, audio_path, receipt["project_id"])
     _, path = paths(config, job)
     if path.is_symlink():
         raise SynthesisError("Linked source publication bundle")
@@ -138,17 +140,21 @@ def bundle_bytes(config, library, receipt, item_id, row):
     else:
         if row["binding_id"] is not None:
             raise SynthesisError("Retained source bundle is missing; cannot safely retry")
-        value = bind_source(config, library, job, item_id, shutil.which("ffprobe"), screen_chunks=True)
+        value = bind_source(config, library, job, item_id, shutil.which("ffprobe"),
+                            screen_chunks=expected_schema == SCREEN_SCHEMA)
         raw = canonical(value)
         if not 0 < len(raw) <= MAX_BUNDLE:
             raise SynthesisError("Source publication bundle exceeds limit")
     if not isinstance(value, dict) or set(value) != {"binding", "candidate"}:
         raise SynthesisError("Invalid retained source publication bundle")
     binding, candidate = value["binding"], value["candidate"]
-    record, _ = record_for(config, job)
+    current_record, current_path = record_for(config, job)
+    if (current_record != record or current_path != audio_path
+            or publication_schema(config, current_record, current_path, receipt["project_id"]) != expected_schema):
+        raise SynthesisError("Narration route changed during publication preparation")
     validate_candidate_identity(candidate, record)
     manifest = binding["manifest"]
-    if (candidate["schema"] != SCREEN_SCHEMA
+    if (candidate["schema"] != expected_schema
             or binding["candidate_sha256"] != candidate["candidate_sha256"]
             or binding["job_id"] != job or binding["book_id"] != receipt["book_id"]
             or binding["project_id"] != receipt["project_id"]

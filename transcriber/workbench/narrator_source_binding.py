@@ -17,7 +17,8 @@ from .audiobook_library import record_for, open_verified
 from .narrator_timeline import MAX_TIMELINE_BYTES, TIMELINE_NAME
 from . import narrator_cuda_admission as admission, narrator_cuda_routes as cuda
 from .audiobook_projects import read_project
-from .narrator_timing import PIECE_SCHEMA, build_candidate, milliseconds
+from .narrator_timing import PIECE_SCHEMA, build_candidate, checked_plan, milliseconds
+from .narrator_alignment import checkpoint_reader
 from .narrator_refined_candidate import SCHEMA as REFINED_SCHEMA, GRANULARITY, validate_refined, provenance
 
 from . import narrator_screen_candidate as screen
@@ -63,19 +64,45 @@ def validate_candidate_identity(candidate, record):
         screen.validate(candidate)
 
 
-def cuda_candidate(config, record, path, project_id, *, screen_chunks=False):
-    from . import narrator
-    if not cuda.enabled(config):
-        raise SynthesisError("Restore the configured Windows CUDA route before preparing source text")
+def checked_cuda_admission(record, path, project_id):
+    if path is None:
+        return None
     marker = path.parent / "cuda-admission.json"
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return None
     admission.regular(marker)
     receipt = read_object(marker, 16384)
+    if not isinstance(receipt, dict):
+        raise SynthesisError("Invalid native CUDA admission")
     expected = seal({"schema": admission.ADMISSION, "handoff_sha256": receipt.get("handoff_sha256"),
                      "job_id": record["job_id"], "plan_sha256": record["plan_sha256"],
                      "project_id": project_id, "book_id": record["book_id"],
                      "workbench_admitted": True, "publication_authorized": False}, "admission_sha256")
     if receipt != expected or not is_digest(receipt["handoff_sha256"]):
         raise SynthesisError("Native CUDA admission identity changed")
+    return receipt
+
+
+def publication_schema(config, record, path, project_id):
+    if checked_cuda_admission(record, path, project_id) is not None:
+        return PIECE_SCHEMA
+    if path is None:
+        raise SynthesisError("Missing retained narration route evidence")
+    plan = checked_plan(config, record, path.parent)
+    checkpoint_reader(config, record, plan)
+    return screen.SCHEMA
+
+
+def cuda_candidate(config, record, path, project_id):
+    from . import narrator
+    if not cuda.enabled(config):
+        raise SynthesisError("Restore the configured Windows CUDA route before preparing source text")
+    marker = path.parent / "cuda-admission.json"
+    receipt = checked_cuda_admission(record, path, project_id)
+    if receipt is None:
+        raise SynthesisError("Native CUDA admission missing")
     root = cuda.workspace(config)
     if admission.linked(root) or not root.is_dir():
         raise SynthesisError("Retained CUDA source workspace is unavailable")
@@ -90,15 +117,14 @@ def cuda_candidate(config, record, path, project_id, *, screen_chunks=False):
             "--plan-sha256", record["plan_sha256"], "--job-id", record["job_id"],
             "--project-id", project_id, "--book-id", record["book_id"],
             "--handoff-sha256", receipt["handoff_sha256"],
-            "--output", narrator.wsl_path(config, report),
-            *(["--screen-chunks"] if screen_chunks else [])])
+            "--output", narrator.wsl_path(config, report)])
         result = narrator.run_command(command)
         admission.regular(report)
         candidate = read_object(report, MAX_TIMELINE_BYTES)
         if result != {"job_id": record["job_id"], "report_sha256": sha(canonical(candidate))}:
             raise SynthesisError("CUDA source candidate report changed")
     validate_candidate_identity(candidate, record)
-    if (candidate["schema"] != (screen.SCHEMA if screen_chunks else PIECE_SCHEMA) or candidate["source_sha256"] != project["source_sha256"]
+    if (candidate["schema"] != PIECE_SCHEMA or candidate["source_sha256"] != project["source_sha256"]
             or candidate["timeline_sha256"] != timeline.get("timeline_sha256")
             or timeline != read_object(native_timeline, MAX_TIMELINE_BYTES)
             or timeline != seal({k: v for k, v in timeline.items() if k != "timeline_sha256"}, "timeline_sha256")
@@ -115,12 +141,13 @@ def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None, model_di
     item_id = identifier(item_id)
     record, path = record_for(config, job)
     binding = delivery_binding(config, library, record)
-    marker = path.parent / "cuda-admission.json" if path is not None else None
-    if marker is not None and (marker.exists() or marker.is_symlink()):
-        if model_directory is not None:
-            raise SynthesisError("CUDA source preparation uses retained pieces without inference")
-        candidate = (cuda_candidate(config, record, path, binding[3], screen_chunks=True)
-                     if screen_chunks else cuda_candidate(config, record, path, binding[3]))
+    admission_receipt = checked_cuda_admission(record, path, binding[3])
+    if admission_receipt is not None:
+        if model_directory is not None or screen_chunks:
+            raise SynthesisError("CUDA source publication requires accepted-piece timing")
+        candidate = cuda_candidate(config, record, path, binding[3])
+        if candidate.get("schema") != PIECE_SCHEMA:
+            raise SynthesisError("CUDA source publication requires accepted-piece timing")
     else:
         if not ffprobe:
             raise SynthesisError("FFprobe not found on PATH")
@@ -144,6 +171,8 @@ def bind_source(config, library, job, item_id, ffprobe, *, ffmpeg=None, model_di
         raise SynthesisError("Audiobookshelf track or item metadata changed during binding")
     if delivery_binding(config, library, record) != binding:
         raise SynthesisError("Delivery destination changed during binding")
+    if checked_cuda_admission(record, path, binding[3]) != admission_receipt:
+        raise SynthesisError("Narration route changed during binding")
     with open_verified(config, job, record)[0]:
         pass
     candidate_duration = milliseconds(candidate["timing"]["duration_frames"])
@@ -179,7 +208,7 @@ def main(argv=None):
     parser.add_argument("--source-id", required=True, help="Operator-configured transcriber source ID")
     parser.add_argument("--abs-url", default=os.environ.get("FITBAUS_ABS_URL"))
     parser.add_argument("--refine-model-directory", help="Explicit offline full-book refinement with an existing local Whisper model")
-    parser.add_argument("--screen-chunks", action="store_true", help="Prepare provisional acoustic screen chunks")
+    parser.add_argument("--screen-chunks", action="store_true", help="Prepare provisional acoustic screen chunks (non-CUDA only)")
     args = parser.parse_args(argv)
     if not args.abs_url:
         parser.error("Provide --abs-url or FITBAUS_ABS_URL")
