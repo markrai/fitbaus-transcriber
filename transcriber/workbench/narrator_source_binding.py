@@ -92,7 +92,7 @@ def publication_schema(config, record, path, project_id):
         raise SynthesisError("Missing retained narration route evidence")
     plan = checked_plan(config, record, path.parent)
     checkpoint_reader(config, record, plan)
-    return screen.SCHEMA
+    return PIECE_SCHEMA
 
 
 def cuda_candidate(config, record, path, project_id):
@@ -208,7 +208,7 @@ def main(argv=None):
     parser.add_argument("--source-id", required=True, help="Operator-configured transcriber source ID")
     parser.add_argument("--abs-url", default=os.environ.get("FITBAUS_ABS_URL"))
     parser.add_argument("--refine-model-directory", help="Explicit offline full-book refinement with an existing local Whisper model")
-    parser.add_argument("--screen-chunks", action="store_true", help="Prepare provisional acoustic screen chunks (non-CUDA only)")
+    parser.add_argument("--screen-chunks", action="store_true", help="Prepare provisional acoustic screen chunks for private research (non-CUDA only; not qualified for publication)")
     args = parser.parse_args(argv)
     if not args.abs_url:
         parser.error("Provide --abs-url or FITBAUS_ABS_URL")

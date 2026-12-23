@@ -122,10 +122,12 @@ def due(config, now):
 
 def bundle_bytes(config, library, receipt, item_id, row):
     from .narrator_source_binding import bind_source, publication_schema, validate_candidate_identity
-    from .narrator_screen_candidate import SCHEMA as SCREEN_SCHEMA
+    from .narrator_timing import PIECE_SCHEMA
     job = receipt["job_id"]
     record, audio_path = record_for(config, job)
     expected_schema = publication_schema(config, record, audio_path, receipt["project_id"])
+    if expected_schema != PIECE_SCHEMA:
+        raise SynthesisError("Automatic source publication requires accepted-piece timing")
     _, path = paths(config, job)
     if path.is_symlink():
         raise SynthesisError("Linked source publication bundle")
@@ -141,7 +143,7 @@ def bundle_bytes(config, library, receipt, item_id, row):
         if row["binding_id"] is not None:
             raise SynthesisError("Retained source bundle is missing; cannot safely retry")
         value = bind_source(config, library, job, item_id, shutil.which("ffprobe"),
-                            screen_chunks=expected_schema == SCREEN_SCHEMA)
+                            screen_chunks=False)
         raw = canonical(value)
         if not 0 < len(raw) <= MAX_BUNDLE:
             raise SynthesisError("Source publication bundle exceeds limit")
@@ -152,10 +154,11 @@ def bundle_bytes(config, library, receipt, item_id, row):
     if (current_record != record or current_path != audio_path
             or publication_schema(config, current_record, current_path, receipt["project_id"]) != expected_schema):
         raise SynthesisError("Narration route changed during publication preparation")
+    if not isinstance(candidate, dict) or candidate.get("schema") != PIECE_SCHEMA:
+        raise SynthesisError("Automatic source publication requires accepted-piece timing; retained bundle preserved")
     validate_candidate_identity(candidate, record)
     manifest = binding["manifest"]
-    if (candidate["schema"] != expected_schema
-            or binding["candidate_sha256"] != candidate["candidate_sha256"]
+    if (binding["candidate_sha256"] != candidate["candidate_sha256"]
             or binding["job_id"] != job or binding["book_id"] != receipt["book_id"]
             or binding["project_id"] != receipt["project_id"]
             or binding["library_id"] != receipt["target"]["library"]

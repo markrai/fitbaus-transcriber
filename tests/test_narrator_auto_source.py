@@ -8,7 +8,8 @@ from unittest.mock import Mock, patch
 from transcriber.narrator_synthesis import SynthesisError, canonical, seal, sha
 from transcriber.workbench import narrator_auto_source as auto
 from transcriber.workbench import narrator_source_binding as binding_module
-from transcriber.workbench.narrator_screen_candidate import SCHEMA
+from transcriber.workbench.narrator_screen_candidate import SCHEMA as SCREEN_SCHEMA
+from transcriber.workbench.narrator_timing import PIECE_SCHEMA
 
 
 class AutomaticSourceTests(unittest.TestCase):
@@ -23,7 +24,7 @@ class AutomaticSourceTests(unittest.TestCase):
         self.receipt = {"job_id": self.job, "book_id": self.book, "project_id": self.project,
                         "target": self.target, "state": "indexed"}
         self.manifest = {"item_id": "item", "source_id": "home", "audio_revision": "d"*64}
-        self.candidate = {"schema": SCHEMA, "candidate_sha256": "e"*64, "windows": [{}]}
+        self.candidate = {"schema": PIECE_SCHEMA, "candidate_sha256": "e"*64, "windows": [{}]}
         self.binding = seal({"job_id": self.job, "book_id": self.book, "project_id": self.project,
                              "candidate_sha256": self.candidate["candidate_sha256"],
                              "library_id": "books", "delivery_route": "api_indexed",
@@ -47,7 +48,7 @@ class AutomaticSourceTests(unittest.TestCase):
             patch.object(auto, "record_for", return_value=({}, None)),
             patch.object(binding_module, "validate_candidate_identity"),
             patch.object(binding_module, "bind_source", return_value=self.bundle),
-            patch.object(binding_module, "publication_schema", return_value=SCHEMA),
+            patch.object(binding_module, "publication_schema", return_value=PIECE_SCHEMA),
         ]
         self.mocks = [p.start() for p in patches]
         for p in patches:
@@ -77,9 +78,7 @@ class AutomaticSourceTests(unittest.TestCase):
         self.assertTrue(auto.require_release(self.config, self.receipt))
         self.assertIsNone(self.tick(10000))
 
-    def test_cuda_uses_accepted_piece_and_retries_exact_bundle(self):
-        self.mocks[7].return_value = binding_module.PIECE_SCHEMA
-        self.candidate["schema"] = binding_module.PIECE_SCHEMA
+    def test_accepted_piece_retries_exact_bundle_without_refinement(self):
         auto.reserve(self.config, self.receipt)
         self.destination.register_narrator_source.side_effect = [OSError("lost response"), self.ack]
         self.assertEqual(self.tick(100)["state"], "retry")
@@ -89,27 +88,53 @@ class AutomaticSourceTests(unittest.TestCase):
                          self.destination.register_narrator_source.call_args_list[1])
         self.mocks[6].assert_called_once()
 
-    def test_mlx_keeps_screen_chunks(self):
+    def test_automatic_binding_explicitly_disables_screen_chunks(self):
         auto.reserve(self.config, self.receipt)
         self.assertEqual(self.tick(100)["state"], "published")
-        self.assertTrue(self.mocks[6].call_args.kwargs["screen_chunks"])
+        self.assertFalse(self.mocks[6].call_args.kwargs["screen_chunks"])
 
-    def test_retained_cuda_screen_bundle_is_blocked_not_rewritten(self):
-        auto.reserve(self.config, self.receipt)
-        self.destination.register_narrator_source.side_effect = OSError("lost response")
-        self.assertEqual(self.tick(100)["state"], "retry")
+    def test_retained_screen_bundle_is_blocked_not_rewritten(self):
+        self.candidate["schema"] = SCREEN_SCHEMA
         _, path = auto.paths(self.config, self.job)
-        original = path.read_bytes()
-        self.mocks[7].return_value = binding_module.PIECE_SCHEMA
-        self.assertEqual(self.tick(131)["state"], "retry")
+        original = canonical(self.bundle)
+        path.write_bytes(original)
+        auto.write(self.config, self.receipt, state="retry", attempts=1, next_at=100,
+                   binding_id=self.binding["binding_sha256"], bundle_sha256=sha(original))
+        self.assertEqual(self.tick(100)["state"], "retry")
         self.assertEqual(path.read_bytes(), original)
-        self.destination.register_narrator_source.assert_called_once()
-        self.mocks[6].assert_called_once()
+        row = auto.read(self.config, self.receipt)
+        self.assertEqual(row["binding_id"], self.binding["binding_sha256"])
+        self.assertEqual(row["bundle_sha256"], sha(original))
+        self.destination.register_narrator_source.assert_not_called()
+        self.mocks[6].assert_not_called()
         with self.assertRaises(SynthesisError):
             auto.require_release(self.config, self.receipt)
 
-    def test_cuda_rejects_unexpected_new_screen_bundle(self):
-        self.mocks[7].return_value = binding_module.PIECE_SCHEMA
+    def test_unexpected_new_screen_bundle_is_rejected(self):
+        self.candidate["schema"] = SCREEN_SCHEMA
+        auto.reserve(self.config, self.receipt)
+        self.assertEqual(self.tick(100)["state"], "retry")
+        self.assertFalse(auto.paths(self.config, self.job)[1].exists())
+        self.destination.register_narrator_source.assert_not_called()
+
+    def test_unexpected_refinement_policy_is_rejected_before_binding(self):
+        self.mocks[7].return_value = SCREEN_SCHEMA
+        auto.reserve(self.config, self.receipt)
+        self.assertEqual(self.tick(100)["state"], "retry")
+        self.mocks[6].assert_not_called()
+        self.destination.register_narrator_source.assert_not_called()
+
+    def test_unexpected_refined_binding_cannot_authorize_release(self):
+        self.candidate["schema"] = binding_module.REFINED_SCHEMA
+        auto.reserve(self.config, self.receipt)
+        self.assertEqual(self.tick(100)["state"], "retry")
+        self.assertFalse(auto.paths(self.config, self.job)[1].exists())
+        self.destination.register_narrator_source.assert_not_called()
+        with self.assertRaises(SynthesisError):
+            auto.require_release(self.config, self.receipt)
+
+    def test_malformed_candidate_is_retried_without_sending(self):
+        self.bundle["candidate"] = []
         auto.reserve(self.config, self.receipt)
         self.assertEqual(self.tick(100)["state"], "retry")
         self.assertFalse(auto.paths(self.config, self.job)[1].exists())

@@ -126,7 +126,7 @@ class SourceBindingTests(unittest.TestCase):
                     binding.publication_schema({}, self.record, path, PROJECT)
                 job.side_effect = None
                 self.assertEqual(binding.publication_schema({}, self.record, path, PROJECT),
-                                 binding.screen.SCHEMA)
+                                 binding.PIECE_SCHEMA)
                 plan.assert_called_with({}, self.record, path.parent)
                 job.assert_called_with({}, self.record, {"plan_sha256": PLAN})
 
