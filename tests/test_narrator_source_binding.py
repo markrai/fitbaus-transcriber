@@ -2,7 +2,8 @@ import copy
 import io
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -76,6 +77,58 @@ class SourceBindingTests(unittest.TestCase):
         self.mocks[2].assert_called_once_with({}, JOB, "ffprobe", ffmpeg=None,
                                               reconstruct=True, piece_timing=True)
         self.mocks[3].assert_called_once_with({}, self.library, JOB, "item")
+
+    def cuda_admission(self, path):
+        marker = path.parent / "cuda-admission.json"
+        receipt = seal({"schema": binding.admission.ADMISSION, "handoff_sha256": "8" * 64,
+                        "job_id": JOB, "plan_sha256": PLAN, "project_id": PROJECT, "book_id": BOOK,
+                        "workbench_admitted": True, "publication_authorized": False}, "admission_sha256")
+        marker.write_bytes(canonical(receipt))
+        return marker, receipt
+
+    def test_cuda_binding_and_schema_follow_sealed_admission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "book.m4b"
+            self.cuda_admission(path)
+            self.mocks[0].return_value = (self.record, path)
+            with patch.object(binding, "cuda_candidate", return_value=self.candidate) as build:
+                self.assertEqual(binding.publication_schema({}, self.record, path, PROJECT),
+                                 binding.PIECE_SCHEMA)
+                self.assertEqual(self.bind()["candidate"], self.candidate)
+                build.assert_called_once_with({}, self.record, path, PROJECT)
+                with self.assertRaisesRegex(SynthesisError, "accepted-piece"):
+                    binding.bind_source({}, self.library, JOB, "item", None, screen_chunks=True)
+                with self.assertRaisesRegex(SynthesisError, "accepted-piece"):
+                    binding.bind_source({}, self.library, JOB, "item", None, model_directory="model")
+            self.mocks[2].assert_not_called()
+
+    def test_tampered_cuda_admission_cannot_fall_back_to_mlx(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "book.m4b"
+            marker, receipt = self.cuda_admission(path)
+            receipt["project_id"] = "9" * 64
+            marker.write_bytes(canonical(seal({k: v for k, v in receipt.items() if k != "admission_sha256"},
+                                              "admission_sha256")))
+            self.mocks[0].return_value = (self.record, path)
+            with self.assertRaisesRegex(SynthesisError, "admission identity"):
+                binding.publication_schema({}, self.record, path, PROJECT)
+            with self.assertRaisesRegex(SynthesisError, "admission identity"):
+                self.bind()
+            self.mocks[2].assert_not_called()
+
+    def test_absent_cuda_marker_requires_verified_non_cuda_job(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "book.m4b"
+            with patch.object(binding, "checked_plan", return_value={"plan_sha256": PLAN}) as plan, \
+                    patch.object(binding, "checkpoint_reader") as job:
+                job.side_effect = SynthesisError("Missing retained job")
+                with self.assertRaisesRegex(SynthesisError, "Missing retained job"):
+                    binding.publication_schema({}, self.record, path, PROJECT)
+                job.side_effect = None
+                self.assertEqual(binding.publication_schema({}, self.record, path, PROJECT),
+                                 binding.screen.SCHEMA)
+                plan.assert_called_with({}, self.record, path.parent)
+                job.assert_called_with({}, self.record, {"plan_sha256": PLAN})
 
     def test_mismatched_primary_or_source_blocks_binding(self):
         for change in ({"state": "exact_attached_not_primary"}, {"source_sha256": "8" * 64},
