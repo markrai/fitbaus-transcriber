@@ -7,7 +7,8 @@ from transcriber.narrator_synthesis import SAMPLE_RATE, SynthesisError, audio_in
 from .narrator_pause_timing import quiet_pauses, WINDOW_FRAMES, MIN_PAUSE_WINDOWS, QUIET_RMS
 
 LEGACY_POLICY = "screen-chunks-pause-candidate-v1"
-POLICY = "screen-chunks-pause-candidate-v2"
+PUNCTUATION_POLICY = "screen-chunks-pause-candidate-v2"
+POLICY = "screen-chunks-pause-candidate-v3"
 TARGET_CHARS = 140
 MIN_FRAGMENT = 24
 MIN_CUE_FRAMES = SAMPLE_RATE
@@ -18,7 +19,7 @@ MAX_CHARS = 1200
 
 
 def settings(policy=POLICY):
-    if policy not in (LEGACY_POLICY, POLICY):
+    if policy not in (LEGACY_POLICY, PUNCTUATION_POLICY, POLICY):
         raise SynthesisError("Unsupported source chunk policy")
     return {"policy": policy, "target_chars": TARGET_CHARS, "min_fragment": MIN_FRAGMENT,
             "min_cue_frames": MIN_CUE_FRAMES, "search_frames": SEARCH_FRAMES,
@@ -46,9 +47,15 @@ def boundaries(text, *, policy=POLICY):
             if not options and policy == LEGACY_POLICY:
                 options = [start + m.end() for m in re.finditer(r"\s+", fragment)
                            if low <= start + m.end() <= high]
-            if not options:
+            if options:
+                cut = max(options)
+            elif policy == POLICY:
+                later = [p for p in clauses if high < p <= b - MIN_FRAGMENT]
+                if not later:
+                    break
+                cut = min(later)
+            else:
                 break
-            cut = max(options)
             if not text[start:cut].strip() or not text[cut:b].strip():
                 break
             points.add(cut)

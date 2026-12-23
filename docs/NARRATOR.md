@@ -569,3 +569,12 @@ The default screen-chunk acoustic policy is now `screen-chunks-pause-candidate-v
 The v5/v6 candidate wire schemas remain unchanged. Validation selects the exact sealed acoustic policy from a fixed allowlist; v1 remains reproducible for existing candidates and durable publication retries. Anchored v6 refinement inherits the acoustic candidate's policy, including its sealed nested provenance, rather than using the current default to reinterpret old evidence.
 
 Q1 reported 63.0% of placed v5 cuts inside the reference pause versus 75.0% for SS.0 B, missing the frozen comparative threshold. The ordinary word-gap fallback was the principal identified cause. The revised policy requires a new frozen Q1 replay before Q2; these are provisional findings, not measured results for v2. Keep automatic publication disabled pending physical qualification.
+
+
+### SS.4 Q1R remediation: later punctuation
+
+The default acoustic policy is now `screen-chunks-pause-candidate-v3`. When no eligible clause mark lies within the existing soft character target, consider the first later clause mark that leaves the existing minimum fragment on both sides, then continue scanning the remaining sentence. If no eligible punctuation exists, keep the longer chunk. No ordinary whitespace cuts are introduced. Actual cuts still require the unchanged measured-pause matching and ambiguity rules.
+
+Both earlier sealed acoustic policies (v1 and v2) remain reproducible within the existing v5/v6 wire schemas. No change to the pause detector, candidate schemas, source identity or speech-anchor algorithm is introduced.
+
+Q1R found v2 improved inside-pause placement from 63.0% to 76.3% and p95 error from 1.11 s to 1.00 s, but missed the frozen mean-duration ceiling (8.13 s vs 8.00 s). The late-punctuation fix addresses a specific observed omission, not a parameter sweep. Its effect is unmeasured; repeat Q1 with unchanged thresholds and frozen reference data before Q2. Keep automatic publication opt-in and disabled pending qualification.

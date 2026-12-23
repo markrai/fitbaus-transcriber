@@ -19,7 +19,7 @@ from transcriber.workbench.narrator_refined_candidate import make_candidate, pro
 from transcriber.workbench.narrator_pause_timing import settings
 from transcriber.workbench import narrator_screen_candidate as screen
 from transcriber.workbench.narrator_screen_chunks import (
-    cuts_for, boundaries, estimates, WINDOW_FRAMES, LEGACY_POLICY, POLICY,
+    cuts_for, boundaries, estimates, WINDOW_FRAMES, LEGACY_POLICY, PUNCTUATION_POLICY, POLICY,
 )
 
 
@@ -183,7 +183,9 @@ class NarratorSourceStoreTests(unittest.TestCase):
                      "cuts": cuts_for(row, pauses, policy=LEGACY_POLICY)}]
         legacy = screen.make_candidate(base, evidence, policy=LEGACY_POLICY)
         current_evidence = [{**evidence[0], "pauses": [], "cuts": []}]
+        previous = screen.make_candidate(base, current_evidence, policy=PUNCTUATION_POLICY)
         current = screen.make_candidate(base, current_evidence)
+        self.assertEqual(screen.candidate_policy(previous), PUNCTUATION_POLICY)
         self.assertEqual(screen.candidate_policy(legacy), LEGACY_POLICY)
         self.assertEqual(screen.candidate_policy(current), POLICY)
         self.assertEqual(legacy["base_candidate_sha256"], current["base_candidate_sha256"])
@@ -191,7 +193,7 @@ class NarratorSourceStoreTests(unittest.TestCase):
         self.assertEqual(len(current["windows"][0]["cues"]), 1)
         manifest = value["binding"]["manifest"]
         speech = {"manifest": manifest, "profile": "retained-tiny", "windows": []}
-        for acoustic in (legacy, current):
+        for acoustic in (legacy, previous, current):
             policy = screen.candidate_policy(acoustic)
             refined = anchored.make_candidate(acoustic, speech, manifest)
             self.assertEqual(refined["windows"], acoustic["windows"])
