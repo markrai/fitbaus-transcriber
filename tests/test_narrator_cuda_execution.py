@@ -612,9 +612,27 @@ class CudaCleanupTests(unittest.TestCase):
                              {"projects", "audiobooks", *cleanup.CUDA_KINDS})
             paths = [cleanup.target_path(Path(config["work_dir"]), *t) for t in plan["targets"]]
             self.assertGreater(plan["bytes"], 0)
-            result = cleanup.execute_deletion(config, "version", handoff["project_id"], plan["token"])
+            directory = cleanup.target_path(Path(config["work_dir"]), execution.STORE, handoff["plan_sha256"])
+            lock_before = (directory / "job.lock").stat()
+            rename = os.rename
+
+            def windows_sharing(source, destination):
+                source = Path(source)
+                if source in (directory, directory / "job.lock"):
+                    raise PermissionError("fixture: Windows refuses rename of locked directory")
+                with self.assertRaises(SynthesisError):
+                    with job_lock(directory):
+                        pass
+                return rename(source, destination)
+
+            with patch.object(cleanup.os, "rename", side_effect=windows_sharing):
+                result = cleanup.execute_deletion(config, "version", handoff["project_id"], plan["token"])
             self.assertFalse(result["cleanup_pending"])
-            self.assertTrue(all(not p.exists() for p in paths))
+            self.assertEqual(snapshot(directory), {Path("job.lock"): b"\0"})
+            self.assertEqual((directory / "job.lock").stat().st_ino, lock_before.st_ino)
+            self.assertTrue(all(not p.exists() for p in paths if p != directory))
+            with job_lock(directory):
+                self.assertTrue(cleanup.lock_only_execution(directory))
             self.assertEqual((other / "keep").read_bytes(), b"unrelated")
 
     def test_busy_job_and_changed_snapshot_refuse_deletion(self):
@@ -666,6 +684,83 @@ class CudaCleanupTests(unittest.TestCase):
             self.assertEqual(snapshot(directory), before)
             self.assertFalse(cleanup.pending_cleanup(config))
 
+    def test_partial_execution_move_rolls_back_with_original_lock_held(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            config, handoff = self.fixture(root)
+            native_root = Path(config["work_dir"])
+            directory = cleanup.target_path(native_root, execution.STORE, handoff["plan_sha256"])
+            before = snapshot(root)
+            plan = cleanup.deletion_plan(config, "version", handoff["project_id"])
+            rename = os.rename
+            moved = []
+
+            def fail_second(source, destination):
+                source = Path(source)
+                if source.parent == directory:
+                    if moved:
+                        raise PermissionError("fixture: second execution child is busy")
+                    moved.append(source)
+                return rename(source, destination)
+
+            with patch.object(cleanup.os, "rename", side_effect=fail_second):
+                with self.assertRaisesRegex(SynthesisError, "original storage restored"):
+                    cleanup.execute_deletion(config, "version", handoff["project_id"], plan["token"])
+            self.assertEqual(len(moved), 1)
+            self.assertEqual(snapshot(root), before)
+            self.assertFalse(cleanup.pending_cleanup(config))
+
+    def test_interrupted_child_staging_recovers_and_refuses_conflicting_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            config, handoff = self.fixture(root)
+            native_root = Path(config["work_dir"])
+            ident = handoff["plan_sha256"]
+            directory = cleanup.target_path(native_root, execution.STORE, ident)
+            before = snapshot(root)
+            plan = cleanup.deletion_plan(config, "version", handoff["project_id"])
+            folder = native_root / cleanup.TRASH / ("b" * 32)
+            folder.mkdir(parents=True)
+            staged = folder / cleanup.staged_name(execution.STORE, ident)
+            fingerprint = cleanup.execution_fingerprint(cleanup.execution_contents(directory))
+            cleanup.transaction_record(folder, plan["targets"], "staging",
+                                       execution_inventory={ident: fingerprint})
+            staged.mkdir()
+            os.rename(directory / "job.json", staged / "job.json")
+            with job_lock(directory), self.assertRaises(SynthesisError):
+                cleanup.recover_cleanup(config)
+            (directory / "unexpected").write_bytes(b"new execution")
+            with self.assertRaisesRegex(SynthesisError, "rollback inventory changed"):
+                cleanup.recover_cleanup(config)
+            self.assertTrue((staged / "job.json").is_file())
+            self.assertEqual((directory / "unexpected").read_bytes(), b"new execution")
+            (directory / "unexpected").unlink()
+            cleanup.recover_cleanup(config)
+            self.assertEqual(snapshot(root), before)
+            self.assertFalse(cleanup.pending_cleanup(config))
+
+    def test_committed_cleanup_resumes_without_moving_or_deleting_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            config, handoff = self.fixture(root)
+            native_root = Path(config["work_dir"])
+            directory = cleanup.target_path(native_root, execution.STORE, handoff["plan_sha256"])
+            plan = cleanup.deletion_plan(config, "version", handoff["project_id"])
+            with patch.object(cleanup.shutil, "rmtree", side_effect=OSError("fixture: interrupted purge")):
+                result = cleanup.execute_deletion(config, "version", handoff["project_id"], plan["token"])
+            self.assertTrue(result["cleanup_pending"])
+            self.assertTrue(cleanup.lock_only_execution(directory))
+            with job_lock(directory), self.assertRaises(SynthesisError):
+                cleanup.recover_cleanup(config)
+            (directory / "new-checkpoint").write_bytes(b"keep")
+            with self.assertRaisesRegex(SynthesisError, "new execution storage"):
+                cleanup.recover_cleanup(config)
+            self.assertEqual((directory / "new-checkpoint").read_bytes(), b"keep")
+            (directory / "new-checkpoint").unlink()
+            cleanup.recover_cleanup(config)
+            self.assertTrue(cleanup.lock_only_execution(directory))
+            self.assertFalse(cleanup.pending_cleanup(config))
+
     def test_published_book_requires_remote_verification_before_release(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -693,8 +788,12 @@ class CudaCleanupTests(unittest.TestCase):
             self.assertEqual(record["book_id"], book)
             self.assertIsNotNone(audiobook_library.release_proof(config, record))
             self.assertEqual(audiobook_projects.list_projects(config)["projects"][0]["project_id"], project)
+            directory = cleanup.target_path(Path(config["work_dir"]), execution.STORE, handoff["plan_sha256"])
+            self.assertTrue(cleanup.lock_only_execution(directory))
+            self.assertEqual(cleanup.cuda_targets(Path(config["work_dir"]),
+                             audiobook_projects.list_projects(config)["projects"][0], book=record), [])
             self.assertTrue(all(not cleanup.target_path(Path(config["work_dir"]), k, ident).exists()
-                                for k, ident in plan["targets"]))
+                                for k, ident in plan["targets"] if k != execution.STORE))
 
 
 class CudaSourceCandidateTests(unittest.TestCase):
