@@ -144,6 +144,7 @@ class Session:
     audio_command: dict | None = None
     audio_report: dict | None = None
     audio_report_expires: float = 0
+    audio_resume_position: int | None = None
 
 
 class DisplayRelay:
@@ -184,6 +185,7 @@ class DisplayRelay:
         session.audio_command = None
         session.audio_report = None
         session.audio_report_expires = 0
+        session.audio_resume_position = None
 
     def _owner(self, owner):
         if not self.authorized(owner):
@@ -310,6 +312,8 @@ class DisplayRelay:
                 track = session.audio.manifest.tracks[session.audio_command["track"]]
                 result["audio"] = {"session": session.identifier, **session.audio_command,
                                    "duration_ms": min(track.duration_ms, MAX_AUDIO_GENERATION)}
+                if session.audio_resume_position is not None:
+                    result["audio"]["position_ms"] = session.audio_resume_position
                 result["cover_available"] = True
             return result
 
@@ -404,6 +408,8 @@ class DisplayRelay:
                      (index != previous["track"] or fmt != previous["format"] or
                       position != previous["position_ms"]))):
                 raise DisplayError(409, "display_audio_stale_seek")
+            if previous is None or seek != previous["seek"]:
+                session.audio_resume_position = None
             session.audio_generation = generation
             session.audio_command = dict(command)
             session.audio_report = None
@@ -431,6 +437,8 @@ class DisplayRelay:
                 raise DisplayError(400, "invalid_display_audio_position")
             session.audio_report = dict(report)
             session.audio_report_expires = now + AUDIO_REPORT_TTL
+            if report["state"] in ("playing", "paused") and report["state"] == command["mode"]:
+                session.audio_resume_position = report["position_ms"]
             return {"accepted": True}
 
     def clear(self):

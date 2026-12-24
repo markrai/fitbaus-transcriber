@@ -109,6 +109,89 @@ class AudioTransportTests(unittest.TestCase):
         self.now += 5
         self.assertNotIn("audio_report", self.publish(2))
 
+    def test_reconnect_uses_confirmed_position_without_mutating_command(self):
+        self.publish(0)
+        self.attach()
+        self.announce_audio()
+        command = self.audio_command()
+        self.relay.set_audio_command("owner", self.session, command)
+        report = dict(generation=0, track=0, position_ms=800, state="playing")
+        self.relay.report_audio(self.reader, self.session, report)
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"],
+                         {"session": self.session, **command, "position_ms": 800, "duration_ms": 1000})
+        self.assertTrue(self.relay.set_audio_command("owner", self.session, command)["accepted"])
+        with self.assertRaises(DisplayError):
+            self.relay.set_audio_command("owner", self.session, {**command, "position_ms": 800})
+        self.now += 5
+        self.assertNotIn("audio_report", self.publish(1))
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 800)
+        self.relay.report_audio(self.reader, self.session, {**report, "state": "loading", "position_ms": 500})
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 800)
+        self.assertNotIn("audio", self.relay.read(self.reader))
+
+    def test_pause_resume_reconnect_preserves_position_across_generations(self):
+        self.publish(0)
+        self.attach()
+        self.announce_audio()
+        first = self.audio_command()
+        self.relay.set_audio_command("owner", self.session, first)
+        self.relay.report_audio(self.reader, self.session,
+                                dict(generation=0, track=0, position_ms=800, state="playing"))
+        paused = self.audio_command(generation=1, mode="paused")
+        self.relay.set_audio_command("owner", self.session, paused)
+        self.assertNotIn("audio_report", self.publish(1))
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 800)
+        self.relay.report_audio(self.reader, self.session,
+                                dict(generation=1, track=0, position_ms=850, state="paused"))
+        resumed = self.audio_command(generation=2)
+        self.relay.set_audio_command("owner", self.session, resumed)
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 850)
+        self.relay.report_audio(self.reader, self.session,
+                                dict(generation=2, track=0, position_ms=500, state="loading"))
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 850)
+        self.relay.report_audio(self.reader, self.session,
+                                dict(generation=2, track=0, position_ms=900, state="playing"))
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 900)
+
+    def test_new_seek_resets_resume_position_and_rejects_stale_reports(self):
+        self.publish(0)
+        self.attach()
+        self.announce_audio()
+        self.relay.set_audio_command("owner", self.session, self.audio_command())
+        old = dict(generation=0, track=0, position_ms=900, state="playing")
+        self.relay.report_audio(self.reader, self.session, old)
+        seek = {**self.audio_command(generation=1, seek=1), "position_ms": 100}
+        self.relay.set_audio_command("owner", self.session, seek)
+        with self.assertRaises(DisplayError):
+            self.relay.report_audio(self.reader, self.session, old)
+        with self.assertRaises(DisplayError):
+            self.relay.report_audio(self.reader, self.session, {**old, "generation": 1, "track": 1})
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 100)
+        self.relay.report_audio(self.reader, self.session, {**old, "generation": 1, "position_ms": 120})
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 120)
+
+    def test_resume_position_cannot_survive_audio_withdrawal_or_new_session(self):
+        self.publish(0)
+        self.attach()
+        self.announce_audio()
+        self.relay.set_audio_command("owner", self.session, self.audio_command())
+        self.relay.report_audio(self.reader, self.session,
+                                dict(generation=0, track=0, position_ms=900, state="playing"))
+        self.now += FRAME_TTL
+        self.publish(1)
+        self.attach()
+        self.announce_audio()
+        self.relay.set_audio_command("owner", self.session, self.audio_command(generation=1, seek=1))
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 500)
+        self.relay.report_audio(self.reader, self.session,
+                                dict(generation=1, track=0, position_ms=950, state="playing"))
+        self.session = self.relay.start("owner", self.reader)["session"]
+        self.publish(0)
+        self.attach()
+        self.announce_audio()
+        self.relay.set_audio_command("owner", self.session, self.audio_command())
+        self.assertEqual(self.relay.read(self.reader, audio_receiver=True)["audio"]["position_ms"], 500)
+
     def test_audio_command_generation_and_seek(self):
         self.publish(0)
         self.attach()
